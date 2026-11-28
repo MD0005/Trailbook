@@ -30,7 +30,7 @@ function exportContents(m) {
   return [
     `${num(c.activities ?? 0)} activities`,
     m.include_files ? `${num(c.archived_files ?? 0)} files` : "database only",
-    m.include_secrets ? "with Garmin keys" : "",
+    m.include_secrets ? "with API keys" : "",
     `${num((m.persons || []).length)} people`,
   ].filter(Boolean).join(" · ");
 }
@@ -54,7 +54,7 @@ async function settingsBackup(el) {
       <h3>Export <span class="title-note">(to move Trailbook to another device)</span></h3>
       <div class="check-list">
         <label><input type="checkbox" name="exp-files" checked> Include FIT files </label>
-        <label><input type="checkbox" name="exp-secrets"> Include Garmin API keys <span class="hint">— keep such a ZIP private</span></label>
+        <label><input type="checkbox" name="exp-secrets"> Include API keys (Garmin, intervals.icu) <span class="hint">— keep such a ZIP private</span></label>
       </div>
       <div class="card-row" style="margin-top:12px">
         <button class="primary" data-export ${busy ? "disabled" : ""}>Create export</button>

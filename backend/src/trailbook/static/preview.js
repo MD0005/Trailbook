@@ -184,6 +184,8 @@ const metricGroup = (key) => Object.keys(METRIC_COLOR).find((g) => METRIC_COLOR[
 // icons the set lacks (sleep, type, name) and replacements for weak ones.
 const iconLine = (w = 2.1) => `fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"`;
 const OWN_ICONS = {
+  // bathroom scale with its dial
+  weight: `<rect x="3.5" y="3.5" width="17" height="17" rx="4" ${iconLine()}/><path d="M7.5 10.5a6.4 6.4 0 0 1 9 0M12 12.5l1.8-3" ${iconLine()}/>`,
   sleep: `<path d="M20 13.5A8 8 0 1 1 10.5 4a6.2 6.2 0 0 0 9.5 9.5Z" ${iconLine()}/><path d="M15 4h3l-3 3.5h3" ${iconLine(1.6)}/>`,
   // calendar with one day marked
   date: `<rect x="3.5" y="5" width="17" height="15.5" rx="2.5" ${iconLine()}/><path d="M8 3v4M16 3v4M3.5 10h17" ${iconLine()}/><circle cx="15.5" cy="15.5" r="1.9" fill="currentColor"/>`,
@@ -212,7 +214,7 @@ const metricIcon = (key, size = 20) => {
 // FIT files that are not activities (Settings › Imported): FIT file type → metric icon.
 const FIT_TYPE_ICON = {
   sleep: "sleep", hrv: "hrv", respiration: "respiration_rate", skin_temperature: "temperature",
-  health_snapshot: "heart_rate", blood_pressure: "heart_rate",
+  health_snapshot: "heart_rate", blood_pressure: "heart_rate", weight: "weight",
   monitoring_a: "steps", monitoring_b: "steps", monitoring_daily: "steps",
   totals: "distance_total", activity_summary: "distance_total", workout: "interval_time",
   course: "route", segment: "route", segment_list: "route",
@@ -254,8 +256,8 @@ const NAV = [
   { key: "segments", label: "Segments" },
   { key: "fitness", label: "Fitness", single: true },
   { key: "wellbeing", label: "Wellbeing", single: true },
-  { key: "stats", label: "Statistics", single: true },
   { key: "gear", label: "Gear", single: true },
+  { key: "stats", label: "Statistics", single: true },
 ];
 // What a pair of people has: the other tabs are not built for two yet.
 const PAIR_PAGES = ["activities", "settings", "manual", "ha"];
@@ -340,13 +342,14 @@ function setupTheme() {
 // ---- generic table: sortable header + filter row ------------------------------------
 
 const PAGE_SIZE = 50;
-// Waiting: a cyclist riding along a road (wheels turning, the road passing under), with a small
-// label. Used while a page takes long to load and at the end of lists that load more on scroll.
-// Waiting: a road cyclist leaning to the bar, the wheels turning, the legs pedalling round the
-// crank (knee worked out from thigh and shin length; frames made by a small script, SMIL).
-function loaderHtml(label = "Loading…") {
-  return `<div class="loader" role="status" aria-live="polite">
-    <svg class="loader-bike" viewBox="0 0 72 44" aria-hidden="true">
+// Waiting: a small moving figure over a label, while a page takes long to load and at the end of
+// lists that load more on scroll. An opened activity shows its sport's figure, any other page one
+// picked at random. The road cyclist is below: leaning to the bar, the wheels turning, the legs
+// pedalling round the crank (knee worked out from thigh and shin length; frames made by a small
+// script, SMIL). The other figures are the files loader-<name>.svg, fetched once and put inline
+// (an <img> would get neither the accent colour nor the theme).
+const LOADER_SVG = {
+  bike: `<svg class="loader-bike" viewBox="0 0 72 44">
       <line class="loader-road" x1="0" y1="40.5" x2="72" y2="40.5"/>
       <g class="loader-ride">
         <path class="loader-leg far" d="M29.6 12.6L37.1 22.5L28.4 31L31 31.3"><animate attributeName="d" dur="0.9s" repeatCount="indefinite" values="M29.6 12.6L37.1 22.5L28.4 31L31 31.3;M29.6 12.6L38.2 21.5L28.8 29.2L31.4 29.5;M29.6 12.6L39.4 20.2L29.7 27.7L32.3 28;M29.6 12.6L40.4 18.7L31.2 26.8L33.8 27.1;M29.6 12.6L41.1 17.3L33 26.4L35.6 26.7;M29.6 12.6L41.4 16.5L34.8 26.8L37.4 27.1;M29.6 12.6L41.3 16.6L36.3 27.7L38.9 28;M29.6 12.6L40.9 17.6L37.2 29.2L39.8 29.5;M29.6 12.6L40.2 19.1L37.6 31L40.2 31.3;M29.6 12.6L39 20.7L37.2 32.8L39.8 33.1;M29.6 12.6L37.5 22.1L36.3 34.3L38.9 34.6;M29.6 12.6L36.1 23.1L34.8 35.2L37.4 35.5;M29.6 12.6L35.3 23.6L33 35.6L35.6 35.9;M29.6 12.6L35.1 23.7L31.2 35.2L33.8 35.5;M29.6 12.6L35.5 23.5L29.7 34.3L32.3 34.6;M29.6 12.6L36.2 23.1L28.8 32.8L31.4 33.1;M29.6 12.6L37.1 22.5L28.4 31L31 31.3"/></path>
@@ -357,7 +360,34 @@ function loaderHtml(label = "Loading…") {
         <path class="loader-rider" d="M29.6 12.6Q35.6 6.4 43.2 7.6M43.2 7.6 47 11.4 53.4 15.4"/><circle class="loader-head" cx="47" cy="4.2" r="3"/>
         <path class="loader-leg" d="M29.6 12.6L40.2 19.1L37.6 31L40.2 31.3"><animate attributeName="d" dur="0.9s" repeatCount="indefinite" values="M29.6 12.6L40.2 19.1L37.6 31L40.2 31.3;M29.6 12.6L39 20.7L37.2 32.8L39.8 33.1;M29.6 12.6L37.5 22.1L36.3 34.3L38.9 34.6;M29.6 12.6L36.1 23.1L34.8 35.2L37.4 35.5;M29.6 12.6L35.3 23.6L33 35.6L35.6 35.9;M29.6 12.6L35.1 23.7L31.2 35.2L33.8 35.5;M29.6 12.6L35.5 23.5L29.7 34.3L32.3 34.6;M29.6 12.6L36.2 23.1L28.8 32.8L31.4 33.1;M29.6 12.6L37.1 22.5L28.4 31L31 31.3;M29.6 12.6L38.2 21.5L28.8 29.2L31.4 29.5;M29.6 12.6L39.4 20.2L29.7 27.7L32.3 28;M29.6 12.6L40.4 18.7L31.2 26.8L33.8 27.1;M29.6 12.6L41.1 17.3L33 26.4L35.6 26.7;M29.6 12.6L41.4 16.5L34.8 26.8L37.4 27.1;M29.6 12.6L41.3 16.6L36.3 27.7L38.9 28;M29.6 12.6L40.9 17.6L37.2 29.2L39.8 29.5;M29.6 12.6L40.2 19.1L37.6 31L40.2 31.3"/></path>
       </g>
-    </svg>
+    </svg>`,
+};
+const LOADERS = ["bike", "runner", "treadmill", "walk", "climb", "football", "trainer", "rowing", "kayak"];
+for (const name of LOADERS.filter((n) => !LOADER_SVG[n])) {
+  fetch(`loader-${name}.svg`).then((r) => (r.ok ? r.text() : null)).then((svg) => {
+    if (!svg) return;
+    LOADER_SVG[name] = svg;
+    // a loader drawn before its file arrived
+    document.querySelectorAll(`[data-loader="${name}"]`).forEach((el) => { el.innerHTML = svg; });
+  }).catch(() => {});
+}
+// The figure of an activity's sport; null: none fits (then a random one).
+function sportLoader({ activity_type: type, category }) {
+  if (["treadmill_run", "indoor_run", "virtual_run"].includes(type)) return "treadmill";
+  if (["indoor_ride", "spin", "virtual_ride"].includes(type)) return "trainer";
+  if (["row", "indoor_row"].includes(type)) return "rowing";
+  if (["kayak", "canoe", "paddle"].includes(type)) return "kayak";
+  if (["floor_climb", "stair_stepper"].includes(type)) return "climb";
+  if (type === "soccer") return "football";
+  if (type.startsWith("wheelchair_")) return null;
+  return { run: "runner", ride: "bike", walk: "walk", hike: "climb", climbing: "climb" }[category] ?? null;
+}
+let loaderPick = null; // the figure of the page shown: its loaders all show the same one
+
+function loaderHtml(label = "Loading…") {
+  loaderPick ??= LOADERS[Math.floor(Math.random() * LOADERS.length)];
+  return `<div class="loader" role="status" aria-live="polite">
+    <span class="loader-figure" data-loader="${loaderPick}" aria-hidden="true">${LOADER_SVG[loaderPick] ?? ""}</span>
     <span class="hint">${label}</span></div>`;
 }
 
@@ -894,6 +924,8 @@ const CHART_DEFS = [
 ];
 const chartDefault = (key, a) => ["hr", "speed", "altitude"].includes(key) || (a.category === "ride" && ["power", "cadence"].includes(key));
 
+var SHOWN_TRACK = null; // the route of the activity page shown (a card fits its map to it)
+
 // `col`: one column of a shared activity (together.js › renderTogether) - drawn into col.root
 // without the page header, map, segments and files; the charts wait for mount() and share the
 // clock of col.pair; col.route stands for the page's map. Returns the column's handle.
@@ -913,6 +945,7 @@ async function renderActivity(id, col = null) {
     a.has_gps && !col ? api(`activities/${id}/track`).catch(() => null) : null,
     workoutOf(a) === "intervals" ? (savedLines ? { splits: savedLines.splits } : api(`activities/${id}/intervals`).catch(() => null)) : null,
   ]);
+  if (!col) SHOWN_TRACK = track;
   const st = s.streams;
   const onFoot = ["run", "walk", "hike"].includes(a.category);
   const cadUnit = onFoot ? "spm" : "rpm";
@@ -1292,7 +1325,7 @@ async function renderActivity(id, col = null) {
         `<button class="badge" data-fix="altitude">Correct altitude</button>`) : ""}
       ${hasVals(st.speed) || hasVals(st.distance) ? row(optLabel("Speed", fixed.includes("speed") ? "Corrected once." : "GPS jumps taken out."),
         `<button class="badge" data-fix="speed">Correct speed</button>`) : ""}
-      ${row(optLabel("Statistics", a.excluded ? "Left out of records." : "Counted in records."),
+      ${row(optLabel("Statistics", a.excluded ? "Left out of statistics and records, still counts in Fitness." : "Counted in statistics, records and Fitness."),
         `<button class="badge" data-exclude="${a.excluded ? "0" : "1"}">${a.excluded ? "Include again" : "Exclude from statistics"}</button>`)}
     </div>`;
   const hasData = (arr) => Array.isArray(arr) && arr.some((v) => v != null && v > 0);
@@ -1353,7 +1386,7 @@ async function renderActivity(id, col = null) {
     ${chartsBox}
     ${PAIR ? "" : (a.segments || []).map((s, k) => segmentCardHtml(a, s, k)).join("") /* a pair has no segment pages */}
     ${lapsCard}
-    ${track ? `<div class="card" data-new-tiles hidden></div>` : ""}
+    ${track && !document.body.classList.contains("embed-detail") ? `<div class="card" data-new-tiles hidden></div>` : ""}
     <div class="card"><h3>Source files</h3>
       ${a.files.map((f) => `<div>${esc(f.rel_path)}${f.zip_member ? " › " + esc(f.zip_member) : ""} ${state(f.status)}${f.imported_at ? ` <span class="hint">imported ${browserTime(f.imported_at)}</span>` : ""}</div>`).join("") || hint("None")}</div>`;
   if (!col) bindBadges(view); // a column's badges are bound with the page header's
@@ -1430,7 +1463,7 @@ async function renderActivity(id, col = null) {
     const excl = panel.querySelector("[data-exclude]");
     if (excl) excl.onclick = async () => {
       const out = excl.dataset.exclude === "1";
-      if (out && !confirm("Exclude this activity from statistics?\n\nIt stays in Activities, but its totals, records, best efforts and segment times are left out until you include it again.\n\nContinue?")) return;
+      if (out && !confirm("Exclude this activity from statistics?\n\nIt stays in Activities, but its totals, records, best efforts and segment times are left out until you include it again. Its training load still counts in Fitness.\n\nContinue?")) return;
       await api("activities/" + id, { method: "PATCH", body: JSON.stringify({ excluded: out }) });
       renderActivity(id);
     };
@@ -2309,13 +2342,15 @@ function drawActivityRoute(route) {
 // ---- Maps (MapLibre GL, loaded on first use from the local vendor folder) -----------
 
 let maplibreReady = null;
+// A file index.html only names (<link rel=…>), with the version of its content.
+const assetUrl = (rel) => document.querySelector(`link[rel="${rel}"]`).getAttribute("href");
 function loadMapLibre() {
   maplibreReady ??= new Promise((resolve, reject) => {
     const css = document.createElement("link");
-    css.rel = "stylesheet"; css.href = "vendor/maplibre-gl.css";
+    css.rel = "stylesheet"; css.href = assetUrl("map-style");
     document.head.appendChild(css);
     const js = document.createElement("script");
-    js.src = "vendor/maplibre-gl.js";
+    js.src = assetUrl("map-script");
     js.onload = () => resolve(window.maplibregl);
     js.onerror = () => reject(new Error("Map library failed to load"));
     document.head.appendChild(js);
@@ -2634,17 +2669,21 @@ function tileXY(lat, lon, z) {
   return [((lon + 180) / 360) * n, ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n];
 }
 // Every tile a straight segment passes through, in order (a grid walk: crossing an x or a y
-// edge, whichever comes first), so a line cutting the corner of a tile counts it too.
-function walkTiles([ax, ay], [bx, by], add) {
+// edge, whichever comes first), so a line cutting the corner of a tile counts it too. The
+// segment goes the short way round the globe (across 180° when that is nearer), as explorer.py.
+function walkTiles([ax, ay], [bx, by], z, add) {
+  const n = 2 ** z;
+  if (Math.abs(bx - ax) > n / 2) bx += bx < ax ? n : -n;
   let x = Math.floor(ax), y = Math.floor(ay);
   const ex = Math.floor(bx), ey = Math.floor(by), dx = bx - ax, dy = by - ay;
   const sx = Math.sign(dx), sy = Math.sign(dy);
   const tdx = dx ? Math.abs(1 / dx) : Infinity, tdy = dy ? Math.abs(1 / dy) : Infinity;
   let tx = dx > 0 ? (x + 1 - ax) / dx : dx < 0 ? (ax - x) / -dx : Infinity;
   let ty = dy > 0 ? (y + 1 - ay) / dy : dy < 0 ? (ay - y) / -dy : Infinity;
-  for (let guard = 0; (x !== ex || y !== ey) && guard < 100000; guard++) {
-    if (tx < ty) { x += sx; tx += tdx; } else { y += sy; ty += tdy; }
-    add(x, y);
+  // never past the end's column or row: a segment ending on a grid corner stops there
+  while (x !== ex || y !== ey) {
+    if (x !== ex && (y === ey || tx < ty)) { x += sx; tx += tdx; } else { y += sy; ty += tdy; }
+    add(((x % n) + n) % n, y);
   }
 }
 
@@ -2672,7 +2711,7 @@ function computeTiles(tracks, z) {
     };
     for (const [lon, lat] of t.coords) {
       const p = tileXY(lat, lon, z);
-      if (prev) walkTiles(prev, p, add); // every tile on the way, corners included
+      if (prev) walkTiles(prev, p, z, add); // every tile on the way, corners included
       else add(Math.floor(p[0]), Math.floor(p[1]));
       prev = p;
     }
@@ -3318,6 +3357,7 @@ const SETTINGS_TABS = [
   ["data", "Data sources", svg(`<ellipse cx="12" cy="5.5" rx="7.5" ry="2.5"/><path d="M4.5 5.5v13c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5v-13"/><path d="M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/>`)],
   ["people", "People", svg(`<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c2 .7 3.2 2.5 3.6 5.2"/>`)],
   ["workouts", "Workouts API", svg(`<rect x="3" y="12" width="4" height="8" rx="1"/><rect x="10" y="5" width="4" height="15" rx="1"/><rect x="17" y="9" width="4" height="11" rx="1"/>`)],
+  ["mcp", "MCP", svg(`<path d="M12 3l1.8 4.9L19 9.5l-5.2 1.6L12 16l-1.8-4.9L5 9.5l5.2-1.6z"/><path d="M18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>`)],
   ["import", "Imported", svg(`<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/>`)],
   ["backup", "Backup", svg(`<path d="M4 7h16v13H4z"/><path d="M2 4h20v3H2z"/><path d="M10 11h4"/>`)],
   ["log", "Log", svg(`<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 11h7M9 15h7M9 19h4"/>`)],
@@ -3333,6 +3373,7 @@ async function renderSettings(tab, params) {
   else if (tab === "backup") await settingsBackup(el);
   else if (tab === "workouts") await settingsWorkouts(el);
   else if (tab === "log") await settingsLog(el);
+  else if (tab === "mcp") await settingsMcp(el);
   else await settingsGeneral(el, tab);
 }
 
@@ -3382,6 +3423,23 @@ async function settingsLog(el) {
 
 // General (appearance, road surface) and Data (sources: Garmin Connect, upload, folder, Strava)
 // share one function; `tab` picks the cards.
+// Settings › General › Storage: files and their size by place (GET /api/storage).
+const STORAGE_LABEL = {
+  database: "Database", uploads: "Uploaded and downloaded files", folder: "Watched folder",
+  exports: "Exports", tiles: "Map tiles (cache)", other: "Other (logs, pictures…)",
+};
+async function showStorage(card) {
+  const data = await api("storage").catch(() => null);
+  if (!card.isConnected) return;
+  const title = card.querySelector("h3").outerHTML;
+  if (!data) { card.innerHTML = `${title}${state("Not available", "bad")}`; return; }
+  const line = (label, x, path = "") => `<tr><td>${label}</td><td class="num">${num(x.files)}</td>
+    <td class="num">${fmtSize(x.bytes)}</td><td class="wrap">${path}</td></tr>`;
+  card.innerHTML = `${title}<div class="scroll"><table class="data storage"><thead><tr><th>Content</th><th class="num">Files</th><th class="num">Size</th><th>Folder</th></tr></thead>
+    <tbody>${data.items.map((x) => line(STORAGE_LABEL[x.key] || esc(x.key), x, `<code>${esc(x.path)}</code>`)).join("")}
+      ${line("<b>Total</b>", data)}</tbody></table></div>`;
+}
+
 async function settingsGeneral(el, tab = "general") {
   const [s, devices, garminState, icuFiles] = await Promise.all([api("settings"), api("devices"), api("garmin"),
     tab === "data" ? api("icu-files").catch(() => ({ persons: {} })) : { persons: {} }]);
@@ -3499,7 +3557,7 @@ async function settingsGeneral(el, tab = "general") {
       ${a && a.last_error ? `<div class="hint garmin-err">${esc(a.last_error)}</div>` : ""}
       <div class="garmin-form">
         <label><span class="opt-label">Personal API key</span>
-          <input type="password" name="gkey" autocomplete="off" spellcheck="false" placeholder="${a ? "Stored — paste a new key to replace it" : "Paste the key from Garmin Connect"}"></label>
+          <input type="password" name="gkey" autocomplete="off" spellcheck="false" placeholder="${a?.key_hint ? "Stored — paste a new key to replace it" : "Paste the key from Garmin Connect"}"></label>
         <label><span class="opt-label">Download from</span>
           <input type="date" name="gfrom" value="${esc(a?.history_from || "")}" title="Empty = the whole history"></label>
         <div class="garmin-actions">
@@ -3567,6 +3625,10 @@ async function settingsGeneral(el, tab = "general") {
       ${choice("surface_mode", "background", s.surface_mode, "All activities, slowly in the background", "Newest first, one at a time with a pause; opened activities are then ready.")}
       <div>${state(`${num(s.surface_progress.done)} of ${num(s.surface_progress.total)} activities with a route done`)} <span data-msg></span></div>
     </div>
+    <div class="card" data-storage>
+      <h3>Storage <span class="title-note">(files kept now)</span></h3>
+      ${loaderHtml()}
+    </div>
     <div class="card">
       <h3>Support Trailbook</h3>
       <div class="hint">Trailbook is free. If it helps you, you can support its development.</div>
@@ -3579,6 +3641,8 @@ async function settingsGeneral(el, tab = "general") {
   };
   bindBadges(el);
   bindUpdateCard(el);
+  const storage = el.querySelector("[data-storage]");
+  if (storage) showStorage(storage); // counted apart: the page does not wait for it
   el.querySelectorAll("[data-accent]").forEach((b) => b.onclick = () => {
     store.set("accent", b.dataset.accent);
     applyAccent();
@@ -3895,7 +3959,7 @@ function dayContent(f) {
 
 // File column: only the file name; the full path (and the ZIP member) on hover.
 function fileShort(f) {
-  if (f.kind === "day") return `<span class="file-short">Garmin Connect</span>`;
+  if (f.kind !== "file") return `<span class="file-short">Garmin Connect</span>`;
   const full = f.rel_path + (f.zip_member ? " › " + f.zip_member : "");
   const name = f.zip_member || f.rel_path.split("/").pop();
   return `<span class="file-short" title="${esc(full)}">${name !== full ? "…" : ""}${esc(name)}</span>`;
@@ -3903,6 +3967,10 @@ function fileShort(f) {
 
 function fileContent(f) {
   if (f.kind === "day") return dayContent(f);
+  if (f.kind === "weight") {
+    const { weight, fat_pct } = f.weigh_in;
+    return `<span class="tb-metric-name">${metricIcon("weight", 16)}<span>Weigh-in</span></span> <span class="hint">${num(weight, 1)} kg${fat_pct == null ? "" : ` · body fat ${num(fat_pct, 1)} %`}</span>`;
+  }
   if (f.activity_id && f.status !== "duplicate") {
     return `<a class="tb-activity-name" href="#/activity/${f.activity_id}">${typeIcon(f.activity_type)}<span>${esc(f.name || typeLabel(f.activity_type))}</span></a>${f.name ? `
       <span class="hint">${esc(typeLabel(f.activity_type))}</span>` : ""}`;
@@ -3916,7 +3984,7 @@ function fileContent(f) {
 }
 
 function fileActions(f) {
-  if (f.kind === "day") return "";
+  if (f.kind !== "file") return "";
   const owner = f.status === "imported" || f.prev_status === "imported";
   return [
     f.status === "error" ? `<button class="small" data-retry="${f.id}">Retry</button>` : "",
@@ -4040,7 +4108,10 @@ function renderAlerts(alerts) {
   el.hidden = !lines.length;
   el.innerHTML = lines.join("<br>");
 }
-api("update").then((u) => { if (u.enabled) { UPDATE = u; renderAlerts(LAST_ALERTS); setHeaderHeight(); } }).catch(() => {});
+// (a Home Assistant card shows no alerts, so it does not ask)
+if (!document.documentElement.classList.contains("embed-page")) {
+  api("update").then((u) => { if (u.enabled) { UPDATE = u; renderAlerts(LAST_ALERTS); setHeaderHeight(); } }).catch(() => {});
+}
 
 // Release notes (the changelog section): "### Added" headings and "- " lines.
 function releaseNotesHtml(md) {
@@ -4149,14 +4220,23 @@ new MutationObserver(() => document.body.classList.toggle("fullmap", Boolean(vie
   .observe(view, { childList: true });
 
 let pageLoader = null;
+let routeTurn = 0; // counts route() calls: a late answer for a page left meanwhile is dropped
 let APP = null; // /api/info, asked once: `ha` = running as the Home Assistant app
 async function route() {
   clearTimeout(timer);
-  // A page that takes long (over 0,4 s) shows the cyclist meanwhile; only while the old page is
+  // A page that takes long (over 0,4 s) shows the loader meanwhile; only while the old page is
   // still there (a page that started drawing itself is left alone).
   clearTimeout(pageLoader);
   const shown = view.firstElementChild;
-  pageLoader = setTimeout(() => { if (view.firstElementChild === shown) view.innerHTML = `<div class="page-loader">${loaderHtml()}</div>`; }, 400);
+  loaderPick = null;
+  const turn = ++routeTurn;
+  const opened = location.hash.match(/^#\/(?:activity|together)\/(\d+)/)?.[1];
+  const sport = opened && api(`activities/${opened}/sport`)
+    .then((s) => { if (turn === routeTurn) loaderPick = sportLoader(s); }).catch(() => {});
+  pageLoader = setTimeout(async () => {
+    await sport;
+    if (turn === routeTurn && view.firstElementChild === shown) view.innerHTML = `<div class="page-loader">${loaderHtml()}</div>`;
+  }, 400);
   stopObservers();
   disposeMap();
   const [path, query] = (location.hash.slice(1) || "/activities").split("?");

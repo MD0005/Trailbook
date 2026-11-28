@@ -162,7 +162,9 @@ def _clean_step(s: dict, target_kind: str) -> dict:
         else:
             raise PlanError("the step target does not match the workout target")
     cue = re.sub(r"\s+", " ", str(s.get("cue") or "")).strip()[:40]
-    return {"type": s["type"], "length": {"kind": kind, "value": round(value)}, "target": target,
+    # a rest stands still, so it has a time; a distance is covered moving: a recovery
+    typ = "recovery" if s["type"] == "rest" and kind == "distance" else s["type"]
+    return {"type": typ, "length": {"kind": kind, "value": round(value)}, "target": target,
             "cue": cue}  # fmt: skip
 
 
@@ -346,7 +348,8 @@ def estimate(w: dict, ctx: dict) -> dict:
                 else:
                     zlo, zhi = zone_of(s["target"], kind, bounds)
                     speed = c["speed"] * _interp(SPEED_SHARE[kind], (zlo + zhi) / 2)
-                if s["type"] == "rest":
+                # (a rest over a distance, saved before clean() made it a recovery, moves)
+                if s["type"] == "rest" and s["length"]["kind"] == "time":
                     speed = 0.0
                 v = s["length"]["value"]
                 if s["length"]["kind"] == "time":

@@ -5,15 +5,17 @@ otherwise a FIT file written from what is stored (records, laps, session).
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import struct
+import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 from garmin_fit_sdk import Profile
 
-from . import importer, streams
+from . import importer, sports, streams
 
 FIT_EPOCH = datetime(1989, 12, 31, tzinfo=UTC)
 _BASE = {  # FIT base type: (code, struct format, invalid value)
@@ -206,6 +208,20 @@ def fit_bytes(
     """Export › FIT: the own file unless the activity was corrected, else one written here."""
     own = None if a["fixes"] else original_fit(conn, a, root, uploads_dir)
     return own or write_fit(conn, a)
+
+
+def activity_name(a: sqlite3.Row) -> str:
+    """The activity's name, or its type's."""
+    t = sports.TYPES.get(a["activity_type"])
+    return a["name"] or (t.en if t else "Activity")
+
+
+def file_base(a: sqlite3.Row) -> str:
+    """A download's file name without the suffix: local date and the name in plain ASCII."""
+    local = _start(a) + timedelta(seconds=a["utc_offset_s"] or 0)
+    label = activity_name(a).replace("ł", "l").replace("Ł", "L")
+    plain = unicodedata.normalize("NFKD", label).encode("ascii", "ignore").decode()
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", f"{local:%Y-%m-%d}-{plain}").strip("-")[:80]
 
 
 def gpx_text(conn: sqlite3.Connection, a: sqlite3.Row, name: str) -> str | None:

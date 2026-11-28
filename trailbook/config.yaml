@@ -1,7 +1,7 @@
 # Bump `version` to ship a change to Home Assistant: CI builds the images for a new version,
 # then HA shows the update (Settings › Apps › Trailbook).
 name: Trailbook
-version: "0.1.30"
+version: "0.1.31"
 slug: trailbook
 description: Garmin training log at home — route map, statistics and charts
 url: https://github.com/MD0005/Trailbook
@@ -15,6 +15,12 @@ boot: auto
 init: true
 ingress: true
 ingress_port: 8099
+# Only the MCP for an AI assistant answers here. Closed until the person enters a port number
+# (Configuration > Network); then also switched on in Trailbook (Settings > MCP).
+ports:
+  8100/tcp: null
+ports_description:
+  8100/tcp: MCP for an AI assistant; empty = closed, enter 8100 to use it
 panel_icon: mdi:map-marker-path
 panel_title: Trailbook
 backup: hot

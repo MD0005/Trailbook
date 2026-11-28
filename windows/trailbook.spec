@@ -10,6 +10,7 @@ a = Analysis(
     pathex=[str(ROOT / "backend" / "src")],
     datas=[
         (str(SRC / "static"), "trailbook/static"),
+        (str(SRC / "mcp" / "bridge.js"), "trailbook/mcp"),
         (str(ROOT / "trailbook" / "icon.png"), "."),
     ],
     # imported lazily or by name (uvicorn picks its loop / protocol at run time)

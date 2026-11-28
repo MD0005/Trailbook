@@ -11,6 +11,8 @@ const SESSION_COOKIE = "ingress_session";
 const VALIDATE_MS = 60000;
 const PHONE_W = 420; // Activity detailed: laid out as on a phone
 const MAX_SCALE = 1.6;
+const BAR_W = 24; // the room beside a card where a scroll bar is drawn, unseen
+const WAIT_MS = 4000; // the longest the cards off the screen wait for one on it
 
 const RENEW_TRIES = 3; // a frame refused (401) is loaded again with a checked session
 
@@ -20,6 +22,13 @@ let sessionCheck = null; // one check at a time
 let addonPromise = null;
 let lastHass = null;
 const shown = new Set(); // the cards on the page
+
+// The cards on the screen load first, the others right after them.
+const first = new Set(); // cards on the screen, loading
+const later = new Set(); // cards not loaded yet
+function loadLater() {
+  if (!first.size) for (const card of [...later]) card._start(false);
+}
 
 function setCookie(session) {
   const secure = location.protocol === "https:" ? ";Secure" : "";
@@ -69,7 +78,7 @@ class TrailbookCard extends HTMLElement {
   setConfig(config) {
     if (!config || !config.card) throw new Error("Set `card:` to the id of a card made in Trailbook (Home Assistant › Cards).");
     this._config = config;
-    if (this._frame) this._load();
+    if (this._frame && !later.has(this)) this._load(); // one still waiting takes it when it loads
   }
 
   set hass(hass) {
@@ -80,14 +89,53 @@ class TrailbookCard extends HTMLElement {
 
   connectedCallback() {
     shown.add(this);
-    if (this._away) { this._away = false; this._load(); }
+    if (this._away) { this._away = false; this._queue(); }
   }
 
   // A card taken off the page (another view, a closed window) loads again when it is back:
   // putting a frame back reloads it, and that must not happen with an old session.
   disconnectedCallback() {
     shown.delete(this);
+    this._unqueue();
+    setTimeout(loadLater); // once every card leaving with this one has left
     if (this._frame) { this._away = true; this._frame.removeAttribute("src"); }
+  }
+
+  // Waits for its turn: at once on the screen (or scrolled to), else when the cards on the
+  // screen are drawn.
+  _queue() {
+    this._unqueue();
+    later.add(this);
+    // The browser tells every card at once whether it is on the screen: those start there and
+    // then, so a card off it asks for its turn only after them.
+    this._seen = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) this._start(true);
+      else setTimeout(loadLater);
+    });
+    this._seen.observe(this);
+    this._timers = [setTimeout(() => this._start(false), WAIT_MS)];
+  }
+
+  _start(onScreen) {
+    if (!later.has(this)) return;
+    this._unqueue();
+    if (onScreen) {
+      first.add(this);
+      this._timers = [setTimeout(() => this._ready(), WAIT_MS)];
+    }
+    this._load();
+  }
+
+  // Drawn (or given up on): the cards waiting go once none on the screen is loading.
+  _ready() {
+    if (first.delete(this)) loadLater();
+  }
+
+  _unqueue() {
+    this._seen?.disconnect();
+    this._timers?.forEach(clearTimeout);
+    later.delete(this);
+    first.delete(this);
   }
 
   getCardSize() { return Math.ceil((this._height || 300) / 50); }
@@ -100,11 +148,15 @@ class TrailbookCard extends HTMLElement {
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `<style>
         :host { display: block; height: 100%; }
-        ha-card { height: 100%; overflow: hidden auto; display: flex; flex-direction: column; scrollbar-width: none; }
-        ha-card::-webkit-scrollbar { display: none; }
+        ha-card { height: 100%; overflow: hidden; display: flex; flex-direction: column; }
+        /* Phones and tablets may draw a scroll bar whatever the styles say: the scrolling box is
+           wider than the card, so its bar falls outside the card and is cut off. */
+        .scroll { flex: 1; min-height: 0; width: calc(100% + ${BAR_W}px); padding-right: ${BAR_W}px; box-sizing: border-box;
+                  overflow: hidden auto; display: flex; flex-direction: column; scrollbar-width: none; }
+        .scroll::-webkit-scrollbar { display: none; }
         iframe { border: 0; width: 100%; flex: 1 0 auto; display: block; background: transparent; }
         .msg { padding: 16px; color: var(--secondary-text-color); font-size: 14px; }
-      </style><ha-card><div class="msg">Loading…</div><iframe hidden title="Trailbook"></iframe></ha-card>`;
+      </style><ha-card><div class="scroll"><div class="msg">Loading…</div><iframe hidden title="Trailbook" scrolling="no"></iframe></div></ha-card>`;
     this._msg = root.querySelector(".msg");
     this._frame = root.querySelector("iframe");
     // Ingress answers "401: Unauthorized" in place of the page when it refuses the session.
@@ -125,9 +177,10 @@ class TrailbookCard extends HTMLElement {
       if (e.data.fill) { this._frame.style.height = ""; this._frame.style.minHeight = `${e.data.height}px`; }
       else { this._frame.style.minHeight = ""; this._frame.style.height = `${e.data.height}px`; }
       this._fit();
+      if (e.data.ready) this._ready();
     });
     new ResizeObserver(() => this._fit()).observe(this);
-    this._load();
+    this._queue();
   }
 
   // The frame once more with a checked session (a new one from the second try on); a few tries
@@ -169,6 +222,7 @@ class TrailbookCard extends HTMLElement {
       this._msg.textContent = admin ? "Trailbook cards are shown to administrators only." : `Trailbook: ${e.message || e}`;
       this._msg.hidden = false;
       this._frame.hidden = true;
+      this._ready();
     }
   }
 }

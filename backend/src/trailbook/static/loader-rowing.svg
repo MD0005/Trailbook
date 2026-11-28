@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="loader-rowing" width="72" height="44" viewBox="0 0 72 44"
+     fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+  <title>Rowing ergometer</title>
+  <style>
+    .loader-rowing { color: var(--accent, #0284c7); }
+    .loader-rowing .figure { color: color-mix(in srgb, currentColor 55%, var(--fg, #1b1e25)); }
+    .loader-rowing .road { stroke: var(--muted, #667085); stroke-opacity: .23; }
+  </style>
+  <path d="M10 33h36M12 33l-2 6m-3 0h7M46 29l3 10h11M45 32l4-6" stroke-width="1.9" />
+  <circle cx="56" cy="27" r="6.8" stroke-width="2"/><circle cx="56" cy="27" r="2.4" stroke-width="1.3"/>
+  <path d="M51 21L55 22" stroke-width="1.1"><animate attributeName="d" dur="1.8s" repeatCount="indefinite" values="M51 21L55 22;
+            M44 21L55 22;
+            M32 21L55 22;
+            M24 21L55 22;
+            M32 21L55 22;
+            M44 21L55 22;
+            M51 21L55 22"/></path>
+  <path d="M33 29L39 29" stroke-width="2.8"><animate attributeName="d" dur="1.8s" repeatCount="indefinite" values="M33 29L39 29;
+            M26 29L32 29;
+            M18 29L24 29;
+            M17 29L23 29;
+            M19 29L25 29;
+            M25 29L31 29;
+            M33 29L39 29"/></path>
+  <g class="figure">
+  <path d="M36 26L42 18L46 30L48 29" stroke-width="2.7"><animate attributeName="d" dur="1.8s" repeatCount="indefinite" values="M36 26L42 18L46 30L48 29;
+            M29 26L39 22L46 30L48 29;
+            M21 26L34 27L46 30L48 29;
+            M20 26L33 28L46 30L48 29;
+            M22 26L35 26L46 30L48 29;
+            M28 26L39 22L46 30L48 29;
+            M36 26L42 18L46 30L48 29"/></path>
+  <path d="M36 26L40 16" stroke-width="2.6"><animate attributeName="d" dur="1.8s" repeatCount="indefinite" values="M36 26L40 16;
+            M29 26L32 16;
+            M21 26L19 16;
+            M20 26L15 17;
+            M22 26L19 16;
+            M28 26L31 16;
+            M36 26L40 16"/></path>
+  <path d="M40 16L46 18L51 21" stroke-width="2.6"><animate attributeName="d" dur="1.8s" repeatCount="indefinite" values="M40 16L46 18L51 21;
+            M32 16L38 18L44 21;
+            M19 16L25 20L32 21;
+            M15 17L15 24L24 21;
+            M19 16L25 19L32 21;
+            M31 16L37 18L44 21;
+            M40 16L46 18L51 21"/></path>
+  <circle cx="41" cy="11.9" r="3" fill="currentColor" stroke="none"><animate attributeName="cx" dur="1.8s" repeatCount="indefinite" values="41;
+            33;
+            20;
+            16;
+            20;
+            32;
+            41"/><animate attributeName="cy" dur="1.8s" repeatCount="indefinite" values="11.9;
+            11.9;
+            11.9;
+            12.9;
+            11.9;
+            11.9;
+            11.9"/></circle>
+  </g>
+</svg>

@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="loader-climb" width="72" height="44" viewBox="0 0 72 44"
+     fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+  <title>Uphill hiking</title>
+  <style>
+    .loader-climb { color: var(--accent, #0284c7); }
+    .loader-climb .figure { color: color-mix(in srgb, currentColor 55%, var(--fg, #1b1e25)); }
+    .loader-climb .road { stroke: var(--muted, #667085); stroke-opacity: .23; }
+  </style>
+  <g transform="rotate(10 34 32)">
+    <path class="road" d="M22 44L64 2" stroke-width="1.6" stroke-dasharray="7 4.3">
+      <animate attributeName="stroke-dashoffset" from="0" to="11.3" dur=".65s" repeatCount="indefinite"/>
+    </path>
+      <path d="M40 15L42 24" stroke-width="1.15" opacity=".85">
+        <animate attributeName="d" dur="1.3s" repeatCount="indefinite" values="M40 15L42 24;
+          M39 15.5L40 26;
+          M38 16L38 28;
+          M37 16.5L36 30;
+          M36 17L34 32;
+          M37 15L35 28;
+          M39 13L38 25;
+          M41 13.5L41 23;
+          M40 15L42 24"/>
+      </path>
+    <g class="figure">
+      <g opacity=".84">
+      <path d="M32 17.8L35.56 26.93L30 35L32.3 33.55" stroke-width="2.7" >
+        <animate attributeName="d" dur="1.3s" repeatCount="indefinite" values="M32 17.8L35.56 26.93L30 35L32.3 33.55;
+          M32.4 18L38.32 25.81L30 31L32.3 29.55;
+          M32.7 17.5L41.67 21.44L33 26L35.3 24.55;
+          M32.5 17.2L42.3 17.49L36 25L38.3 23.55;
+          M32 17.8L41.8 17.97L38 27L40.3 25.55;
+          M32.4 18L41.72 21.04L36 29L38.3 27.55;
+          M32.7 17.5L40.39 23.57L34 31L36.3 29.55;
+          M32.5 17.2L38.04 25.28L32 33L34.3 31.55;
+          M32 17.8L35.56 26.93L30 35L32.3 33.55"/>
+      </path>
+      <path d="M36.6 8.9L33.9 15.9L36 17" stroke-width="2.55" >
+        <animate attributeName="d" dur="1.3s" repeatCount="indefinite" values="M36.6 8.9L33.9 15.9L36 17;
+          M37 9.1L34.65 16.1L37 15;
+          M37.3 8.6L35.65 15.6L39 13;
+          M37.1 8.3L36.15 15.3L41 13.5;
+          M36.6 8.9L35.3 15.9L40 15;
+          M37 9.1L35.35 16.1L39 15.5;
+          M37.3 8.6L35.3 15.6L38 16;
+          M37.1 8.3L34.75 15.3L37 16.5;
+          M36.6 8.9L33.9 15.9L36 17"/>
+      </path>
+      </g>
+      <path d="M32 17.8L36.6 8.9" stroke-width="2.6" >
+        <animate attributeName="d" dur="1.3s" repeatCount="indefinite" values="M32 17.8L36.6 8.9;
+          M32.4 18L37 9.1;
+          M32.7 17.5L37.3 8.6;
+          M32.5 17.2L37.1 8.3;
+          M32 17.8L36.6 8.9;
+          M32.4 18L37 9.1;
+          M32.7 17.5L37.3 8.6;
+          M32.5 17.2L37.1 8.3;
+          M32 17.8L36.6 8.9"/>
+      </path>
+      <path d="M31 16.8L27 15.6L29.3 9.2L32.7 9.8" stroke-width="1.7" >
+        <animate attributeName="d" dur="1.3s" repeatCount="indefinite" values="M31 16.8L27 15.6L29.3 9.2L32.7 9.8;
+          M31.4 17L27.4 15.8L29.7 9.4L33.1 10;
+          M31.7 16.5L27.7 15.3L30 8.9L33.4 9.5;
+          M31.5 16.2L27.5 15L29.8 8.6L33.2 9.2;
+          M31 16.8L27 15.6L29.3 9.2L32.7 9.8;
+          M31.4 17L27.4 15.8L29.7 9.4L33.1 10;
+          M31.7 16.5L27.7 15.3L30 8.9L33.4 9.5;
+          M31.5 16.2L27.5 15L29.8 8.6L33.2 9.2;
+          M31 16.8L27 15.6L29.3 9.2L32.7 9.8"/>
+      </path>
+      <circle cx="38.3" cy="4.8" r="3" fill="currentColor" stroke="none"><animate attributeName="cx" dur="1.3s" repeatCount="indefinite" values="38.3;
+          38.7;
+          39;
+          38.8;
+          38.3;
+          38.7;
+          39;
+          38.8;
+          38.3"/><animate attributeName="cy" dur="1.3s" repeatCount="indefinite" values="4.8;
+          5;
+          4.5;
+          4.2;
+          4.8;
+          5;
+          4.5;
+          4.2;
+          4.8"/></circle>
+      <path d="M32 17.8L41.8 17.97L38 27L40.3 25.55" stroke-width="2.7" >
+        <animate attributeName="d" dur="1.3s" repeatCount="indefinite" values="M32 17.8L41.8 17.97L38 27L40.3 25.55;
+          M32.4 18L41.72 21.04L36 29L38.3 27.55;
+          M32.7 17.5L40.39 23.57L34 31L36.3 29.55;
+          M32.5 17.2L38.04 25.28L32 33L34.3 31.55;
+          M32 17.8L35.56 26.93L30 35L32.3 33.55;
+          M32.4 18L38.32 25.81L30 31L32.3 29.55;
+          M32.7 17.5L41.67 21.44L33 26L35.3 24.55;
+          M32.5 17.2L42.3 17.49L36 25L38.3 23.55;
+          M32 17.8L41.8 17.97L38 27L40.3 25.55"/>
+      </path>
+      <path d="M36.6 8.9L35.3 15.9L40 15" stroke-width="2.55" >
+        <animate attributeName="d" dur="1.3s" repeatCount="indefinite" values="M36.6 8.9L35.3 15.9L40 15;
+          M37 9.1L35.35 16.1L39 15.5;
+          M37.3 8.6L35.3 15.6L38 16;
+          M37.1 8.3L34.75 15.3L37 16.5;
+          M36.6 8.9L33.9 15.9L36 17;
+          M37 9.1L34.65 16.1L37 15;
+          M37.3 8.6L35.65 15.6L39 13;
+          M37.1 8.3L36.15 15.3L41 13.5;
+          M36.6 8.9L35.3 15.9L40 15"/>
+      </path>
+    </g>
+  </g>
+</svg>

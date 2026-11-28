@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="loader-trainer" width="72" height="44" viewBox="0 0 72 44"
+     fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+  <title>Indoor bike trainer</title>
+  <style>
+    .loader-trainer { color: var(--accent, #0284c7); }
+    .loader-trainer .figure { color: color-mix(in srgb, currentColor 55%, var(--fg, #1b1e25)); }
+    .loader-trainer .road { stroke: var(--muted, #667085); stroke-opacity: .23; }
+  </style>
+  <path class="figure" stroke-width="2.7" opacity=".84" d="M29.6 12.6L37.1 22.5L28.4 31L31 31.3"><animate attributeName="d" dur="0.9s" repeatCount="indefinite" values="M29.6 12.6L37.1 22.5L28.4 31L31 31.3;M29.6 12.6L38.2 21.5L28.8 29.2L31.4 29.5;M29.6 12.6L39.4 20.2L29.7 27.7L32.3 28;M29.6 12.6L40.4 18.7L31.2 26.8L33.8 27.1;M29.6 12.6L41.1 17.3L33 26.4L35.6 26.7;M29.6 12.6L41.4 16.5L34.8 26.8L37.4 27.1;M29.6 12.6L41.3 16.6L36.3 27.7L38.9 28;M29.6 12.6L40.9 17.6L37.2 29.2L39.8 29.5;M29.6 12.6L40.2 19.1L37.6 31L40.2 31.3;M29.6 12.6L39 20.7L37.2 32.8L39.8 33.1;M29.6 12.6L37.5 22.1L36.3 34.3L38.9 34.6;M29.6 12.6L36.1 23.1L34.8 35.2L37.4 35.5;M29.6 12.6L35.3 23.6L33 35.6L35.6 35.9;M29.6 12.6L35.1 23.7L31.2 35.2L33.8 35.5;M29.6 12.6L35.5 23.5L29.7 34.3L32.3 34.6;M29.6 12.6L36.2 23.1L28.8 32.8L31.4 33.1;M29.6 12.6L37.1 22.5L28.4 31L31 31.3"/></path>
+  <!-- Fixed indoor frame, stabilisers and belt-driven flywheel. -->
+  <path d="M19 40h10m15 0h12M24 39l5-9m22 9-4-9" stroke-width="2.1"/>
+  <path d="M29.5 14l3.5 17 13-10 3.5-8M26 14h7M45.5 12.5l4 1 4 2" stroke-width="2.2"/>
+  <path d="M32.5 27.8l13.7-4.6a7.2 7.2 0 1 1 2.9 13.9l-16.6-2.7a3.3 3.3 0 0 1 0-6.6Z" stroke-width="1.8"/>
+  <circle cx="48" cy="30" r="4.8" stroke-width="1.3"/>
+  <g stroke-width="1.1" opacity=".8">
+    <path d="M48 26.7v1.6m2.9 3.4-1.4-.8m-4.4.8 1.4-.8"/>
+    <animateTransform attributeName="transform" type="rotate" from="0 48 30" to="360 48 30" dur=".5s" repeatCount="indefinite"/>
+  </g>
+  <path stroke-width="1.6" opacity=".75" d="M28.4 31L37.6 31"><animate attributeName="d" dur="0.9s" repeatCount="indefinite" values="M28.4 31L37.6 31;M28.8 29.2L37.2 32.8;M29.7 27.7L36.3 34.3;M31.2 26.8L34.8 35.2;M33 26.4L33 35.6;M34.8 26.8L31.2 35.2;M36.3 27.7L29.7 34.3;M37.2 29.2L28.8 32.8;M37.6 31L28.4 31;M37.2 32.8L28.8 29.2;M36.3 34.3L29.7 27.7;M34.8 35.2L31.2 26.8;M33 35.6L33 26.4;M31.2 35.2L34.8 26.8;M29.7 34.3L36.3 27.7;M28.8 32.8L37.2 29.2;M28.4 31L37.6 31"/></path>
+          <path class="figure" stroke-width="2.6" d="M29.6 12.6Q35.6 6.4 43.2 7.6M43.2 7.6 47 11.4 53.4 15.4"/><circle class="figure" stroke="none" fill="currentColor" cx="47" cy="4.2" r="3"/>
+          <path class="figure" stroke-width="2.7" d="M29.6 12.6L40.2 19.1L37.6 31L40.2 31.3"><animate attributeName="d" dur="0.9s" repeatCount="indefinite" values="M29.6 12.6L40.2 19.1L37.6 31L40.2 31.3;M29.6 12.6L39 20.7L37.2 32.8L39.8 33.1;M29.6 12.6L37.5 22.1L36.3 34.3L38.9 34.6;M29.6 12.6L36.1 23.1L34.8 35.2L37.4 35.5;M29.6 12.6L35.3 23.6L33 35.6L35.6 35.9;M29.6 12.6L35.1 23.7L31.2 35.2L33.8 35.5;M29.6 12.6L35.5 23.5L29.7 34.3L32.3 34.6;M29.6 12.6L36.2 23.1L28.8 32.8L31.4 33.1;M29.6 12.6L37.1 22.5L28.4 31L31 31.3;M29.6 12.6L38.2 21.5L28.8 29.2L31.4 29.5;M29.6 12.6L39.4 20.2L29.7 27.7L32.3 28;M29.6 12.6L40.4 18.7L31.2 26.8L33.8 27.1;M29.6 12.6L41.1 17.3L33 26.4L35.6 26.7;M29.6 12.6L41.4 16.5L34.8 26.8L37.4 27.1;M29.6 12.6L41.3 16.6L36.3 27.7L38.9 28;M29.6 12.6L40.9 17.6L37.2 29.2L39.8 29.5;M29.6 12.6L40.2 19.1L37.6 31L40.2 31.3"/></path>
+</svg>

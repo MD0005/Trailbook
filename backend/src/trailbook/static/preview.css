@@ -1690,8 +1690,11 @@ svg.tile-chart { width: 100%; height: 100%; display: block; }
             box-shadow: var(--shadow); font-size: 11px; font-weight: 600; color: var(--fg); white-space: nowrap;
             font-variant-numeric: tabular-nums; opacity: 0; transform: translateY(-3px); transition: opacity .15s, transform .15s; }
 .tile:hover .tile-avg { opacity: 1; transform: none; }
-/* Waiting (loaderHtml): a cyclist riding, the wheels turning and the road passing under */
+/* Waiting (loaderHtml): a moving figure; the cyclist is styled here, the others in their files */
 .loader { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; }
+/* the box keeps its size until the file arrives; no pointer, so a file's <title> is no tooltip */
+.loader-figure { width: 72px; height: 44px; pointer-events: none; }
+.loader-figure svg { display: block; overflow: visible; }
 .loader-bike { width: 72px; height: 44px; overflow: visible; color: var(--accent); }
 .loader-bike * { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .loader-wheel path { stroke-width: 1.1; opacity: .6; }
@@ -1701,10 +1704,10 @@ svg.tile-chart { width: 100%; height: 100%; display: block; }
 .loader-head { fill: color-mix(in srgb, currentColor 55%, var(--fg)); stroke: none; }
 .loader-rider { stroke-width: 2.6; }
 .loader-leg { stroke-width: 2.7; }
-.loader-leg.far { opacity: .35; }
+.loader-leg.far { opacity: .84; }
 .loader-crank { stroke-width: 1.6; opacity: .75; }
 .loader-frame { stroke-width: 1.9; }
-.loader-road { stroke: var(--muted); stroke-width: 1.6; stroke-dasharray: 7 6; animation: loader-road .5s linear infinite; }
+.loader-road { stroke: var(--muted); stroke-opacity: .23; stroke-width: 1.6; stroke-dasharray: 7 6; animation: loader-road .5s linear infinite; }
 .loader-wheel { transform-box: fill-box; transform-origin: center; animation: loader-spin .55s linear infinite; }
 .loader-ride { animation: loader-bob .55s ease-in-out infinite alternate; }
 @keyframes loader-spin { to { transform: rotate(360deg); } }
@@ -2475,6 +2478,7 @@ tr.gear-retired td:not(:last-child), .gear-ylab.gear-retired, .gear-row.gear-ret
 .gear-panel .check small { margin-left: 4px; color: var(--muted); }
 .opt-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; margin-bottom: 4px; font-size: 12px; }
 .gear-panel .opt-line input { flex: 1 1 auto; min-width: 0; }
+.eq-line + .eq-line { margin-top: 10px; }
 .opt-actions { display: flex; justify-content: flex-end; margin-top: 6px; }
 .gear-cursor { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--chart-pin); pointer-events: none; }
 .gear-xaxis { position: relative; height: 34px; font-size: 11px; line-height: 1.25; color: var(--muted); }

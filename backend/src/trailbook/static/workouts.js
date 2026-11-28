@@ -143,7 +143,7 @@ async function settingsWorkouts(el) {
       ${a?.last_error ? `<div class="hint garmin-err">${esc(a.last_error)}</div>` : ""}
       <div class="garmin-form one">
         <label><span class="opt-label">intervals.icu API key</span>
-          <input type="password" name="ikey" autocomplete="off" spellcheck="false" placeholder="${a ? `Stored (${esc(a.key_hint || "")}) — paste a new key to replace it` : "Paste the key from intervals.icu"}"></label>
+          <input type="password" name="ikey" autocomplete="off" spellcheck="false" placeholder="${a?.key_hint ? `Stored (${esc(a.key_hint)}) — paste a new key to replace it` : "Paste the key from intervals.icu"}"></label>
         <div class="garmin-actions">
           <button class="primary small" data-isave>${a ? "Save" : "Connect"}</button>
           ${a ? `<button class="small" data-itest>Test</button><button class="small" data-iremove>Disconnect</button>` : ""}
@@ -325,12 +325,14 @@ let WO_UID = 0;
 function woToFlat(w) {
   const items = [], groups = {};
   let gid = 0;
+  // a rest takes a time only: one saved with a distance is a recovery (as planner.clean)
+  const item = (s, group) => ({ ...structuredClone(s), type: s.type === "rest" && s.length.kind === "distance" ? "recovery" : s.type, group, uid: ++WO_UID });
   for (const it of w.steps) {
     if (it.repeat) {
       gid += 1;
       groups[gid] = it.repeat;
-      for (const s of it.steps) items.push({ ...structuredClone(s), group: gid, uid: ++WO_UID });
-    } else items.push({ ...structuredClone(it), group: null, uid: ++WO_UID });
+      for (const s of it.steps) items.push(item(s, gid));
+    } else items.push(item(it, null));
   }
   return { items, groups, next: gid + 1 };
 }
@@ -495,7 +497,7 @@ function openWorkoutCreator(workout, ctx, onSaved, { save = null } = {}) {
       + field("Cue", `<input type="text" maxlength="40" data-cue value="${esc(s.cue || "")}" placeholder="${esc(woTypeLabel(s.type))} (shown on the watch)">`)
       + `<div class="wo-actions"><span class="spacer"></span><button class="badge" data-dup>Duplicate</button><button class="badge danger" data-del>Remove</button></div>`;
     bindWoPicks(box, (name, v) => {
-      if (name === "type") s.type = v;
+      if (name === "type") setType(s, v);
       if (name === "tkind") s.target = v === "none" ? null : { pace };
       changed();
     });
@@ -672,7 +674,7 @@ function openWorkoutCreator(workout, ctx, onSaved, { save = null } = {}) {
       + field("Cue", `<input type="text" maxlength="40" data-cue value="${esc(s.cue || "")}" placeholder="${esc(woTypeLabel(s.type))} (shown on the watch)">`)
       + `<div class="wo-actions"><span class="spacer"></span><button class="badge" data-dup>Duplicate</button><button class="badge danger" data-del>Remove</button></div>`;
     bindWoPicks(box, (name, v) => {
-      if (name === "type") s.type = v;
+      if (name === "type") setType(s, v);
       if (name === "tkind") s.target = v === "none" ? null : v === "zone" ? { zone: zr } : { [power ? "watts" : "bpm"]: vals.map(Math.round) };
       changed();
     });
@@ -697,22 +699,32 @@ function openWorkoutCreator(workout, ctx, onSaved, { save = null } = {}) {
   };
   // Length: a switch Time | Distance and a slider over WO_LENGTHS (finer steps at short lengths);
   // the canvas follows while sliding, the estimate once let go
+  // a rest stands still: a time only, so no switch
   const lengthCtl = (st) => {
     const list = WO_LENGTHS[st.length.kind];
-    return `<div class="wo-len"><label class="wo-switch"><span class="${st.length.kind === "time" ? "on" : ""}">Time</span>
+    const kinds = st.type === "rest" ? `<span class="hint">Time only — for a distance use Recovery.</span>`
+      : `<label class="wo-switch"><span class="${st.length.kind === "time" ? "on" : ""}">Time</span>
         <input type="checkbox" data-lswitch ${st.length.kind === "distance" ? "checked" : ""}><i></i>
-        <span class="${st.length.kind === "distance" ? "on" : ""}">Distance</span></label>
+        <span class="${st.length.kind === "distance" ? "on" : ""}">Distance</span></label>`;
+    return `<div class="wo-len">${kinds}
       <div class="wo-slide"><input type="range" min="0" max="${list.length - 1}" step="1" value="${woNearest(list, st.length.value)}" data-lslide><input type="text" class="wo-lval" data-lval value="${esc(woLength(st.length))}" spellcheck="false" aria-label="Length"></div></div>`;
+  };
+  // the other kind of length, about as long at the step's speed
+  const setLengthKind = (s, kind) => {
+    if (s.length.kind === kind) return;
+    const sp = s.target?.pace ? 2000 / (s.target.pace[0] + s.target.pace[1]) : ctx?.[w.sport]?.speed || 3;
+    const list = WO_LENGTHS[kind];
+    const v = kind === "distance" ? s.length.value * sp : s.length.value / sp;
+    s.length = { kind, value: list[woNearest(list, v)] };
+  };
+  const setType = (s, type) => {
+    s.type = type;
+    if (type === "rest") setLengthKind(s, "time");
   };
   let slideTimer = null;
   const bindStepCommon = (s, box) => {
-    const usualSp = () => (s.target?.pace ? 2000 / (s.target.pace[0] + s.target.pace[1]) : ctx?.[w.sport]?.speed || 3);
-    box.querySelector("[data-lswitch]").onchange = (e) => { // about the same time at the step's speed
-      const sp = usualSp(), list = WO_LENGTHS[e.target.checked ? "distance" : "time"];
-      const v = e.target.checked ? s.length.value * sp : s.length.value / sp;
-      s.length = { kind: e.target.checked ? "distance" : "time", value: list[woNearest(list, v)] };
-      changed();
-    };
+    const lswitch = box.querySelector("[data-lswitch]");
+    if (lswitch) lswitch.onchange = (e) => { setLengthKind(s, e.target.checked ? "distance" : "time"); changed(); };
     const lval = box.querySelector("[data-lval]");
     lval.onkeydown = (e) => { if (e.key === "Enter") lval.blur(); };
     lval.onchange = () => {

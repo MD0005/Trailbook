@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import socket
 import sys
 import time
 from contextlib import closing
@@ -459,10 +460,12 @@ def cmd_serve(conn, args) -> int:
     if args.root:
         db.set_setting(conn, "root", str(Path(args.root).resolve()))
     conn.close()
-    app = create_app(args.db)
+    sockets = _sockets(args.host, args.port)
+    extra = sockets[1].getsockname()[1] if sockets and len(sockets) > 1 else None
+    app = create_app(args.db, mcp_port=extra)
     logging.getLogger("trailbook.server").info("Trailbook %s started", __version__)
     # log_config=None: uvicorn's own errors go through the app log (applog)
-    uvicorn.run(
+    config = uvicorn.Config(
         app,
         host=args.host,
         port=args.port,
@@ -471,7 +474,34 @@ def cmd_serve(conn, args) -> int:
         access_log=False,
         log_config=None,
     )
+    uvicorn.Server(config).run(sockets=sockets)
     return 0
+
+
+def _sockets(host: str, port: int) -> list[socket.socket] | None:
+    """The app's port and, when TRAILBOOK_MCP_PORT names another one, the MCP's (it serves
+    only the MCP, see mcp.web.PortGuard). None: uvicorn binds the one port itself."""
+    from .mcp.web import extra_port
+
+    extra = extra_port()
+    if not extra or extra == port:
+        return None
+    out = []
+    for p in (port, extra):
+        family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        s = socket.socket(family, socket.SOCK_STREAM)
+        if os.name != "nt":  # on Windows it would let two servers take one port
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind((host, p))
+        except OSError as exc:
+            s.close()
+            if p == port:
+                raise
+            logging.getLogger("trailbook.server").warning("MCP port %s not usable: %s", p, exc)
+            continue
+        out.append(s)
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -539,7 +569,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("export", help="write a migration archive (database + files)")
     p.add_argument("--out", help="folder for the archive (default: exports next to the db)")
     p.add_argument("--no-files", action="store_true", help="database and settings only")
-    p.add_argument("--include-secrets", action="store_true", help="include Garmin API keys")
+    p.add_argument("--include-secrets", action="store_true", help="include the people's API keys")
     p.add_argument("--low-priority", action="store_true", help="run with the lowest CPU priority")
     p.add_argument("-q", "--quiet", action="store_true", help="print nothing")
     p.set_defaults(func=cmd_export)

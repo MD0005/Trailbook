@@ -490,7 +490,8 @@ async function renderEmbed(id, params) {
 function embedSize() {
   if (window.parent === window) return;
   const fill = embedSize.fill || 0;
-  window.parent.postMessage({ trailbook: "size", fill: !!fill, phone: !!embedSize.phone,
+  // `ready`: the card is drawn (the Lovelace card then loads the cards off the screen)
+  window.parent.postMessage({ trailbook: "size", fill: !!fill, phone: !!embedSize.phone, ready: document.body.classList.contains("embed-ready"),
     height: fill || Math.ceil(view.getBoundingClientRect().height) }, "*");
 }
 
@@ -542,12 +543,12 @@ function haMapStart(c, tracks) {
 }
 
 // The buttons on a map card (right, in the middle, one under another): what the map shows
-// (heatmap, explorer tiles, squares, cluster), the base map and the shading. They change only
+// (heatmap, explorer tiles, squares, cluster), the base map and its colours. They change only
 // what the card shows now; opened again, it is back to the card's settings.
 const HA_MAP_ICONS = {
   layer: svg(`<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>`),
   base: svg(`<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>`),
-  relief: svg(`<path d="m2 20 7-11 4 6 3-4 6 9z"/><path d="m7.5 11.5 1.5 1.5 1.5-1.5"/>`),
+  tone: svg(`<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>`),
   who: svg(`<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18.5 14.5c1.9.8 3 2.8 3 5.5"/>`),
 };
 // `people` (setting People button): { ids: the card's people, load(who) } — one person or all:
@@ -560,19 +561,20 @@ function haMapMenu(people) {
   haMapButtons(view.querySelector("[data-map-menu]"), () => ({
     ...(pool.length > 1 ? { who: ["People", [["all", many ? "All of the card's" : "Everyone"], ...pool.map((id) => [id, personLabel(id)])], who] } : {}),
     layer: ["Map", HA_LAYERS, haLayerOf(s)],
-    ...haBaseButtons(s.map),
+    ...haBaseButtons(s.map, mapTone(s.map)),
   }), async (k, v) => {
     if (k === "who") { who = v; await people.load(v !== "all" ? [v] : many ? people.ids : []); drawHeatLayers(); }
     else if (k === "layer") { haSetLayer(s, v); drawHeatLayers(); }
     else if (k === "base") { s.map.source = v; applyBase(true); }
-    else { s.map.relief = v; applyBase(true); }
+    else { s.map.tone = v; applyBase(false); }
   });
 }
 
-// Base map and shading: the buttons' lists (current values from the map's settings `m`).
-const haBaseButtons = (m) => ({
+// Base map and its colours: the buttons' lists (the base map from the map's settings `m`,
+// `tone`: the colours shown).
+const haBaseButtons = (m, tone) => ({
   base: ["Base map", haBases(), m.source === "none" ? "none" : baseSource(m.source)?.key],
-  relief: ["Shading", HA_RELIEF, m.relief === "on" ? "on" : "off"],
+  tone: ["Colours", haTones(), tone],
 });
 
 // A stack of icon buttons on a map (right, in the middle); each opens its list to the left.
@@ -602,16 +604,18 @@ function haMapButtons(box, panels, pick) {
   draw();
 }
 
-// A route map's base map and shading changed: the base layers swapped, the route kept.
+// A route map's colours: the card's, else the route maps' of the theme.
+const haRouteTone = (ms) => (validTone(ms.tone) ? ms.tone : routeTone());
+// A route map's base map or colours changed: the base layers swapped, the route kept.
 function haSwapBase(map, ms) {
-  swapBase(map, baseStyle({ ...ms, tone: validTone(ms.tone) ? ms.tone : routeTone() }));
+  swapBase(map, baseStyle({ ...ms, tone: haRouteTone(ms) }));
 }
 
 // The buttons on an activity card's route map (for now only; the card's settings stay).
 function haRouteButtons(holder, map, ms) {
   holder.insertAdjacentHTML("beforeend", `<div class="embed-map-menu" data-route-menu></div>`);
-  haMapButtons(holder.querySelector("[data-route-menu]"), () => haBaseButtons(ms), (k, v) => {
-    if (k === "base") ms.source = v; else ms.relief = v;
+  haMapButtons(holder.querySelector("[data-route-menu]"), () => haBaseButtons(ms, haRouteTone(ms)), (k, v) => {
+    if (k === "base") ms.source = v; else ms.tone = v;
     haSwapBase(map, ms);
   });
 }
@@ -696,7 +700,7 @@ async function embedDetail(c, ids) {
   route.remove();
   wrap.insertAdjacentHTML("afterend", head);
   // the map is now wider: the route fitted again once the map has it
-  const track = await api(`activities/${first.id}/track`).catch(() => null);
+  const track = SHOWN_TRACK;
   let tries = 40;
   const refit = () => {
     if (!track?.polyline || !tries--) return;

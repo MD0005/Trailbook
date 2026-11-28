@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="loader-walk" width="72" height="44" viewBox="0 0 72 44"
+     fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+  <title>Walking</title>
+  <style>
+    .loader-walk { color: var(--accent, #0284c7); }
+    .loader-walk .figure { color: color-mix(in srgb, currentColor 55%, var(--fg, #1b1e25)); }
+    .loader-walk .road { stroke: var(--muted, #667085); stroke-opacity: .23; }
+  </style>
+  <path class="road" d="M0 40.5H72" stroke-width="1.6" stroke-dasharray="7 6">
+      <animate attributeName="stroke-dashoffset" from="0" to="13" dur="0.5s" repeatCount="indefinite"/>
+    </path>
+  <g class="figure">
+  <g opacity=".84">
+  <path d="M35 19L31 28L26 37L29 39" stroke-width="2.7"><animate attributeName="d" dur="1.22s" repeatCount="indefinite" values="M35 19L31 28L26 37L29 39;
+            M35 19.5L32 30L28 34L30 36;
+            M35 19L37 30L33 35L36 36;
+            M35 18.4L40 28L39 35L42 35;
+            M35 19L40 29L43 38L46 37.5;
+            M35 19.5L39 30L40 39L43 39;
+            M35 19L36 29L35 39L38 39;
+            M35 18.4L33 28L30 38.5L33 39;
+            M35 19L31 28L26 37L29 39"/></path><path d="M36 9L39 17L43 21" stroke-width="2.5"><animate attributeName="d" dur="1.22s" repeatCount="indefinite" values="M36 9L39 17L43 21;
+            M36 9.5L38 17.5L41 22.5;
+            M36 9L36 18L37 24;
+            M36 8.4L34 17.4L33 23.4;
+            M36 9L33 17L31 23;
+            M36 9.5L34 17.5L32 23.5;
+            M36 9L36 18L36 24;
+            M36 8.4L38 16.4L40 22.4;
+            M36 9L39 17L43 21"/></path>
+  </g>
+  <path d="M35 19L36 9" stroke-width="2.6"><animate attributeName="d" dur="1.22s" repeatCount="indefinite" values="M35 19L36 9;
+            M35 19.5L36 9.5;
+            M35 19L36 9;
+            M35 18.4L36 8.4;
+            M35 19L36 9;
+            M35 19.5L36 9.5;
+            M35 19L36 9;
+            M35 18.4L36 8.4;
+            M35 19L36 9"/></path>
+  <circle cx="37" cy="4.7" r="3" fill="currentColor" stroke="none"><animate attributeName="cx" dur="1.22s" repeatCount="indefinite" values="37;
+            37;
+            37;
+            37;
+            37;
+            37;
+            37;
+            37;
+            37"/><animate attributeName="cy" dur="1.22s" repeatCount="indefinite" values="4.7;
+            5.2;
+            4.7;
+            4.1000000000000005;
+            4.7;
+            5.2;
+            4.7;
+            4.1000000000000005;
+            4.7"/></circle>
+  <path d="M35 19L40 29L43 38L46 37.5" stroke-width="2.7"><animate attributeName="d" dur="1.22s" repeatCount="indefinite" values="M35 19L40 29L43 38L46 37.5;
+            M35 19.5L39 30L40 39L43 39;
+            M35 19L36 29L35 39L38 39;
+            M35 18.4L33 28L30 38.5L33 39;
+            M35 19L31 28L26 37L29 39;
+            M35 19.5L32 30L28 34L30 36;
+            M35 19L37 30L33 35L36 36;
+            M35 18.4L40 28L39 35L42 35;
+            M35 19L40 29L43 38L46 37.5"/></path>
+  <path d="M36 9L33 17L31 23" stroke-width="2.5"><animate attributeName="d" dur="1.22s" repeatCount="indefinite" values="M36 9L33 17L31 23;
+            M36 9.5L34 17.5L32 23.5;
+            M36 9L36 18L36 24;
+            M36 8.4L38 16.4L40 22.4;
+            M36 9L39 17L43 21;
+            M36 9.5L38 17.5L41 22.5;
+            M36 9L36 18L37 24;
+            M36 8.4L34 17.4L33 23.4;
+            M36 9L33 17L31 23"/></path>
+  </g>
+</svg>

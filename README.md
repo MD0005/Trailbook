@@ -4,7 +4,7 @@
 built around Garmin Connect: connect your account once and every activity you have ever recorded — and
 every new one — lands in Home Assistant as maps, charts and statistics. Everything runs on
 your own Home Assistant box, even a small one like the Home Assistant Yellow, and your data
-never leaves it.
+stays there (unless you connect an [AI assistant](#ai-assistant-mcp)).
 
 Trailbook gets the most out of a Garmin watch or bike computer. Other sources (a Strava
 export, FIT/GPX/TCX files) are there to bring in older history or a second device.
@@ -28,6 +28,7 @@ export, FIT/GPX/TCX files) are there to bring in older history or a second devic
 - [First steps](#first-steps)
 - [Sensors in Home Assistant](#sensors-in-home-assistant)
 - [Records in Home Assistant](#records-in-home-assistant)
+- [AI assistant (MCP)](#ai-assistant-mcp)
 - [Updating](#updating)
 - [Privacy](#privacy)
 - [In development](#in-development)
@@ -117,6 +118,8 @@ export, FIT/GPX/TCX files) are there to bring in older history or a second devic
 - Home Assistant sensors per person: VO2 max, running and cycling distance, with history.
 - New records as Home Assistant notifications and a sensor for your dashboards.
 - A built-in manual that explains every number.
+- Ask an [AI assistant](#ai-assistant-mcp) about your training: read-only access through
+  MCP, off by default.
 - Garmin Connect as the main source: the whole history, then every new activity on its own.
 - Older history from a Strava export, a folder or an upload; duplicates are skipped.
 - One-click backup and move to another device.
@@ -244,6 +247,48 @@ mode: queued
 max: 30
 ```
 
+## AI assistant (MCP)
+
+Trailbook has a built-in [MCP](https://modelcontextprotocol.io) server, so an assistant can
+answer questions such as *“Compare my marathon preparations of the last 5 years.”* Trailbook
+computes the numbers, the assistant interprets them; Trailbook itself calls no AI model. It is
+**read-only** and **off by default**. It is made for Claude Desktop on a computer in your
+network; other clients have not been tried.
+
+1. **Settings › MCP** — switch it on and pick the people the assistant may read.
+2. Home Assistant app only: the port is closed at first. Under **Settings › Apps › Trailbook ›
+   Configuration › Network** enter `8100`, save and restart the app.
+3. **Download extension**, then in Claude Desktop open **Settings › Extensions › Advanced
+   settings › Install extension** and pick the file (not *Connectors*: they cannot reach a local
+   address).
+4. Check the address, paste the token from **Settings › MCP** and switch the extension on.
+
+| Parameter | Value |
+|---|---|
+| Address, Home Assistant app | `http://homeassistant.local:8100/mcp` (this port serves only the MCP) |
+| Address, Docker | `http://<this machine>:8099/mcp` |
+| Address, Windows app | `http://127.0.0.1:8099/mcp` — this PC only, while Trailbook runs (another port when 8099 is taken) |
+| Transport | Streamable HTTP: `POST`, plain JSON answers, no sessions |
+| Protocol revisions | `2024-11-05` to `2025-11-25` |
+| Authentication | `Authorization: Bearer <token>`; **New token** ends the old one and its download links |
+| Browser requests | refused (any request with an `Origin` header) |
+| Limits | an answer up to 90 000 characters, a file up to 40 MB, a download link valid 30 minutes |
+
+The assistant gets 20 tools:
+
+| Area | Tools |
+|---|---|
+| People and daily data | `list_people`, `get_data_coverage`, `get_daily_context`, `get_health_trends` |
+| Training | `get_training_summary`, `search_activities`, `get_activity`, `compare_activity_sets`, `get_records`, `get_equipment_usage` |
+| Plan | `get_training_calendar`, `suggest_training`, `get_plan_adherence` |
+| Analysis | `evaluate_goals`, `correlate_metrics`, `analyze_event_response`, `compare_people` |
+| Files | `list_source_files`, `inspect_fit`, `download_activity` |
+
+Sleep, HRV, training readiness and skin temperature are not imported yet. The connection is
+plain HTTP: use it only in a network you trust and do not forward the port on your router.
+**What the assistant reads is sent to its provider.** How its numbers are worked out:
+[manual](docs/MANUAL.md#mcp-answers-to-an-ai-assistant).
+
 ## Updating
 
 Home Assistant shows when a new version is out (**Settings › Apps › Trailbook**); the
@@ -260,7 +305,12 @@ internet for:
   elevation tiles for the relief (Terrain Tiles on AWS Open Data),
 - weather for an activity's time and place (Open-Meteo),
 - road surface along a route (OpenStreetMap Overpass),
-- Garmin Connect, when you connect an account.
+- Garmin Connect, when you connect an account,
+- intervals.icu, when you add its API key: planned workouts are sent there and, if you switch
+  it on, virtual-ride files are fetched from it.
+
+An [AI assistant](#ai-assistant-mcp), when you connect one, sends what it reads to its
+provider.
 
 ## In development
 

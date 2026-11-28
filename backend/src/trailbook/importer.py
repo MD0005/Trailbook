@@ -21,7 +21,9 @@ log = logging.getLogger("trailbook.import")
 TRACK_TOLERANCE_M = 5.0
 
 # Bump when the tile computation changes; activities are then re-tiled from stored streams.
-TILES_VERSION = 2  # 2: tiles whose corner the line cuts count too
+# 2: tiles whose corner the line cuts count too; 3: no endless walk past a grid corner, a line
+# across 180° goes the short way
+TILES_VERSION = 3
 WATCH_VERSION = 1  # watch thresholds read from the FIT file, see backfill_watch
 # values read from the FIT file again, see backfill_metrics; 2: battery of the devices
 METRICS_VERSION = 2
@@ -713,10 +715,32 @@ def apply_strava_text(conn: sqlite3.Connection, file_id: int, csv_row: strava.Ro
 
 
 def apply_connect_name(conn: sqlite3.Connection, file_id: int) -> None:
-    """Give the file's activity its Garmin Connect title (see `apply_connect_title`)."""
+    """Link the file's activity to Garmin Connect (see `link_connect`) and give it its title
+    (see `apply_connect_title`)."""
     row = conn.execute("SELECT activity_id FROM files WHERE id = ?", (file_id,)).fetchone()
     if row is not None and row[0] is not None:
+        link_connect(conn, row[0])
         apply_connect_title(conn, row[0])
+
+
+def link_connect(conn: sqlite3.Connection, activity_id: int) -> None:
+    """A Connect activity that was only matched (nothing downloaded) lost its activity (deleted,
+    or its file forgotten): link it to this one when it starts at the same time, and have its
+    details asked for again. Downloaded ones are linked by their file (garmin._fetch_details)."""
+    a = conn.execute(
+        f"""SELECT person_id, start_time_utc FROM activities
+            WHERE id = ? AND NOT {COPY_UID_SQL}""",
+        (activity_id,),
+    ).fetchone()
+    if a is None:
+        return
+    conn.execute(
+        """UPDATE garmin_activities SET trailbook_id = ?, details_at = NULL
+           WHERE trailbook_id IS NULL AND person_id = ? AND status = 'matched'
+             AND ABS(CAST(strftime('%s', start_gmt) AS INTEGER)
+                     - CAST(strftime('%s', ?) AS INTEGER)) <= ?""",
+        (activity_id, a["person_id"], a["start_time_utc"], SAME_START_S),
+    )
 
 
 def apply_connect_title(conn: sqlite3.Connection, activity_id: int) -> None:
@@ -728,14 +752,17 @@ def apply_connect_title(conn: sqlite3.Connection, activity_id: int) -> None:
     from a folder (a duplicate). A name the user set and a title from the activity file or
     Strava's activities.csv are kept.
     """
+    # two lookups, each by an index (one query with OR reads the whole table)
     hit = conn.execute(
-        """SELECT g.name FROM garmin_activities g
-           WHERE COALESCE(g.name, '') != ''
-             AND (g.trailbook_id = ? OR EXISTS (
-                   SELECT 1 FROM files f
-                   WHERE f.activity_id = ? AND f.person_id = g.person_id
-                     AND f.rel_path = g.file_rel))
-           ORDER BY g.activity_id LIMIT 1""",
+        """SELECT name FROM (
+               SELECT name, activity_id FROM garmin_activities WHERE trailbook_id = ?
+               UNION ALL
+               SELECT g.name, g.activity_id FROM files f
+               JOIN garmin_activities g
+                   ON g.file_rel = f.rel_path AND g.person_id = f.person_id
+               WHERE f.activity_id = ?)
+           WHERE COALESCE(name, '') != ''
+           ORDER BY activity_id LIMIT 1""",
         (activity_id, activity_id),
     ).fetchone()
     if hit is None:

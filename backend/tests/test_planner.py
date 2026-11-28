@@ -43,6 +43,19 @@ def test_clean_rejects_what_garmin_would_not_get():
         planner.clean({**base, "steps": []})
 
 
+def test_a_rest_over_a_distance_is_a_recovery():
+    step = {"type": "rest", "length": {"kind": "distance", "value": 400}, "target": None}
+    base = {"name": "x", "sport": "run", "target": "hr"}
+    w = planner.clean({**base, "steps": [step]})
+    assert w["steps"][0]["type"] == "recovery"
+    # one saved before: estimated as moving, not as 400 m standing still
+    moving = planner.estimate({**base, "steps": [step]}, ctx())
+    assert moving["duration_s"] == planner.estimate(w, ctx())["duration_s"] < 200
+    standing = {**step, "length": {"kind": "time", "value": 60}}
+    e = planner.estimate(planner.clean({**base, "steps": [standing]}), ctx())
+    assert (e["duration_s"], e["distance_m"]) == (60, 0)
+
+
 def test_estimate_and_kind():
     w = planner.clean(planner.STARTERS[0])
     e = planner.estimate(w, ctx())
@@ -147,3 +160,133 @@ def test_editing_a_planned_workout_leaves_its_template(conn, monkeypatch):
     row = conn.execute("SELECT * FROM planned_workouts").fetchone()
     assert row["name"] == "Changed" and row["sync_state"] == "pending"
     assert planner.templates(conn, "p")[0]["name"] == t["name"]
+
+
+# ---- the calendar changes while a request is on its way ------------------------------------
+
+
+def _in(days):
+    return (date.today() + timedelta(days=days)).isoformat()
+
+
+def _make_due(c):
+    c.execute("UPDATE planned_workouts SET send_after = '2000-01-01T00:00:00Z'")
+
+
+def _file_calendar(tmp_path, monkeypatch, count=1):
+    """A calendar in a file (the page and the sync have their own connections) with `count`
+    workouts due now."""
+    monkeypatch.setattr(planner, "context", lambda c, pid: ctx())
+    path = tmp_path / "t.db"
+    c = db.connect(path)
+    c.execute("INSERT INTO persons (id, label) VALUES ('p', 'P')")
+    icu.set_account(c, "p", "abcdefghijkl")
+    template = planner.templates(c, "p")[0]["id"]
+    ids = [icu.place(c, "p", template, _in(1)) for _ in range(count)]
+    _make_due(c)
+    return c, db.connect(path, apply_migrations=False), ids, template
+
+
+class During(FakeIcu):
+    """FakeIcu that runs `action` while the first change of an event is on its way; that
+    request answers `status`."""
+
+    def __init__(self, action=None, status=200):
+        super().__init__()
+        self.action, self.status, self.events = action, status, 0
+
+    def __call__(self, method, url, headers, body):
+        answer = super().__call__(method, url, headers, body)
+        if method == "GET":
+            return answer
+        action, self.action = self.action, None
+        if action:
+            action()
+            if self.status != 200:
+                return self.status, b"no"
+        if method == "POST":
+            self.events += 1
+            return 200, json.dumps({"id": 76 + self.events}).encode()
+        return answer
+
+    def changes(self):
+        return [(m, u.rsplit("/", 1)[1], b and b["start_date_local"][:10])
+                for m, u, b in self.calls if m != "GET"]  # fmt: skip
+
+
+def _rows(c):
+    sql = "SELECT day, sync_state, icu_event_id, sending FROM planned_workouts ORDER BY id"
+    return [tuple(r) for r in c.execute(sql)]
+
+
+@pytest.mark.parametrize("status", [200, 500, 400])
+def test_moved_while_being_sent(tmp_path, monkeypatch, status):
+    c, page, (pid,), _ = _file_calendar(tmp_path, monkeypatch)
+    fake = During(lambda: icu.move(page, pid, _in(5)), status)
+    icu.sync_due(c, fake)
+    event = "77" if status == 200 else None
+    assert _rows(c) == [(_in(5), "pending", event, 0)]
+    _make_due(c)
+    icu.sync_due(c, fake)
+    expected = ("PUT", "77", _in(5)) if event else ("POST", "events", _in(5))
+    assert fake.changes()[-1] == expected
+    assert _rows(c)[0][1] == "sent"
+
+
+def test_removed_while_first_sent(tmp_path, monkeypatch):
+    c, page, (pid,), _ = _file_calendar(tmp_path, monkeypatch)
+    fake = During(lambda: icu.remove(page, pid))
+    icu.sync_due(c, fake)
+    assert icu.planned(c, "p", _in(0), _in(9)) == []
+    assert icu.next_due(c) is not None
+    icu.sync_due(c, fake)
+    assert fake.changes()[-1] == ("DELETE", "77", None) and _rows(c) == []
+
+
+def test_removed_while_the_send_fails(tmp_path, monkeypatch):
+    c, page, (pid,), _ = _file_calendar(tmp_path, monkeypatch)
+    fake = During(lambda: icu.remove(page, pid), status=400)
+    icu.sync_due(c, fake)
+    assert icu.planned(c, "p", _in(0), _in(9)) == []
+    icu.sync_due(c, fake)
+    assert len(fake.changes()) == 1 and _rows(c) == []  # nothing there to remove
+
+
+def test_removed_while_updated(tmp_path, monkeypatch):
+    c, page, (pid,), _ = _file_calendar(tmp_path, monkeypatch)
+    icu.sync_due(c, During())
+    icu.move(c, pid, _in(2))
+    _make_due(c)
+    fake = During(lambda: icu.remove(page, pid))
+    icu.sync_due(c, fake)
+    assert icu.planned(c, "p", _in(0), _in(9)) == []
+    icu.sync_due(c, fake)
+    assert fake.changes()[-1][:2] == ("DELETE", "77") and _rows(c) == []
+
+
+def test_replaced_while_first_sent(tmp_path, monkeypatch):
+    c, page, (pid,), template = _file_calendar(tmp_path, monkeypatch)
+
+    def replace():
+        icu.remove(page, pid)
+        assert icu.place(page, "p", template, _in(5)) != pid  # the row is still taken
+
+    fake = During(replace)
+    icu.sync_due(c, fake)
+    _make_due(c)
+    icu.sync_due(c, fake)
+    assert sorted(m for m, _, _ in fake.changes()) == ["DELETE", "POST", "POST"]
+    assert _rows(c) == [(_in(5), "sent", "78", 0)]
+
+
+def test_a_later_workout_changed_while_an_earlier_one_is_sent(tmp_path, monkeypatch):
+    c, page, (_, second, third), _ = _file_calendar(tmp_path, monkeypatch, count=3)
+
+    def change():
+        icu.remove(page, second)
+        icu.move(page, third, _in(5))
+
+    fake = During(change)
+    assert icu.sync_due(c, fake) == 1
+    assert fake.changes() == [("POST", "events", _in(1))]
+    assert [(r[0], r[1]) for r in _rows(c)] == [(_in(1), "sent"), (_in(5), "pending")]

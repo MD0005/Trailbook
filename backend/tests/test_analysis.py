@@ -30,6 +30,43 @@ def test_best_time_for_distance_interpolates():
     assert analysis.best_time_for_distance(time, distance, 5000) is None
 
 
+def test_best_stretches_may_end_on_a_sample():
+    # the fastest 400 m ends at the last sample and starts between two samples
+    time, distance = [0, 10, 50, 51], [0, 100, 500, 550]
+    seconds, start = analysis.best_time_for_distance_at(time, distance, 400)
+    assert (seconds, start) == (pytest.approx(36), pytest.approx(15))
+    # the longest distance within 36 s: the same stretch
+    metres, start = analysis.best_distance_in_at(time, distance, 36)
+    assert (metres, start) == (pytest.approx(400), pytest.approx(15))
+
+
+def test_hr_load_counts_the_time_without_samples():
+    th = analysis.Thresholds(hr_max=190, hr_rest=50, lthr=170)
+    # one measured minute of an hour at threshold heart rate
+    assert analysis.hr_tss([170.0] * 60, th, 3600, 170) == pytest.approx(100, abs=0.5)
+    assert analysis.hr_tss([170.0] * 60, th, 3600) == pytest.approx(100, abs=0.5)
+    assert analysis.hr_tss([170.0] * 1800, th, 3600, 50) == pytest.approx(50, abs=0.5)
+    # samples beyond the timer time add nothing
+    assert analysis.hr_tss([170.0] * 3600, th, 1800, 170) == pytest.approx(100, abs=0.5)
+
+
+def test_load_from_power_needs_power_for_most_of_the_activity():
+    th = analysis.Thresholds(hr_max=190, hr_rest=50, lthr=170, ftp=200)
+    activity = {"time_s": 3600, "timer_s": 3600, "category": "ride", "avg_hr": 170,
+                "avg_speed": 8.0, "indoor": 0}  # fmt: skip
+    time = list(range(3600))
+    hr = [170.0] * 3600
+    most = [200.0] * 3000 + [None] * 600
+    a = analysis.analyse(activity, {"time": time, "hr": hr, "power": most}, th)
+    assert a.method == "power"
+    dropped = [200.0] * 600 + [None] * 3000
+    a = analysis.analyse(activity, {"time": time, "hr": hr, "power": dropped}, th)
+    assert (a.method, a.load) == ("hr", pytest.approx(100, abs=0.5))
+    # nothing else to go by: the measured power stands for the whole time
+    a = analysis.analyse({**activity, "avg_hr": None}, {"time": time, "power": dropped}, th)
+    assert (a.method, a.load) == ("power", pytest.approx(100, abs=0.5))
+
+
 def test_normalized_power_of_steady_effort_is_the_power():
     assert analysis.normalized_power([200.0] * 600) == pytest.approx(200)
 
@@ -137,6 +174,42 @@ def test_backfill_computes_load_and_efforts(tdb):
     ride = c.execute("SELECT load, load_method FROM activities WHERE category = 'ride'").fetchone()
     assert ride["load_method"] == "power"
     assert ride["load"] == pytest.approx(100 * (200 / 250) ** 2, abs=0.5)
+
+
+def test_only_the_chosen_days_and_years(tdb):
+    from starlette.testclient import TestClient
+
+    from trailbook import api
+
+    path, c = tdb
+    for year in (2024, 2025):
+        _activity(c, "anna", f"{year}-06-01")
+    fid = c.execute(
+        """INSERT INTO files (person_id, rel_path, size, mtime, status, first_seen, last_seen)
+           VALUES ('anna', 'm.fit', 1, 1, 'imported', '2026-01-01', '2026-01-01')"""
+    ).lastrowid
+    for day, steps in (("2024-06-01", 1000), ("2025-06-01", 2000), ("2026-01-04", 3000),
+                       ("2026-01-05", 4000)):  # fmt: skip
+        c.execute(
+            "INSERT INTO daily_parts (file_id, day, metric, value, n) VALUES (?, ?, ?, ?, 1)",
+            (fid, day, "steps:walking", steps),
+        )
+    analysis.backfill(c)
+    with TestClient(api.create_app(path)) as client:
+        f = client.get("/api/fitness?person=anna&years=2024,2026").json()
+        assert {d["date"][:4] for d in f["series"]} == {"2024", "2026"}
+
+        def steps(query):
+            r = client.get(f"/api/stats/totals?person=anna&by=month&steps=1&{query}").json()
+            return sum(s["steps"] for s in r["steps"])
+
+        assert steps("from=2026-01-05&to=2026-01-05") == 4000
+        assert steps("years=2024,2026") == 8000
+        acts = client.get(
+            "/api/stats/activities?person=anna&years=2024,2026"
+            "&steps_from=2024-01-01&steps_to=2026-12-31"
+        ).json()
+        assert acts["steps"] == 8000
 
 
 def test_training_api(tdb):

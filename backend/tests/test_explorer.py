@@ -39,6 +39,23 @@ def test_a_line_cutting_a_corner_counts_that_tile():
     assert explorer.walk_tiles((3.5, 3.5), (3.7, 3.9)) == []
 
 
+@pytest.mark.parametrize("end", [(1.0, 1.0), (1.0, 2.0), (2.0, 1.0), (2.0, 2.0)])
+@pytest.mark.parametrize("start", [(0.5, 0.5), (0.5, 1.5), (2.5, 0.5), (2.5, 2.5), (1.5, 1.5)])
+def test_a_line_ending_on_a_grid_corner_stops_there(start, end):
+    for a, b in ((start, end), (end, start)):
+        walked = explorer.walk_tiles(a, b)
+        cells = [(int(a[0]), int(a[1])), *walked]
+        assert cells[-1] == (int(b[0]), int(b[1]))
+        assert len(walked) == abs(int(b[0]) - int(a[0])) + abs(int(b[1]) - int(a[1]))
+
+
+def test_a_line_across_180_degrees_goes_the_short_way():
+    last = (1 << explorer.ZOOM) - 1
+    for lons in ([179.999, -179.999], [-179.999, 179.999]):
+        tiles = explorer.tiles_of_track([10.0, 10.0], lons)
+        assert {x for x, _ in tiles} == {0, last} and len(tiles) == 2
+
+
 def test_max_square_and_cluster():
     block = {(x, y) for x in range(10, 14) for y in range(20, 24)}  # 4 x 4
     extra = {(14, 20), (30, 30)}

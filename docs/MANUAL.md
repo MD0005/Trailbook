@@ -176,8 +176,9 @@ data can be trusted:
 - Altitude jumps (more than 4 m/s between two samples) are taken out before. A 1 km stretch
   counts only when the height was gained at most 1,5 m/s, its grade is at most 40 % and no 50 m
   of it is steeper than 30 % (the distance jumped, or the barometer drifted while standing).
-- Distance within a time: the longest distance covered in 12 min on runs (Cooper test) and in
-  1 h on rides, from the distance stream (the end of the window interpolated between samples).
+- Fastest time over a distance, and distance within a time (the longest distance covered in
+  12 min on runs, the Cooper test, and in 1 h on rides): from the distance stream. The stretch
+  starts or ends on a sample, its other end is interpolated between two samples.
 - Indoor rides (virtual, trainer) have records of their own for distances, times, longest
   distance, distance in 1 h and top speed; their power counts with all rides.
 
@@ -375,6 +376,7 @@ neighbour closer in heart rate, until none is shorter.
 - A tile is visited when the route line passes through it: the tile of every route point and
   every tile on the straight line between two points, also when the line only cuts a corner
   (a walk along the line from one tile edge to the next, `walkTiles` / `explorer.walk_tiles`).
+  Between two points on both sides of 180° longitude the line goes the short way.
 - Where the GPS signal is missing (no position), no line is drawn across the gap.
 
 ## New tiles (activity page)
@@ -438,7 +440,11 @@ takes longer.
 - Tooltip averages: distance and elevation per activity; pace (all activities on foot) or speed
   = total distance / total moving time of the activities with a distance.
 - **Avg speed** in the summary the same; **Around the world** = distance / 40 075 km, **To the
-  Moon** = distance / 384 400 km; **Steps** = the daily steps of the days in the period.
+  Moon** = distance / 384 400 km; **Steps** = the daily steps of the days in the period (only
+  the chosen years; Compare years counts the same days in its weeks and months).
+- **Compare years, weeks**: week 1 runs from 1 January to the first Sunday after the year's
+  first Monday, so it has 7 to 13 days, and the last week of a year may be short. The value
+  flag shows each year's dates (a month's only when the filter or today cuts it).
 - **Countries**: the route's country (Manual › Country); without one: Indoor (marked indoor, or
   virtual when they are excluded) or No route.
 - **Weather breakdown**: outdoors for sure only — a recorded route, not marked indoor, not
@@ -503,20 +509,39 @@ takes longer.
 
 ## Gear › Equipment (Home Assistant app)
 
-- **Distance**: the sensor's state now (m and mi converted to km). **Activities**, **time**,
+- **How fresh**: Home Assistant is asked at most every 3 hours, for the last 90 days (a new
+  sensor: its whole history, once), so a new activity or a change of gear can take up to 3
+  hours to show here.
+- **Kept**: what Home Assistant gave is stored in Trailbook's database, also through restarts
+  and in exports. A sensor that is unknown, unavailable or gone keeps its last values, and
+  when Home Assistant does not answer the stored data is shown.
+- **Distance**: the sensor's state (m and mi converted to km). **Activities**, **time**,
   **limit** and retired: the sensor's attributes, as Garmin Connect counts them; a sensor
   without them shows none.
 - **Use**: Home Assistant's long-term statistics of the sensor, day by day since it records
-  them. A day with a growth of 0,3 km or more is a day of use; a drop (a correction) is
-  ignored. In use joins days into stretches as for devices (30 days).
-- **Pairing**: every growth is matched with activities of that day or the days before: their
-  distances must add up to it within 3 % (at least 0,2 km). In order: one activity of the last
-  3 days, up to 4 together, then the same within 14 days (a sensor updated late). The closest
-  pairs are taken first; an activity counts once for one equipment, and can belong to several
-  (shoes aside, Garmin can give a ride two bikes). The whole history is paired each time.
-- **Sport**: each equipment is paired with the activities of the one sport that explains most
-  of its growth (running and walking, cycling, winter, water, swimming); its drawing follows
-  (shoe, bike, e-bike, trainer).
+  them: the difference between the distance at the end of a day and of the day before. A day
+  with a growth of 0,3 km or more is a day of use. In use joins days into stretches as for
+  devices (30 days).
+- **Gear changed later**: moving an activity to other gear in Garmin Connect lowers one
+  distance and raises another. A drop takes back the growth of the 60 days before it that adds
+  up to it within 50 m (up to 4 days together, or one activity out of a day with several): that
+  day no longer counts for this equipment. A drop nothing explains (a distance corrected by
+  hand, an older activity) is ignored.
+- **Pairing**: every growth is matched with activities of that day or the days before, in this
+  order: exactly (within 50 m) one activity of the last 3 days, up to 4 together, the same
+  within 14 days, then one activity of the last 60 days (moved to this gear later); then
+  roughly (within 3 %, at least 0,2 km) one or up to 4 of the last 3 days, then of 14 days (a
+  sensor updated late). The closest pairs are taken first; an activity counts once for one
+  equipment, and can belong to several (shoes aside, Garmin can give a ride two bikes).
+  Everything is worked out anew each time, so changes made later show on the next visit.
+- A change of gear within one day nets out in that day's distance; when it meets another
+  change of the same gear that day, the day may stay unpaired.
+- **Sport and type**: each equipment is paired with the activities of the one sport that
+  explains most of its growth (running and walking, cycling, winter, water, swimming); its type
+  and drawing follow: shoes; cycling: trainer when more than half of the paired activities are
+  virtual or indoor, e-bike when more than half are e-bike rides, else bike. Options › Type
+  sets it by hand: shoes are then paired with activities on foot, bike, e-bike and trainer
+  with cycling.
 - A growth with no matching activity still counts as use; days before the statistics begin
   show nothing.
 - The activity page shows the equipment paired with it in its Gear tile, so a new activity
@@ -678,6 +703,7 @@ Code: `planner.py` (`estimate`, `icu_text`, `RULES`), `icu.py`.
   10 min and 1 km (none: run 2,8 m/s, ride 7 m/s). A step's speed = usual speed × a share by
   zone (heart rate 0,85 / 0,93 / 1,00 / 1,07 / 1,13; power 0,80 … 1,15); a zone range uses its
   middle, a rest step stands still.
+- **Rest** takes a time only; a distance is covered moving, so it is a **Recovery** step.
 - **Time and distance**: a time step's distance = time × speed; a distance step's time =
   distance ÷ speed. Repeats count every time.
 - **Load** (as for an activity): per step hours × intensity² × 100, intensity by zone — heart rate 0,55 / 0,70 / 0,82 /
@@ -711,18 +737,25 @@ Every sport. The first method the activity has data for; duration = the timer ti
 1. **Power** — h × intensity² × 100, intensity = weighted power ÷ FTP (weighted power: 4th-power
    mean of the 30 s rolling power, stops = 0 W). Needs a power stream and an FTP: the watch's per sport (cycling FTP
    for rides, running FTP for runs with running power), or the person's own for any sport,
-   or the activity's corrected FTP.
+   or the activity's corrected FTP. The power has to cover at least 75 % of the timer time: a
+   meter that dropped out would count as 0 W, so the next method is used instead. With no other
+   method, the weighted power of the measured seconds counts for the whole time.
 2. **Running pace** — h × intensity² × 100, intensity = average speed ÷ threshold speed. Outdoor runs, only
    with a threshold pace set by the person.
 3. **Heart rate** — TRIMP per second: HRr = (HR − rest) ÷ (max − rest), weight =
    HRr × 0,64 × e^(1,92 × HRr), summed per minute and divided by 60 min × the weight at
    threshold HR, × 100. Needs ≥ 60 s of heart rate; without a stream: the average HR over the
-   timer time.
+   timer time. A second has heart rate from its own sample or the one at most 10 s before; timer
+   time without it (sparse recording, a strap that dropped out) counts at the activity's average
+   HR (without one, at the average of the measured seconds). Then the load is an estimate.
 4. **None** — no power and no heart rate: in totals, not in fitness.
 
 ### Fitness model (daily)
 
-- Daily load = sum of the day's activities (local date); no training = 0.
+- Daily load = sum of the day's activities (local date); no training = 0. Activities excluded
+  from the statistics count too.
+- The Time filter only picks the days shown: fitness and fatigue always run over the whole
+  history. With years that are not side by side the lines break over the years left out.
 - Fitness (CTL) += (load − CTL) × (1 − e^(−1/42)) ≈ 2,35 %; Fatigue (ATL) the same with 7 days
   ≈ 13,31 %. Both start at 0 on the first day with a load.
 - Form (TSB) = yesterday's CTL − yesterday's ATL. Ramp rate = CTL − CTL 7 days ago.
@@ -863,3 +896,39 @@ underscores (`Michał Nowak` → `michal_nowak`); renaming the person changes on
 - Only activities started in the last 14 days count, so importing history never notifies.
 - Labels use the app's number format: `21:20`, `4:16 /km`, `32,1 km/h`, `310 W`, `12,35 km`,
   differences `20 s`, `0,4 s` (below 10 s), `1:05` (a minute or more), `10 W`.
+
+## MCP (answers to an AI assistant)
+
+Settings › MCP. The numbers are the app's own (load, fitness, best efforts, suggestions,
+planned estimates); these are worked out only here. Nothing is saved.
+
+- **Days:** the activity's local day; Garmin Connect daily values by Garmin's calendar day;
+  weigh-ins by UTC day. A day without a value is missing, not zero; training totals count 0 on
+  days without an activity from the first activity on.
+- **Buckets:** week = from Monday. Value = total (training), last day (fitness, fatigue,
+  form) or mean of the measured days. A daily or weekly series over 400 rows becomes coarser.
+- **Trend:** least squares slope per week; needs ≥ 8 values over ≥ 14 days.
+- **Intensity (training summary):** the watch's heart rate zones: up to zone 2 easy, zones
+  3–4 moderate, zone 5 hard.
+- **Performance:** medians of activities ≥ 20 min: metres per heart beat and pace (run), watts
+  per beat and speed (ride, outdoors).
+- **Rising / falling fitness:** weekly fitness moving one way for ≥ 3 weeks (a single week
+  against it allowed) by ≥ 5. **Weak week:** load ≥ 40 % or efficiency ≥ 5 % below the median
+  of the up to 8 earlier weeks with data (≥ 4); the current week is left out.
+- **Same route:** both routes sampled every 20 m into 40 m cells; similarity = the smaller
+  share of one lying within one cell of the other (direction ignored), ≥ 0,8 by default.
+  Candidates with a length outside 70–143 % are not compared at thresholds ≥ 0,7.
+- **Goals:** a window is *insufficient data* under 70 % measured days, or when it is cut by
+  the period or not over — unless a total or count has already decided it.
+- **Correlation:** Pearson r and Spearman rho of bucket values (*levels*) and of differences
+  between neighbouring buckets (*changes*); strength from rho: < 0,1 none, < 0,3 weak, < 0,5
+  moderate, else strong; under 10 pairs marked unreliable.
+- **Event response:** per event day the mean of the measured days in the chosen window;
+  compared with the other days or with a second kind of event (days in both left out).
+- **Plan adherence:** same local day and sport; *likely match* when exactly one activity took
+  0,6–1,5 × the planned time, *ambiguous* otherwise when there is one at all. Steps: the lap
+  targets the watch recorded, else one lap per step in order, else not judged.
+- **Progress on a segment (comparing people):** median of the first third of the efforts
+  against the last third (≥ 4 efforts).
+- **Stream samples:** each row is the mean of its stretch (time, distance, position: first
+  sample). A pause is a gap in the recording over 10 s.

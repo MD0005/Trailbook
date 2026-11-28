@@ -13,6 +13,8 @@ const eqList = () => (Array.isArray(UI.data[EQ_SETTING]) ? UI.data[EQ_SETTING] :
 const eqView = () => ({ retired: "show", ...(UI.data[EQ_VIEW] || {}) });
 const eqKm = (v) => (v == null ? "–" : `${num(v, v < 100 ? 1 : 0)} km`);
 const EQ_KIND_LABEL = { shoe: "Shoes", bike: "Bike", ebike: "E-bike", trainer: "Trainer", equipment: "Equipment" };
+// Options › Type: "" = found out from the equipment's activities
+const EQ_TYPES = [["", "Auto"], ...Object.entries(EQ_KIND_LABEL)];
 
 const eqTip = (d) => [d.label, d.entity,
   d.missing ? "Home Assistant does not have this sensor now" : `${eqKm(d.km)} now${d.limit_km ? ` of ${num(d.limit_km)} km` : ""}`,
@@ -27,18 +29,22 @@ async function eqSave(list) {
   route();
 }
 
-// Options: retired shown or hidden; the equipment with its name and Remove; the sensors that
-// can be added.
-function eqOptions(sensors) {
+// Options: retired shown or hidden; the equipment with its name, type and Remove; the sensors
+// that can be added. `items`: the equipment as worked out (Auto names the type found).
+function eqOptions(sensors, items) {
   const chosen = eqList();
   const free = sensors.filter((s) => !chosen.some((x) => x.entity === s.entity));
-  const names = chosen.map((x) => `<div class="opt-line" data-entity="${esc(x.entity)}">
-      <input type="text" maxlength="60" value="${esc(x.label)}" aria-label="Name" data-tip="${esc(x.entity)}">
-      <button type="button" class="badge" data-eq-remove>Remove</button></div>`).join("");
+  const found = (x) => EQ_KIND_LABEL[items.find((d) => d.entity === x.entity)?.kind];
+  const type = (x) => EQ_KIND_LABEL[x.kind] || (found(x) ? `Auto (${found(x)})` : "Auto");
+  const names = chosen.map((x) => `<div class="eq-line" data-entity="${esc(x.entity)}">
+      <div class="opt-line"><input type="text" maxlength="60" value="${esc(x.label)}" aria-label="Name" data-tip="${esc(x.entity)}">
+        <button type="button" class="badge" data-eq-remove>Remove</button></div>
+      <button type="button" class="badge" data-eq-type aria-expanded="false"><span class="badge-label">Type</span><span class="badge-value">${type(x)}</span>${ICON.chevron}</button>
+      <div data-eq-types hidden>${pickList(`eq-type:${x.entity}`, EQ_TYPES, x.kind || "")}</div></div>`).join("");
   return `${row(`Retired<small class="opt-hint">In Garmin Connect</small>`, pickList("eq-retired", [["show", "Shown"], ["hide", "Hidden"]], eqView().retired))}
-    ${chosen.length ? row(`Equipment<small class="opt-hint">Names</small>`, names) : ""}
-    ${row(`Add<small class="opt-hint">Home Assistant distance sensors, from <a href="${EQ_INTEGRATION}" target="_blank" rel="noopener">Garmin Connect by cyberjunky</a></small>`, `<div data-eq-add>${free.length
-      ? gearChecks(free.map((s) => [s.entity, s.name, eqKm(s.km)]), "Add") : hint("No other distance sensors.")}</div>`)}`;
+    ${chosen.length ? row(`Equipment<small class="opt-hint">Names and types</small>`, names) : ""}
+    ${row(`Add<small class="opt-hint">Gear sensors of <a href="${EQ_INTEGRATION}" target="_blank" rel="noopener">Garmin Connect by cyberjunky</a></small>`, `<div data-eq-add>${free.length
+      ? gearChecks(free.map((s) => [s.entity, s.name, eqKm(s.km)]), "Add") : hint("No other gear sensors.")}</div>`)}`;
 }
 
 function eqBindOptions(panel, sensors, redraw) {
@@ -49,12 +55,20 @@ function eqBindOptions(panel, sensors, redraw) {
   });
   gearBindChecks(panel.querySelector("[data-eq-add]"), 1, (entities) => eqSave([...eqList(),
     ...sensors.filter((s) => entities.includes(s.entity)).map((s) => ({ entity: s.entity, label: String(s.name).slice(0, 60) }))]));
-  panel.querySelectorAll(".opt-line[data-entity]").forEach((line) => {
+  panel.querySelectorAll(".eq-line").forEach((line) => {
     const entity = line.dataset.entity, input = line.querySelector("input");
+    const change = (what) => eqSave(eqList().map((x) => (x.entity === entity ? { ...x, ...what } : x)));
     input.onchange = () => {
       const label = input.value.trim();
-      if (label) eqSave(eqList().map((x) => (x.entity === entity ? { entity, label } : x)));
+      if (label) change({ label });
     };
+    const badge = line.querySelector("[data-eq-type]"), types = line.querySelector("[data-eq-types]");
+    badge.onclick = () => {
+      types.hidden = !types.hidden;
+      badge.classList.toggle("open", !types.hidden);
+      badge.setAttribute("aria-expanded", !types.hidden);
+    };
+    types.querySelectorAll("[data-pick]").forEach((b) => b.onclick = () => change({ kind: b.dataset.value || undefined }));
     line.querySelector("[data-eq-remove]").onclick = () => eqSave(eqList().filter((x) => x.entity !== entity));
   });
 }
@@ -70,7 +84,7 @@ async function renderEquipment(sw) {
   loader.remove();
   const panel = head.querySelector(".gear-panel");
   let redraw = () => {};
-  panel.innerHTML = eqOptions(found.sensors);
+  panel.innerHTML = eqOptions(found.sensors, data.items);
   eqBindOptions(panel, found.sensors, () => redraw());
   const items = data.items;
   if (!items.length) {

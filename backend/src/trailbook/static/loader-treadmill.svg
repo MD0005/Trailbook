@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="loader-treadmill" width="72" height="44" viewBox="0 0 72 44"
+     fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+  <title>Treadmill run</title>
+  <style>
+    .loader-treadmill { color: var(--accent, #0284c7); }
+    .loader-treadmill .figure { color: color-mix(in srgb, currentColor 55%, var(--fg, #1b1e25)); }
+    .loader-treadmill .road { stroke: var(--muted, #667085); stroke-opacity: .23; }
+  </style>
+  <path d="M12 36.8H54a2.1 2.1 0 0 1 0 4.2H12a2.1 2.1 0 0 1 0-4.2Z" stroke-width="1.8" />
+  <path d="M13 39H53" stroke-width=".9" stroke-dasharray="2 5" opacity=".23"><animate attributeName="stroke-dashoffset" from="0" to="7" dur=".23s" repeatCount="indefinite"/></path>
+  <g transform="translate(3 .2) scale(.92)">
+  <g class="figure" stroke-width="2.7">
+      <g opacity=".84">
+        <path d="M38 9 L43 15L46 9">
+          <animate attributeName="d" dur="0.9s" repeatCount="indefinite"
+            values="M38 9 L43 15L46 9;
+                    M38 10 L41 18L45 12;
+                    M38 11 L37 21L42 17;
+                    M38 10 L33 19L38 15;
+                    M38 9 L32 17L36 12;
+                    M38 10 L33 19L38 15;
+                    M38 11 L37 21L42 17;
+                    M38 10 L41 18L45 12;
+                    M38 9 L43 15L46 9"/>
+        </path>
+        <path d="M34 18 L29 26L21 32L23 35">
+          <animate attributeName="d" dur="0.9s" repeatCount="indefinite"
+            values="M34 18 L29 26L21 32L23 35;
+                    M34 19 L30 26L21 24L21 27;
+                    M34 20 L35 29L26 23L25 26;
+                    M34 19 L41 26L33 29L34 32;
+                    M34 18 L43 24L47 34L50 34;
+                    M34 19 L42 28L44 38L47 38.7;
+                    M34 20 L38 30L36 38L39 38.7;
+                    M34 19 L32 29L27 36L30 38.7;
+                    M34 18 L29 26L21 32L23 35"/>
+        </path>
+      </g>
+      <g>
+        <animateTransform attributeName="transform" type="translate" values="0 0;0 2;0 0"
+                          dur="0.45s" repeatCount="indefinite"/>
+        <path d="M34 18Q35.2 12.8 38 9" stroke-width="2.6"/>
+        <circle cx="40" cy="4.8" r="3" fill="currentColor" stroke="none"/>
+      </g>
+      <path d="M34 18 L43 24L47 34L50 34">
+        <animate attributeName="d" dur="0.9s" repeatCount="indefinite"
+          values="M34 18 L43 24L47 34L50 34;
+                  M34 19 L42 28L44 38L47 38.7;
+                  M34 20 L38 30L36 38L39 38.7;
+                  M34 19 L32 29L27 36L30 38.7;
+                  M34 18 L29 26L21 32L23 35;
+                  M34 19 L30 26L21 24L21 27;
+                  M34 20 L35 29L26 23L25 26;
+                  M34 19 L41 26L33 29L34 32;
+                  M34 18 L43 24L47 34L50 34"/>
+      </path>
+      <path d="M38 9 L32 17L36 12">
+        <animate attributeName="d" dur="0.9s" repeatCount="indefinite"
+          values="M38 9 L32 17L36 12;
+                  M38 10 L33 19L38 15;
+                  M38 11 L37 21L42 17;
+                  M38 10 L41 18L45 12;
+                  M38 9 L43 15L46 9;
+                  M38 10 L41 18L45 12;
+                  M38 11 L37 21L42 17;
+                  M38 10 L33 19L38 15;
+                  M38 9 L32 17L36 12"/>
+      </path>
+    </g>
+  </g>
+  <path d="M51 36.5l5-21-6-3M51 12l4-3 6 2-4 3Z" stroke-width="1.9" />
+</svg>

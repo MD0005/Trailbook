@@ -7,6 +7,11 @@ be moved or removed), then goes as a WORKOUT event whose description is the work
 intervals.icu's text syntax (planner.icu_text). Moving it updates the event, removing it
 deletes the event.
 
+The calendar may change while a request is on its way: every change counts up the row's `rev`,
+and an answer only settles the row when its `rev` is still the one that was sent. The event's id
+is kept in any case, so the next sync updates or removes that event. A row being sent
+(`sending`) is not deleted at once.
+
 Only the standard library is used (urllib). Basic auth: user "API_KEY", the key as password;
 athlete "0" = the key's own athlete.
 """
@@ -135,20 +140,16 @@ def set_account(conn: sqlite3.Connection, person_id: str, key: str) -> None:
     )
     # workouts waiting for a key (or refused with the old one) go now
     conn.execute(
-        """UPDATE planned_workouts SET send_after = ?, sync_error = NULL
+        """UPDATE planned_workouts SET sync_state = 'pending', send_after = ?, sync_error = NULL,
+                  rev = rev + 1
            WHERE person_id = ? AND sync_state IN ('pending', 'error')""",
         (now_iso(), person_id),
-    )
-    conn.execute(
-        "UPDATE planned_workouts SET sync_state = 'pending' WHERE person_id = ? "
-        "AND sync_state = 'error'",
-        (person_id,),
     )
 
 
 def test_account(conn: sqlite3.Connection, person_id: str, transport=None) -> dict:
     row = conn.execute("SELECT * FROM icu_accounts WHERE person_id = ?", (person_id,)).fetchone()
-    if not row:
+    if not row or not row["api_key"]:  # empty: restored from an export without keys
         return {"ok": False, "error": "no key"}
     try:
         a = athlete_settings(Client(row["api_key"], transport).athlete())
@@ -198,7 +199,8 @@ def move(conn: sqlite3.Connection, planned_id: int, day: str) -> None:
         raise planner.PlanError("a workout can be planned for today or later")
     cur = conn.execute(
         """UPDATE planned_workouts SET day = ?, sync_state = 'pending', sync_error = NULL,
-                  send_after = ?, updated_at = ? WHERE id = ? AND sync_state != 'delete'""",
+                  send_after = ?, updated_at = ?, rev = rev + 1
+           WHERE id = ? AND sync_state != 'delete'""",
         (day, _later(SEND_DELAY_S), now_iso(), planned_id),
     )
     if not cur.rowcount:
@@ -211,7 +213,8 @@ def update(conn: sqlite3.Connection, planned_id: int, w: dict) -> None:
     w = planner.clean(w)
     cur = conn.execute(
         """UPDATE planned_workouts SET name = ?, sport = ?, target = ?, steps = ?,
-                  sync_state = 'pending', sync_error = NULL, send_after = ?, updated_at = ?
+                  sync_state = 'pending', sync_error = NULL, send_after = ?, updated_at = ?,
+                  rev = rev + 1
            WHERE id = ? AND sync_state != 'delete' AND day >= ?""",
         (w["name"], w["sport"], w["target"], json.dumps(w["steps"]), _later(SEND_DELAY_S),
          now_iso(), planned_id, date.today().isoformat()),
@@ -222,18 +225,18 @@ def update(conn: sqlite3.Connection, planned_id: int, w: dict) -> None:
 
 def remove(conn: sqlite3.Connection, planned_id: int) -> None:
     """Removed here at once; from intervals.icu (and so Garmin) by the next sync."""
-    row = conn.execute(
-        "SELECT icu_event_id FROM planned_workouts WHERE id = ?", (planned_id,)
-    ).fetchone()
-    if not row:
-        return
-    if row["icu_event_id"]:
+    # Never sent and not on its way: nothing to remove there. (In this order a send that starts
+    # or ends between the two statements still leaves the row to be removed.)
+    cur = conn.execute(
+        "DELETE FROM planned_workouts WHERE id = ? AND icu_event_id IS NULL AND sending = 0",
+        (planned_id,),
+    )
+    if not cur.rowcount:
         conn.execute(
-            "UPDATE planned_workouts SET sync_state = 'delete', send_after = ? WHERE id = ?",
+            "UPDATE planned_workouts SET sync_state = 'delete', send_after = ?, rev = rev + 1 "
+            "WHERE id = ?",
             (now_iso(), planned_id),
         )
-    else:
-        conn.execute("DELETE FROM planned_workouts WHERE id = ?", (planned_id,))
 
 
 def planned(conn: sqlite3.Connection, person_id: str | None, start: str, end: str) -> list[dict]:
@@ -245,7 +248,7 @@ def planned(conn: sqlite3.Connection, person_id: str | None, start: str, end: st
         params.append(person_id)
     rows = conn.execute(
         f"""SELECT p.*, a.status AS account_status FROM planned_workouts p
-            LEFT JOIN icu_accounts a ON a.person_id = p.person_id
+            LEFT JOIN icu_accounts a ON a.person_id = p.person_id AND a.api_key != ''
             WHERE {" AND ".join(where)} ORDER BY day, p.id""",
         params,
     ).fetchall()
@@ -288,11 +291,30 @@ def next_due(conn: sqlite3.Connection) -> str | None:
     return row[0] if row else None
 
 
+def _claim(conn: sqlite3.Connection, planned_id: int, now: str) -> sqlite3.Row | None:
+    """The row as it is now, marked as being sent; None when it is not due any more (removed,
+    or moved and waiting its minute again)."""
+    cur = conn.execute(
+        """UPDATE planned_workouts SET sending = 1
+           WHERE id = ? AND send_after <= ? AND ((sync_state = 'pending' AND day >= ?)
+                 OR sync_state = 'delete')""",
+        (planned_id, now, date.today().isoformat()),
+    )
+    if not cur.rowcount:
+        return None
+    return conn.execute(
+        """SELECT p.*, a.api_key FROM planned_workouts p
+           JOIN icu_accounts a ON a.person_id = p.person_id AND a.status != 'auth_error'
+           WHERE p.id = ?""",
+        (planned_id,),
+    ).fetchone()
+
+
 def sync_due(conn: sqlite3.Connection, transport: Transport | None = None) -> int:
     """Send what is due: new and moved workouts, removals. Returns the number of changes."""
     now = now_iso()
-    rows = conn.execute(
-        """SELECT p.*, a.api_key FROM planned_workouts p
+    due = conn.execute(
+        """SELECT p.id, p.person_id FROM planned_workouts p
            JOIN icu_accounts a ON a.person_id = p.person_id AND a.status != 'auth_error'
            WHERE p.send_after <= ? AND ((p.sync_state = 'pending' AND p.day >= ?)
                  OR p.sync_state = 'delete')
@@ -302,15 +324,19 @@ def sync_due(conn: sqlite3.Connection, transport: Transport | None = None) -> in
     done = 0
     athletes: dict = {}
     refused: set = set()
-    for r in rows:
-        pid = r["person_id"]
+    for planned_id, pid in [tuple(r) for r in due]:
         if pid in refused:
             continue
-        client = Client(r["api_key"], transport)
         try:
+            # read just before sending: the calendar may have changed since the list was made
+            r = _claim(conn, planned_id, now)
+            if r is None:
+                continue
+            client = Client(r["api_key"], transport)
             if r["sync_state"] == "delete":
-                client.call("DELETE", f"/athlete/0/events/{r['icu_event_id']}")
-                conn.execute("DELETE FROM planned_workouts WHERE id = ?", (r["id"],))
+                if r["icu_event_id"]:  # none: its only send did not get through
+                    client.call("DELETE", f"/athlete/0/events/{r['icu_event_id']}")
+                conn.execute("DELETE FROM planned_workouts WHERE id = ?", (planned_id,))
                 done += 1
                 continue
             if pid not in athletes:
@@ -326,7 +352,7 @@ def sync_due(conn: sqlite3.Connection, transport: Transport | None = None) -> in
             try:
                 text = planner.icu_text(w, ctx, athletes[pid]["sports"].get(r["sport"]) or {})
             except planner.PlanError as exc:
-                _fail(conn, r["id"], str(exc))
+                _fail(conn, r, str(exc))
                 continue
             event = {
                 "category": "WORKOUT",
@@ -343,16 +369,19 @@ def sync_due(conn: sqlite3.Connection, transport: Transport | None = None) -> in
             else:
                 res = client.call("POST", "/athlete/0/events", event)
             event_id = (res or {}).get("id") or r["icu_event_id"]
+            # the event exists now: its id is kept even when the row changed meanwhile
             conn.execute(
-                """UPDATE planned_workouts SET sync_state = 'sent', sync_error = NULL,
-                          icu_event_id = ?, sent_at = ? WHERE id = ?""",
-                (str(event_id) if event_id else None, now, r["id"]),
+                """UPDATE planned_workouts SET icu_event_id = ?, sent_at = ?,
+                          sync_state = CASE WHEN rev = ? THEN 'sent' ELSE sync_state END,
+                          sync_error = CASE WHEN rev = ? THEN NULL ELSE sync_error END
+                   WHERE id = ?""",
+                (str(event_id) if event_id else None, now, r["rev"], r["rev"], planned_id),
             )
             done += 1
         except IcuError as exc:
             logging.getLogger("trailbook.intervals").log(
                 logging.WARNING if exc.retry else logging.ERROR,
-                "Planned workout %s of %s not sent to intervals.icu: %s", r["id"], pid, exc,
+                "Planned workout %s of %s not sent to intervals.icu: %s", planned_id, pid, exc,
             )  # fmt: skip
             if exc.auth:
                 conn.execute(
@@ -362,11 +391,12 @@ def sync_due(conn: sqlite3.Connection, transport: Transport | None = None) -> in
                 )
                 refused.add(pid)
             elif r["sync_state"] == "delete" and not exc.retry:
-                conn.execute("DELETE FROM planned_workouts WHERE id = ?", (r["id"],))
+                conn.execute("DELETE FROM planned_workouts WHERE id = ?", (planned_id,))
             elif exc.retry:
                 conn.execute(
-                    "UPDATE planned_workouts SET send_after = ?, sync_error = ? WHERE id = ?",
-                    (_later(RETRY_S), str(exc), r["id"]),
+                    "UPDATE planned_workouts SET send_after = ?, sync_error = ? "
+                    "WHERE id = ? AND rev = ?",
+                    (_later(RETRY_S), str(exc), planned_id, r["rev"]),
                 )
                 if exc.status is None:  # not reachable: everything waits
                     conn.execute(
@@ -375,12 +405,15 @@ def sync_due(conn: sqlite3.Connection, transport: Transport | None = None) -> in
                     )
                     break
             else:
-                _fail(conn, r["id"], str(exc))
+                _fail(conn, r, str(exc))
+        finally:
+            conn.execute("UPDATE planned_workouts SET sending = 0 WHERE id = ?", (planned_id,))
     return done
 
 
-def _fail(conn: sqlite3.Connection, planned_id: int, message: str) -> None:
+def _fail(conn: sqlite3.Connection, sent: sqlite3.Row, message: str) -> None:
+    """The workout as `sent` cannot be sent; a change made meanwhile is tried on its own."""
     conn.execute(
-        "UPDATE planned_workouts SET sync_state = 'error', sync_error = ? WHERE id = ?",
-        (message, planned_id),
+        "UPDATE planned_workouts SET sync_state = 'error', sync_error = ? WHERE id = ? AND rev = ?",
+        (message, sent["id"], sent["rev"]),
     )

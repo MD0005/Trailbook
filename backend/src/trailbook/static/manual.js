@@ -400,13 +400,13 @@ function manualFitness() {
       id: "load", title: "Load per activity", sum: "Power, running pace or heart rate",
       body: `<p>Every sport counts. Each activity uses the first method from the top it has the data for; hours = the timer time.</p>
         ${mTable(["Method", "Load", "Activities"], [
-          ["<b>Power</b>", "Load = hours × intensity² × 100, intensity = weighted power ÷ FTP", "A power stream and an FTP: rides (cycling FTP) and runs with running power (running FTP) from the watch; any sport with your FTP."],
+          ["<b>Power</b>", "Load = hours × intensity² × 100, intensity = weighted power ÷ FTP", `A power stream covering at least ${mPct(R.power_min_share ?? 0.75)} of the timer time and an FTP: rides (cycling FTP) and runs with running power (running FTP) from the watch; any sport with your FTP. Less power: the next method; with no other, the measured power counts for the whole time.`],
           ["<b>Running pace</b>", "The same, intensity = average speed ÷ threshold speed", "Outdoor runs, with a threshold pace set by you."],
           ["<b>Heart rate</b>", "TRIMP per second, 1 hour at threshold HR = 100", "Any sport with heart rate; without a stream, the average HR over the timer time."],
           ["<b>No load</b>", "–", "No power and no heart rate (e.g. strength without a strap): in totals, not in fitness."],
         ], ["fit", "fit", "*"])}
         ${mPanel("Heart rate in detail")}
-        <p>Each second: HRr = (HR − resting) ÷ (HR max − resting), weight = HRr × 0,64 × e<sup>1,92 × HRr</sup>. The weights are summed and divided by one hour at threshold HR. Hard minutes weigh more than easy ones; at least one minute of heart rate is needed.</p>`,
+        <p>Each second: HRr = (HR − resting) ÷ (HR max − resting), weight = HRr × 0,64 × e<sup>1,92 × HRr</sup>. The weights are summed and divided by one hour at threshold HR. Hard minutes weigh more than easy ones; at least one minute of heart rate is needed. Timer time without samples (sparse recording, a strap that dropped out) counts at the activity's average heart rate.</p>`,
     },
     {
       id: "model", title: "Fitness, fatigue and form", sum: `${num(ctl)} and ${num(atl)} days, form from yesterday`,

@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="loader-football" width="72" height="44" viewBox="0 0 72 44"
+     fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+  <title>Football dribble</title>
+  <style>
+    .loader-football { color: var(--accent, #0284c7); }
+    .loader-football .figure { color: color-mix(in srgb, currentColor 55%, var(--fg, #1b1e25)); }
+    .loader-football .road { stroke: var(--muted, #667085); stroke-opacity: .23; }
+  </style>
+  <path class="road" d="M0 40.5H72" stroke-width="1.6" stroke-dasharray="7 6">
+      <animate attributeName="stroke-dashoffset" from="0" to="13" dur="0.5s" repeatCount="indefinite"/>
+    </path>
+  <g class="figure" stroke-width="2.7">
+      <g opacity=".84">
+        <path d="M38 9 L43 15L46 9">
+          <animate attributeName="d" dur="0.9s" repeatCount="indefinite"
+            values="M38 9 L43 15L46 9;
+                    M38 10 L41 18L45 12;
+                    M38 11 L37 21L42 17;
+                    M38 10 L33 19L38 15;
+                    M38 9 L32 17L36 12;
+                    M38 10 L33 19L38 15;
+                    M38 11 L37 21L42 17;
+                    M38 10 L41 18L45 12;
+                    M38 9 L43 15L46 9"/>
+        </path>
+        <path d="M34 18 L29 26L21 32L23 35">
+          <animate attributeName="d" dur="0.9s" repeatCount="indefinite"
+            values="M34 18 L29 26L21 32L23 35;
+                    M34 19 L30 26L21 24L21 27;
+                    M34 20 L35 29L26 23L25 26;
+                    M34 19 L41 26L33 29L34 32;
+                    M34 18 L43 24L47 34L50 34;
+                    M34 19 L42 28L44 38L47 38.7;
+                    M34 20 L38 30L36 38L39 38.7;
+                    M34 19 L32 29L27 36L30 38.7;
+                    M34 18 L29 26L21 32L23 35"/>
+        </path>
+      </g>
+      <g>
+        <animateTransform attributeName="transform" type="translate" values="0 0;0 2;0 0"
+                          dur="0.45s" repeatCount="indefinite"/>
+        <path d="M34 18Q35.2 12.8 38 9" stroke-width="2.6"/>
+        <circle cx="40" cy="4.8" r="3" fill="currentColor" stroke="none"/>
+      </g>
+      <path d="M34 18 L43 24L47 34L50 34">
+        <animate attributeName="d" dur="0.9s" repeatCount="indefinite"
+          values="M34 18 L43 24L47 34L50 34;
+                  M34 19 L42 28L44 38L47 38.7;
+                  M34 20 L38 30L36 38L39 38.7;
+                  M34 19 L32 29L27 36L30 38.7;
+                  M34 18 L29 26L21 32L23 35;
+                  M34 19 L30 26L21 24L21 27;
+                  M34 20 L35 29L26 23L25 26;
+                  M34 19 L41 26L33 29L34 32;
+                  M34 18 L43 24L47 34L50 34"/>
+      </path>
+      <path d="M38 9 L32 17L36 12">
+        <animate attributeName="d" dur="0.9s" repeatCount="indefinite"
+          values="M38 9 L32 17L36 12;
+                  M38 10 L33 19L38 15;
+                  M38 11 L37 21L42 17;
+                  M38 10 L41 18L45 12;
+                  M38 9 L43 15L46 9;
+                  M38 10 L41 18L45 12;
+                  M38 11 L37 21L42 17;
+                  M38 10 L33 19L38 15;
+                  M38 9 L32 17L36 12"/>
+      </path>
+    </g>
+  <g transform="translate(51.5 36)">
+  <g >
+  <circle r="3.3" stroke-width="1.5"/><path d="M-1.1-.9l1.5-.5 1 .9-.7 1.4-1.5-.2Z" stroke-width="0.65" fill="currentColor"/><path d="M.4-1.4l.7-1.5M.7.9l1 1.6M-.8.7l-1.6.5" stroke-width="0.65" /><animateTransform attributeName="transform" type="rotate" from="0" to="360" dur=".9s" repeatCount="indefinite"/>
+  </g><animateTransform attributeName="transform" type="translate" values="51.5 36;54 34.6;56 35.6;56.6 36.6;55.8 36;54.5 36.6;53.5 36.5;52.5 36.6;51.5 36" dur=".9s" repeatCount="indefinite"/>
+  </g>
+</svg>

@@ -800,16 +800,17 @@ async function renderFitness(params) {
     ${data.pending ? `<div class="card">${state(`Computing training load for ${num(data.pending)} activities…`, "warn")}</div>` : ""}`;
   // Charts (docs/CHARTS.md): one group over the days, each section toggled in the header.
   // Activities of the period for the icon strip under the x axis.
+  const days = withGaps(s), sent = new Set(s.map((d) => d.date));
   const acts = (await api("calendar?" + new URLSearchParams({ from: s[0].date, to: s[s.length - 1].date, ...personParam() })).catch(() => null))?.activities || [];
-  const marks = acts.map((a) => ({
+  const marks = acts.filter((a) => sent.has(a.day)).map((a) => ({
     x: Date.parse(a.day + "T00:00:00Z") / 1000, icon: typeIcon(a.activity_type, 16), href: `#/activity/${a.id}`, act: a,
   })).sort((p, q) => p.x - q.x);
-  const all = fitnessSeries(s, { marks, opt });
+  const all = fitnessSeries(days, { marks, opt });
   const order = UI.data["fitness-chart-order"] || [];
   all.sort((p, q) => (order.indexOf(p.key) + 1 || 99) - (order.indexOf(q.key) + 1 || 99));
   FITNESS_CHARTS?.destroy();
   FITNESS_CHARTS = chartGroup(view.querySelector("[data-fcharts]"), {
-    x: { date: s.map((d) => Date.parse(d.date + "T00:00:00Z") / 1000) }, kind: "date", series: all,
+    x: { date: days.map((d) => Date.parse(d.date + "T00:00:00Z") / 1000) }, kind: "date", series: all,
     hidden: all.map((x) => x.key).filter((k) => !shown.has(k)),
     onOrder: (keys) => {
       const full = [...keys, ...all.map((x) => x.key).filter((k) => !keys.includes(k))];
@@ -825,13 +826,22 @@ async function renderFitness(params) {
     apply(b.dataset.value);
   });
   pick("f-activities", (v) => { setOpt("activities", v); FITNESS_CHARTS.showMarks(v === "on"); });
-  const redraw = (key) => (v) => { setOpt(key, v); FITNESS_CHARTS.setSeries(fitnessSeries(s, { marks, opt })); };
+  const redraw = (key) => (v) => { setOpt(key, v); FITNESS_CHARTS.setSeries(fitnessSeries(days, { marks, opt })); };
   pick("f-fill", redraw("fill"));
   pick("f-fatigue", redraw("fatigue"));
   pick("f-zones", redraw("zones"));
 }
 
 const FATIGUE_AVG_DAYS = 7; // Max fatigue: the highest average over this many days
+
+// Years that are not side by side: an empty day between them (`gap`) breaks the lines, so
+// nothing is drawn over the years not chosen.
+function withGaps(s) {
+  return s.flatMap((d, i) => {
+    const prev = i ? dayMs(s[i - 1].date) : null;
+    return prev != null && dayMs(d.date) - prev > 86400000 ? [{ date: isoDay(new Date(prev + 86400000)), gap: true }, d] : [d];
+  });
+}
 
 // The two charts: fitness with fatigue, and form (the usual axis: fresher higher; the line
 // takes the colour of its zone, the zones are bands behind it). Ramp rate is only a number in
@@ -857,6 +867,7 @@ function fitnessSeries(s, { marks = [], opt = FITNESS_OPTIONS } = {}) {
     return w.some((v) => v == null) ? null : w.reduce((a, v) => a + v, 0) / FATIGUE_AVG_DAYS;
   });
   const topTired = extreme(atl7, true);
+  const breaks = s.some((d) => d.gap); // the lines stop at a gap between years
   return [
     { key: "fitness", label: "Fitness", title: opt.fatigue === "off" ? "Fitness" : "Fitness and fatigue", yTitle: "Training load per day", unit: "", dec: 0, height: 396,
       color: COLORS.ctl, iconHtml: ICON_FITNESS, values: ctl, lines: opt.fatigue === "off" ? [] : [{ label: "Fatigue", color: COLORS.atl, values: atl }],
@@ -872,7 +883,7 @@ function fitnessSeries(s, { marks = [], opt = FITNESS_OPTIONS } = {}) {
       tip: "Yesterday's fitness minus fatigue: higher = fresher, lower = more tired. Training builds fitness in the optimal zone below the grey zone.",
       tags: [tag("Form", tsb, last, zc(FORM_ZONES, tsb[last])), tag("Freshest", tsb, fresh, zc(FORM_ZONES, tsb[fresh])), tag("Most tired", tsb, tired, zc(FORM_ZONES, tsb[tired]))] },
     ...vo2Series(s, tag),
-  ];
+  ].map((x) => ({ ...x, breaks }));
 }
 
 // VO2 max: the watch's estimate after each run and ride (running and cycling apart), standing
@@ -1243,6 +1254,12 @@ function monthSpan(y, m) {
   const mm = String(m).padStart(2, "0");
   return [`${y}-${mm}-01`, isoDay(new Date(Date.UTC(y, m, 0)))];
 }
+// "1–12 Jan", "28 Feb – 5 Mar": the days of a week or of a cut month.
+function daySpanText(a, b) {
+  const day = (d) => +d.slice(8), month = (d) => MONTHS[+d.slice(5, 7) - 1].slice(0, 3);
+  if (a === b) return `${day(a)} ${month(a)}`;
+  return month(a) === month(b) ? `${day(a)}–${day(b)} ${month(a)}` : `${day(a)} ${month(a)} – ${day(b)} ${month(b)}`;
+}
 
 // Years: one series per year over its weeks or months, for each metric the values and their
 // running total; a year's series covers only the filtered days (the current year ends today).
@@ -1263,7 +1280,15 @@ async function yearCharts(params, by) {
   }
   const thisYear = todayDay().slice(0, 4), endsToday = hi === todayDay();
   // inside the filter: a value (0 without activities), outside: no point
-  const inside = (y, k) => { const [a, b] = by === "month" ? monthSpan(+y, k) : weekSpan(+y, k); return b >= lo && a <= hi; };
+  const spanOf = (y, k) => (by === "month" ? monthSpan(+y, k) : weekSpan(+y, k));
+  const inside = (y, k) => { const [a, b] = spanOf(y, k); return b >= lo && a <= hi; };
+  // The days a value counts, for the flag: of every week (week 1 and the last differ in
+  // length from year to year), of a month only when the filter or today cuts it.
+  const days = (y, k) => {
+    if (!inside(y, k)) return "";
+    const [a, b] = spanOf(y, k), from = a < lo ? lo : a, to = b > hi ? hi : b;
+    return by === "week" || from !== a || to !== b ? daySpanText(from, to) : "";
+  };
   const charts = [];
   for (const [key, title, unit, conv, dec, icon] of STAT_METRICS) {
     if (key === "steps" && !(data.steps || []).length) continue;
@@ -1278,7 +1303,7 @@ async function yearCharts(params, by) {
           return cumulative ? run : v;
         });
         // the current year's running total runs on dashed and level to the end of the year
-        return { label: y, values, color: color(k), extend: cumulative && y === thisYear && endsToday };
+        return { label: y, values, color: color(k), notes: xs.map((p) => days(y, p)), extend: cumulative && y === thisYear && endsToday };
       });
       const tags = lines.map((l) => {
         const i = l.values.findLastIndex((v) => v != null);
@@ -1288,8 +1313,9 @@ async function yearCharts(params, by) {
       let top = null;
       if (!cumulative) for (const l of lines) l.values.forEach((v, i) => { if (v != null && v > 0 && (!top || v > top.v)) top = { v, i, l }; });
       const periodName = (i) => (by === "month" ? MONTHS[i] : `week ${i + 1}`);
+      const note = top ? top.l.notes[top.i] : "";
       const stats = top ? [["Max", fmt(top.v), { i: top.i, values: top.l.values, color: top.l.color },
-        `Highest ${title.toLowerCase()} in one ${by}: ${fmt(top.v)} in ${periodName(top.i)} ${top.l.label}`]] : [];
+        `Highest ${title.toLowerCase()} in one ${by}: ${fmt(top.v)} in ${periodName(top.i)} ${top.l.label}${note ? ` (${note})` : ""}`]] : [];
       charts.push({ key: `${key}${cumulative ? "-cum" : ""}`, label: title, title: `${title} per ${by}${cumulative ? ", cumulative" : ""}`, icon,
         yTitle: title, unit, dec, multi: true, points: true, tagsInside: true, lines, tags, stats, yMin: 0, height: cumulative ? 325 : 260, color: color(0),
         tipAll: cumulative });

@@ -331,5 +331,5 @@ def after_download(conn: sqlite3.Connection, pid: str, aid: str, path: Path,
     path.unlink(missing_ok=True)
     conn.execute("UPDATE icu_files SET path = NULL WHERE person_id = ? AND icu_id = ?", (pid, aid))
     row = conn.execute("SELECT api_key FROM icu_accounts WHERE person_id = ?", (pid,)).fetchone()
-    if row:
+    if row and row["api_key"]:  # without a key: removed at the first check once it is back
         remove_from_icu(conn, icu.Client(row["api_key"], transport), pid, aid)

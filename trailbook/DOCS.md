@@ -12,6 +12,16 @@ older history. Opens from the sidebar (Ingress).
   `/config` (this app's config folder), e.g. `/share/trailbook`.
 - Exports: `/share/trailbook-exports`.
 
+## AI assistant (MCP)
+
+Settings › MCP gives an assistant such as Claude Desktop read-only access to the training data
+of the people you pick. Switch it on, download the extension, install it on a computer in your
+network (Claude Desktop › Settings › Extensions › Advanced settings › Install extension, not
+*Connectors*) and paste the token. The port is closed at first: enter 8100 under *Configuration* ›
+*Network*, save and restart the app (clear the field to close it again). That port serves nothing
+but the MCP. It is plain HTTP for your own network: do not forward it on your router. What the
+assistant reads is sent to its provider.
+
 ## Updates
 
 A new version updates the database automatically on start. An older version cannot open a

@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.1.31
+
+### Added
+- Settings › MCP: read-only access for an AI assistant such as Claude Desktop, for the people
+  you pick; off by default.
+- Settings › General › Storage: how many files Trailbook keeps, their size and folders.
+- Settings › Imported also lists weigh-ins from Garmin Connect.
+- Gear › Equipment: the type of each piece of equipment can be set by hand.
+- Loading animations for many sports: an opened activity shows its own, other pages a random one.
+- Statistics › Compare years: the value tooltip shows the dates of a week or of a cut month.
+
+### Changed
+- Gear sits before Statistics in the navigation.
+- Gear › Equipment keeps what Home Assistant gave and asks again at most every 3 hours.
+- Gear › Equipment follows an activity moved to other gear in Garmin Connect.
+- Gear › Equipment offers only gear sensors to add.
+- Training load uses power only when it covers at least 75 % of the time, and counts time without
+  heart rate at the average; load and Fitness history change for some activities.
+- Best efforts over a distance also find stretches that end on a sample; some records improve.
+- Fitness: years left out by the Time filter stay blank.
+- Statistics: steps count only the chosen period and years.
+- Workout creator: a rest takes a time only; a distance step is a recovery.
+- Backup: "Include API keys" covers Garmin and intervals.icu.
+- Home Assistant cards open faster, those on the screen first.
+- Home Assistant map cards: a Colours button replaces the Shading button.
+
+### Fixed
+- Restoring an export now either completes or changes nothing.
+- An export without API keys keeps no trace of them.
+- A new activity no longer takes over the Garmin data and name of a deleted one.
+- Calendar changes made while a workout is being sent to intervals.icu are no longer lost.
+- Explorer tiles: no extra tiles past a grid corner or on a line across 180° longitude.
+- "Exclude from statistics" now says that the activity still counts in Fitness.
+- Home Assistant cards: no scroll bar on phones and tablets.
+- The activity list no longer holds up other pages while Home Assistant is slow to answer.
+
 ## 0.1.30
 
 ### Added

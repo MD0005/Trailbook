@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 import time
 import zipfile
@@ -11,7 +12,7 @@ from contextlib import closing
 import pytest
 from conftest import make_fit
 
-from trailbook import backup, cli, db, importer
+from trailbook import backup, cli, db, icu, importer
 
 T0 = 1_100_000_000
 
@@ -266,3 +267,143 @@ def test_archived_folder_files_are_exported_once(source, tmp_path):
             None, "@uploads/_folder/bob/sub/two.fit", "", new_db.parent / "uploads"
         )
         assert data == make_fit(49, serial=2, created=T0 + 60)
+
+
+def test_export_without_secrets_holds_no_key_in_any_byte(source, tmp_path):
+    path, _ = source
+    with closing(db.connect(path)) as c:
+        icu.set_account(c, "alice", "ICU-CURRENT-0123456789abcdef0123456789")
+        icu.set_account(c, "bob", "ICU-DELETED-0123456789abcdef0123456789")
+        c.execute("DELETE FROM icu_accounts WHERE person_id = 'bob'")  # disconnected earlier
+
+    def export_to(folder, **options):
+        r = backup.export(path, tmp_path / folder, **options)
+        with zipfile.ZipFile(r.path) as zf:
+            return r.path, zf.read("trailbook.db")
+
+    archive, raw = export_to("plain")
+    for word in (b"ICU-CURRENT", b"ICU-DELETED", b"secret-key"):
+        assert word not in raw
+    _, with_keys = export_to("keys", include_secrets=True)
+    assert b"ICU-CURRENT" in with_keys and b"secret-key" in with_keys
+    assert b"ICU-DELETED" not in with_keys
+    # restored: the account is there, waiting for its key, and nothing is asked with an empty one
+    new_db = tmp_path / "restored" / "trailbook.db"
+    db.connect(new_db).close()
+    backup.restore(new_db, archive)
+    with closing(db.connect(new_db)) as c:
+        row = c.execute("SELECT api_key, key_hint, status FROM icu_accounts").fetchone()
+        assert tuple(row) == ("", None, "auth_error")
+        assert icu.test_account(c, "alice") == {"ok": False, "error": "no key"}
+    with closing(db.connect(path)) as c:  # the live install keeps its key
+        assert c.execute("SELECT api_key FROM icu_accounts").fetchone()[0].startswith("ICU-")
+
+
+def _live_install(tmp_path):
+    """An install of its own whose `uploads/` shares one path with the source's."""
+    path = tmp_path / "live" / "trailbook.db"
+    with closing(db.connect(path)) as c:
+        db.set_setting(c, "marker", "live")
+    _write(path.parent / "uploads" / "alice" / "up.fit", b"live file")
+    return path
+
+
+def _tree(folder):
+    return {
+        p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()
+    }
+
+
+def _untouched(path):
+    with closing(db.connect(path)) as c:
+        assert db.get_setting(c, "marker") == "live"
+    assert _tree(path.parent / "uploads") == {"alice/up.fit": b"live file"}
+    for name in (backup.STAGING, backup.PREVIOUS, backup.JOURNAL):
+        assert not (path.parent / name).exists()
+
+
+@pytest.mark.parametrize("broken", ["files/uploads/alice/up.fit", "trailbook.db"])
+def test_a_damaged_archive_changes_nothing(source, tmp_path, broken):
+    archive = backup.export(source[0], tmp_path / "out").path
+    damaged = tmp_path / "damaged.zip"
+    with zipfile.ZipFile(archive) as src, zipfile.ZipFile(damaged, "w") as dst:
+        for name in src.namelist():
+            data = src.read(name)
+            dst.writestr(name, b"x" + data[1:] if name == broken else data)
+    path = _live_install(tmp_path)
+    with pytest.raises(backup.BackupError, match="checksum"):
+        backup.restore(path, damaged, replace=True)
+    _untouched(path)
+
+
+def test_no_room_changes_nothing(source, tmp_path, monkeypatch):
+    archive = backup.export(source[0], tmp_path / "out").path
+    path = _live_install(tmp_path)
+    full = shutil.disk_usage(tmp_path)._replace(free=0)
+    monkeypatch.setattr(backup.shutil, "disk_usage", lambda _: full)
+    with pytest.raises(backup.BackupError, match="not enough free space"):
+        backup.restore(path, archive, replace=True)
+    _untouched(path)
+
+
+def _fail_at_the_database(monkeypatch):
+    """The copy into the live database fails, after every file is in place."""
+    real = backup.db.connect
+    failed = []
+
+    def connect(p, *, apply_migrations=True):
+        moved = (backup.data_dir(p) / backup.PREVIOUS).exists()
+        if moved and not apply_migrations and not failed:
+            failed.append(True)
+            raise OSError("disk full")
+        return real(p, apply_migrations=apply_migrations)
+
+    monkeypatch.setattr(backup.db, "connect", connect)
+
+
+def test_a_failure_after_the_files_puts_them_back(source, tmp_path, monkeypatch):
+    archive = backup.export(source[0], tmp_path / "out").path
+    path = _live_install(tmp_path)
+    _fail_at_the_database(monkeypatch)
+    with pytest.raises(OSError, match="disk full"):
+        backup.restore(path, archive, replace=True)
+    _untouched(path)
+
+
+def test_an_interrupted_restore_is_undone_at_the_next_start(source, tmp_path, monkeypatch):
+    archive = backup.export(source[0], tmp_path / "out").path
+    path = _live_install(tmp_path)
+    real = backup._settle
+    monkeypatch.setattr(backup, "_settle", lambda _: False)  # killed: nothing cleans up
+    _fail_at_the_database(monkeypatch)
+    with pytest.raises(OSError):
+        backup.restore(path, archive, replace=True)
+    assert (path.parent / "uploads" / "alice" / "up.fit").read_bytes() != b"live file"
+    monkeypatch.setattr(backup, "_settle", real)
+    backup.recover(path)
+    _untouched(path)
+    backup.recover(path)  # nothing left to do
+    _untouched(path)
+
+
+def test_a_finished_restore_is_not_undone(source, tmp_path, monkeypatch):
+    archive = backup.export(source[0], tmp_path / "out").path
+    path = _live_install(tmp_path)
+    real = backup._settle
+    monkeypatch.setattr(backup, "_settle", lambda _: False)  # killed before the clean-up
+    backup.restore(path, archive, replace=True)
+    restored = _tree(path.parent / "uploads")
+    monkeypatch.setattr(backup, "_settle", real)
+    backup.recover(path)
+    assert _tree(path.parent / "uploads") == restored
+    assert _counts(path) == _counts(source[0])
+    assert not (path.parent / backup.PREVIOUS).exists()
+
+
+def test_only_one_restore_at_a_time(source, tmp_path):
+    archive = backup.export(source[0], tmp_path / "out").path
+    path = _live_install(tmp_path)
+    with backup._restore_lock(path):
+        with pytest.raises(backup.BackupError, match="running"):
+            backup.restore(path, archive, replace=True)
+    backup.restore(path, archive, replace=True)

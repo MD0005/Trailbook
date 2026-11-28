@@ -21,6 +21,8 @@ from http.cookies import SimpleCookie
 from pathlib import Path
 from urllib.parse import parse_qs
 
+from .mcp.web import is_public_path
+
 ENV = "TRAILBOOK_PASSWORD"
 COOKIE = "trailbook_session"
 COOKIE_MAX_AGE_S = 400 * 86400  # the longest browsers keep a cookie
@@ -162,6 +164,9 @@ class PasswordMiddleware:
         if scope["type"] == "lifespan":
             return await self.app(scope, receive, send)
         path = scope.get("path", "")
+        # the MCP has its own check (its token, or a signed download link)
+        if scope["type"] == "http" and is_public_path(path):
+            return await self.app(scope, receive, send)
         method = scope.get("method", "GET")
         secure = _https(scope)
 

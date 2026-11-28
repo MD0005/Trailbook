@@ -202,7 +202,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
       return stops.length ? c : s.color;
     };
     const multi = Boolean(s.lines?.length);
-    const extra = (s.lines || []).map((l) => ({ label: l.label, stroke: l.color, width: 2, dash: l.dash, show: !l.hidden, spanGaps: !s.multi,
+    const extra = (s.lines || []).map((l) => ({ label: l.label, stroke: l.color, width: 2, dash: l.dash, show: !l.hidden, spanGaps: !s.multi && !s.breaks,
       ...(l.axis === "right" ? { scale: "y2", fill: l.fill ? withAlpha(l.color, fillAlpha(0.18)) : undefined } : {}),
       points: s.multi && s.points ? { show: true, size: 5, width: 0, fill: l.color } : { show: false } }));
     const period = g.kind === "month" || g.kind === "week";
@@ -237,7 +237,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
       },
       series: [{}, s.bars
         ? { label: s.label, stroke: s.color, width: 0, fill: withAlpha(s.color, 0.8), paths: uPlot.paths.bars({ size: [s.barSize || 0.72, 64], gap: 1 }), points: { show: false } }
-        : { label: s.label, stroke: s.multi ? "transparent" : s.zones ? zoneStroke : s.color, width: s.zones ? 2.4 : 2, fill: (s.fill ?? !(multi || s.zones)) ? grad : undefined, points: s.points ? { show: true, size: 6, width: 0, fill: s.color } : { show: false }, spanGaps: true }, ...extra],
+        : { label: s.label, stroke: s.multi ? "transparent" : s.zones ? zoneStroke : s.color, width: s.zones ? 2.4 : 2, fill: (s.fill ?? !(multi || s.zones)) ? grad : undefined, points: s.points ? { show: true, size: 6, width: 0, fill: s.color } : { show: false }, spanGaps: !s.breaks }, ...extra],
       axes: [
         { font: CHART_FONT, stroke: muted, space: 46, size: date ? 32 : 18, gap: 2, border: { show: true, stroke: axis, width: 1 },
           grid: { show: false }, ticks: { stroke: axis, size: 3, width: 1 },
@@ -787,12 +787,13 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     if (v == null) { b.tip.hidden = true; return; }
     b.tip.hidden = false;
     // tipAll: every visible line's value at this x, in the order of the lines; the hovered one bold
+    const name = (x) => `${x.label}${x.notes?.[i] ? ` · ${x.notes[i]}` : ""}`; // notes: a word per x
     b.tip.innerHTML = s.tipAll
-      ? s.lines.filter((x) => !x.hidden && x.values[i] != null).map((x) => `<div class="chart-tip-row${x === l ? " on" : ""}"><i class="chart-tip-dot" style="background:${x.color}"></i><span class="chart-tip-name">${x.label}</span> <b style="color:${x.color}">${fmtY(s, x.values[i])}</b></div>`).join("")
-      : `<span class="chart-tip-name">${l.label}</span> <b style="color:${l.color}">${fmtY(s, v)}</b>`;
+      ? s.lines.filter((x) => !x.hidden && x.values[i] != null).map((x) => `<div class="chart-tip-row${x === l ? " on" : ""}"><i class="chart-tip-dot" style="background:${x.color}"></i><span class="chart-tip-name">${name(x)}</span> <b style="color:${x.color}">${fmtY(s, x.values[i])}</b></div>`).join("")
+      : `<span class="chart-tip-name">${name(l)}</span> <b style="color:${l.color}">${fmtY(s, v)}</b>`;
     const left = u.valToPos(xs()[i], "x"), top = u.valToPos(v, "y"), w = u.over.clientWidth;
     const y = s.tipAll ? Math.max(0, Math.min(top - 22, u.over.clientHeight - b.tip.offsetHeight)) : Math.max(0, top - 22);
-    b.tip.style.transform = `translate(${left + 14 + 150 > w ? left - 14 - b.tip.offsetWidth : left + 14}px, ${y}px)`;
+    b.tip.style.transform = `translate(${left + 14 + Math.max(150, b.tip.offsetWidth) > w ? left - 14 - b.tip.offsetWidth : left + 14}px, ${y}px)`;
   }
   // Show or hide one series (by label) on every multi chart of the group; its pills turn grey.
   // onToggle(label, off) tells other groups of the page (api.toggleLine sets it from outside).

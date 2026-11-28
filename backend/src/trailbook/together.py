@@ -334,8 +334,11 @@ def _signature_text(a: sqlite3.Row, b: sqlite3.Row) -> str:
     return json.dumps([VERSION, _signature(a), _signature(b)], separators=(",", ":"))
 
 
-def _compare_rows(conn, pairs: list, radius: int) -> list[tuple[int, int, Shared]]:
-    """Compare the candidate pairs, from the cache where both recordings are unchanged."""
+def _compare_rows(
+    conn, pairs: list, radius: int, store: bool = True
+) -> list[tuple[int, int, Shared]]:
+    """Compare the candidate pairs, from the cache where both recordings are unchanged;
+    `store`: keep new results (not on a read-only connection)."""
     out = []
     fresh = []  # rows to store
     routes: dict[int, Route | None] = {}
@@ -370,7 +373,8 @@ def _compare_rows(conn, pairs: list, radius: int) -> list[tuple[int, int, Shared
             left[row["id"]] -= 1
             if not left[row["id"]]:
                 routes.pop(row["id"], None)
-    _store(conn, fresh)
+    if store:
+        _store(conn, fresh)
     return out
 
 
@@ -401,6 +405,22 @@ def find(
         _activities(conn, "person_id = ?", [person_b]),
     )
     return _compare_rows(conn, pairs, radius)
+
+
+def between(
+    conn: sqlite3.Connection,
+    person_a: str,
+    person_b: str,
+    radius: int,
+    where: str = "1",
+    params: tuple = (),
+) -> list[tuple[int, int, Shared]]:
+    """Like `find` for the activities matching `where`, without writing (MCP)."""
+    pairs = candidates(
+        _activities(conn, f"person_id = ? AND {where}", [person_a, *params]),
+        _activities(conn, f"person_id = ? AND {where}", [person_b, *params]),
+    )
+    return _compare_rows(conn, pairs, radius, store=False)
 
 
 def pair(conn: sqlite3.Connection, activity_a: int, activity_b: int, radius: int) -> Shared | None:

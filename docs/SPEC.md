@@ -137,6 +137,11 @@ with the Wellbeing stage, the full set of lifestyle data (steps, sleep, stress, 
    - Downloads are saved as `uploads/<person>/garmin-<id>.zip` and queued like uploads, so
      the FIT id dedup applies (activities already imported from a folder become `duplicate`).
      `garmin_activities` remembers every downloaded id → nothing is downloaded twice.
+   - Its link to the local activity (`trailbook_id`) is a foreign key (`ON DELETE SET NULL`,
+     schema v50): the id of a deleted activity is given to a later one, which must not get the
+     old Garmin data. The row stays, so the activity is not downloaded again. A matched one
+     (nothing downloaded) is linked again when an activity with its start is imported, and its
+     details are asked for again; a downloaded one is linked by its file.
    - Optional *Download from* date per person limits the history.
    - The Garmin card says up front that downloading is slow on purpose and estimates the
      history time (`GET /garmin` → `estimate`, `garmin.history_estimate`): the pace is measured
@@ -463,24 +468,30 @@ Computed after import by `analysis.py` from the stored streams (phase `analysis`
 importer process; `activities.analysis_version` marks what is done, 0 = to do — set on
 (re)import, type change and threshold change). Chosen per activity, first available:
 1. Power: weighted power (4th-power mean of the 30 s rolling power) + FTP,
-   load = h × intensity² × 100 with intensity = weighted power / FTP.
+   load = h × intensity² × 100 with intensity = weighted power / FTP. Only when the power
+   covers at least 75 % of the timer time (`analysis.POWER_MIN_SHARE`); with less and no other
+   method, from the weighted power of the measured seconds.
 2. Running pace: runs with threshold pace, intensity = avg speed / threshold speed.
 3. Heart rate: Banister TRIMP per second (HRr × 0.64 e^(1.92 HRr)), scaled so that one hour
-   at threshold HR = 100; average HR × the timer time when there is no HR stream.
+   at threshold HR = 100; timer time the HR stream does not cover counts at the average HR;
+   average HR × the timer time when there is no HR stream.
 4. None (activity counts in totals but not in load).
 The method used is stored with the value (`load`, `load_method`).
 
 ### 7.4 Fitness model
 Daily load per person (by the activity's local day) → CTL (42-day exponential average),
 ATL (7-day), TSB = CTL − ATL (yesterday's values). Computed on request (`GET /api/fitness`,
-a few ms for ten years), so it can never be stale; the `daily_load` table stays unused.
+a few ms for ten years), so it can never be stale; the `daily_load` table stays unused. The
+Time filter only picks the days sent (chosen years only, their lines broken over the years
+left out); activities excluded from the statistics count.
 Form zones: > 25 transition, 5…25 fresh, −10…5 grey zone, −30…−10 optimal, < −30 high risk.
 
 ### 7.5 Best efforts
 - Power: 5 s, 15 s, 30 s, 1 min, 5 min, 10 min, 20 min, 60 min (any activity with power;
   Statistics filters cycling / running).
 - Pace (running group): 400 m, 1 km, 1 mile, 5 km, 10 km, half marathon, marathon —
-  fastest time within any run from the distance stream (interpolated), not only races.
+  fastest time within any run from the distance stream (the stretch starts or ends on a
+  sample, the other end interpolated), not only races.
 - HR: max average over 1, 5, 20, 60 min.
 - Longest (runs and rides, each on its own: same category): the activity's distance. Not
   stored — added to the stored efforts in the queries (`api.EFFORTS_SQL`, kind `longest`, key
@@ -495,7 +506,7 @@ Form zones: > 25 transition, 5…25 fresh, −10…5 grey zone, −30…−10 op
   distance agreeing with the track's length within 10 %. Shown as **Speed1m** after Distance.
 - Distance within a time (kind `within`, key = s, value = m, higher is better): the longest
   distance covered in 12 min on runs (the Cooper test) and in 1 h on rides (the hour), two
-  pointers over the distance stream with the end interpolated (`analysis.best_distance_in_at`).
+  pointers over the distance stream with one end interpolated (`analysis.best_distance_in_at`).
   Best efforts only (no curve). Activity page: **Cooper** / **Hour** after Distance.
 - Elevation gain (kind `ascent`, key 0): the activity's whole elevation gain, added in the
   queries like `longest`. Activity page: **Ascent** after Distance; Records: Max elevation gain.
@@ -623,6 +634,9 @@ segment_efforts(id PK, segment_id, activity_id, start_time_utc, start_s, end_s, 
                 avg_speed, avg_hr, max_hr, avg_power, avg_cadence)
 together_cache(a_id, b_id, radius_m, signature, result /* JSON; NULL: never together */,
                PK(a_id, b_id, radius_m))  -- §10a, worked out again when a recording changes
+equipment_states(entity PK, data /* JSON: HA state + attributes */, fetched_at)  -- §12d
+equipment_days(entity, day, state_km, change_km, PK(entity, day))               -- §12d
+equipment_sync(entity PK, asked_at, full_at)                                    -- §12d
 ```
 
 Indexes on `activities(person_id, start_time_utc)`, `activities(person_id, category)`,
@@ -679,7 +693,8 @@ All JSON, prefix `/api`. Read endpoints accept `person`, `from`, `to`, `category
 | GET | `/ha/records` | What the add-on pushes as `sensor.trailbook_records` (§12a). |
 | GET | `/activities/{id}/equipment` | The equipment paired with an activity (§12d). |
 | GET | `/equipment?person` | Gear › Equipment (§12d): the person's equipment with distance, use and paired activities. |
-| GET | `/equipment/sensors` | Home Assistant's distance sensors that can be added. |
+| GET | `/equipment/sensors` | Home Assistant's gear sensors that can be added. |
+| GET | `/storage` | Settings › General › Storage: files and bytes by place, and the totals. |
 | GET/PUT | `/ha/sensors` | The sensors of §12c with their values / switch one on or off (`person`, `key`, `enabled`). |
 | GET | `/ha/setup` | Add-on or not, what the last install of the dashboard card did, the card's resource URL (§12b). |
 | GET/POST | `/ha/cards` | Dashboard cards / make one (`name`, `kind`, `config`; the id comes from the name). |
@@ -726,13 +741,22 @@ The visual design is defined by the project owner; the technical preview follows
   cards and rows), hovering one lights it in the others, both ways.
 - **Charts** follow `docs/CHARTS.md`. Distance is always shown with two decimals.
 - **Numbers**: decimal comma and a space between thousands (`1 234,56`) everywhere (`num()`).
-- **Waiting**: one loader everywhere (`loaderHtml()`): a road bike in the accent colour and its
-  rider in a darker shade of it (leaning to the bar, hands on it) riding along a dashed road
-  (wheels turning, the legs pedalling round the crank — knee from thigh and shin length, the far
-  leg faint —, the road passing under, a slight bob; still with reduced motion except the legs)
-  over a small "Loading…". At the end of lists that load more on scroll (activities, segments,
-  efforts…) and, on the page background (no card) in the middle, in place of the page when a
-  page or a tab takes over 0,4 s to load (only while the old page is still shown).
+- **Waiting**: one loader everywhere (`loaderHtml()`): a small moving figure, its sports gear in
+  the accent colour and the person in a darker shade of it, over a small "Loading…". Nine
+  figures: road bike, run, treadmill, walk, uphill hike, football, indoor trainer, rowing
+  machine, kayak. An opened activity (or shared activity) shows its sport's one (`sportLoader()`, the
+  sport asked first from `/api/activities/{id}/sport`): runs → run; treadmill, indoor and
+  virtual runs → treadmill; rides → road bike; indoor, spin and virtual rides → trainer; walks
+  (also speed, indoor and loaded walking, not wheelchair) → walk; kayak, canoe, paddling →
+  kayak; hikes, mountaineering, climbing, stair and floor climbing → uphill hike; soccer →
+  football; rowing (also indoor) → rowing machine. Any other sport and every other page: one
+  picked at random per page (all its loaders the same). The road bike is drawn in `preview.js`
+  (rider leaning to the bar, wheels turning, legs pedalling round the crank — knee from thigh and
+  shin length, the far leg faint —, a slight bob; still with reduced motion except the legs), the
+  others are `static/loader-<name>.svg`, put inline to take the accent colour and theme. At the
+  end of lists that load more on scroll (activities, segments, efforts…) and, on the page
+  background (no card) in the middle, in place of the page when a page or a tab takes over 0,4 s
+  to load (only while the old page is still shown).
 - **Durations**: no space between a number and its unit, two digits after the first unit —
   `1h 05min`, `45min 07s` (`dur()`).
 - **Defaults vs user settings.** Two kinds, decided per setting with the owner:
@@ -771,7 +795,7 @@ The visual design is defined by the project owner; the technical preview follows
   is the default (never a pair). The choice is remembered per browser.
 - With a pair selected only **Activities** is in the navigation (Manual, Home Assistant and
   Settings stay); the other tabs lead back to Activities until they are built for two.
-- Settings has tabs: **General** (appearance, road surface), **Data** (data connection and its
+- Settings has tabs: **General** (appearance, road surface, storage), **Data** (data connection and its
   options, other sources), **People** (label, icon, colour, drag & drop order, watches,
   thresholds via the pencil), **Workouts** (the intervals.icu API key per person, §11b),
   **Imported** (status card + file table), **Backup**. Read-only lists are not shown (the activity type list was removed;
@@ -791,8 +815,10 @@ The visual design is defined by the project owner; the technical preview follows
   the day, Processed = when it was fetched; a recent day fetched again moves to the top): the
   content is *Daily summary* and an icon in the metric colour for each part the day holds
   (`garmin.day_contents`: steps, floors, resting heart rate, stress, Body Battery, respiration,
-  Pulse Ox, intensity minutes, calories, hydration), the value on hover. Sorting, filters and
-  paging cover files and days together (`IMPORT_ITEMS_SQL`).
+  Pulse Ox, intensity minutes, calories, hydration), the value on hover. Likewise a row per
+  weigh-in from Garmin Connect (`garmin_weights`, no file of its own; Recorded = the time of
+  the weigh-in, content *Weigh-in*, the weight and the body fat); scale files are listed as
+  files. Sorting, filters and paging cover all of them together (`IMPORT_ITEMS_SQL`).
 
 ### Views
 | View | Content |
@@ -803,11 +829,11 @@ The visual design is defined by the project owner; the technical preview follows
 | Heatmap | All routes as low-opacity lines; explorer tiles, max square, cluster. |
 | Fitness | Header: Time filter (opens on the last 6 months, fixed for everyone; All time is kept as `last=all`, Clear filter goes back to 6 months), Options (activity icons under the fitness chart, fitness filled / line, fatigue, form zones; saved per person) and a Summary toggle (off when the tab is entered); on the right three toggles with icons (Fitness, Form, VO2 max), each shows or hides its chart (all on by default; a toggle added later starts on), any number may be on (remembered in the browser). A ⚠ icon after the title only when thresholds can distort the load (§7.2). Summary (fitness, fatigue, form with zone, ramp rate, 7-day load) at the end of the period; charts per docs/CHARTS.md (Fitness page): fitness and fatigue lines, and form (fresher = higher), zone bands and the line coloured by its zone; ramp rate (fitness change in 7 days; above 8 too fast, below 0 losing fitness) is only a summary value, as it is the slope of the fitness line. How it is computed lives in Manual › Fitness (no explanation card on the page). **VO2 max** under Form (the same height, linked to the others): the watch's estimate after each run and ride from the FIT file (`fit_metrics`), running and cycling as two lines, each day the latest estimate of its sport (`/api/fitness` `vo2_run`, `vo2_ride`); pills: the latest value and the highest of the period per sport. |
 | Wellbeing | One person. Header: the title, then **Time** (1 year, the last 12 months, on every visit; the time filter also offers "2 years" everywhere), on Movement **X-axis** (Mixed, the default: by day, the columns by week | Weeks | Months; kept while on the page) and **Options** with the goals, saved per person (`ui_settings` key `wellbeing-goals`): steps a day (10 000), floors a day (empty: no goal), intensity minutes a week (150); top right the tabs **Movement**, **Sleep**, **Recovery**, **Body** (Sleep and Recovery planned). **Movement** (`/api/wellbeing/movement`, daily data: steps and floors from monitoring files or Garmin Connect, intensity minutes and active calories from Garmin Connect): **Steps a day** and **Floors a day** — each Dots or Columns, a switch with two icons in the chart's header (steps: Dots, floors: Columns by default; kept while on the page). **Dots**: Mixed a row per month (newest on top, from the first month with data), the days across; Weeks / Months a row per year, its weeks or months across (the average day); size and colour against the goal (full colour at it, turning red from 1,5 to 2,5 × the goal, fading and shrinking towards none; without a goal up to the busiest tenth); each row's average right of the plot (hovering it marks the row); stats Avg, Goal met, Best, Streak, Best day, Worst day (the weekdays with the highest and lowest average; also on floors and active calories; hovering marks those days, by week or month each point shows that weekday alone). **Columns**: steps by day in Mixed, the years compared (a line per year over W1 … W53 or Jan … Dec) when Weeks / Months span several years, else by week or month. Then columns per week or month: **Intensity minutes a week** (vigorous count twice; the activities as icons under the x axis, as on Fitness) and **Active calories a day**. All charts are linked: a day, week or month hovered shows its week or month on every other chart; one left and right edge for all. A set goal is always a faint dashed line on the columns and lines. Intensity icons that would touch shrink, then become dots that open the list on hover. Goal met marks every period at the goal; a click on a stat keeps its marking. **Body** (`/api/wellbeing/body`; X-axis: Measurements, the default: every weigh-in | Weeks | Months: their averages; Options: weight goal kg and body fat goal %, none by default): on top, about a sixth of the width, the **silhouette** of the last full body composition (female or male by the person's Sex in Settings › People, male when not set; a smooth outline with a soft light, no table): fat, muscle and bone fill it from the feet up in their share of the weight, the rest stays empty; the fat goal dashed. Beside it **Weight**: a dot per weigh-in, its trend (a locally fitted line, smoother the longer the period), the goal dashed grey, value pills on the right; **Additional series** (a badge in the chart's header: None | Training load) adds a series on its own y axis on the right — training load: the 30-day moving average of the daily load, then a point every day. Two columns, so both charts have one width: the silhouette over two tiles in the style of the activity's tiles — **BMI** (the last weigh-in's, max and min of the period) and **VO2 max** (running and cycling side by side, max and min of the period) — beside the weight over **Composition**: fat, muscle and bone as a share of the weight, stacked (fat at the bottom), the y range from the data (not 0–100); pills in the order of the layers; a click on one leaves that layer alone as a line with its own y range (again: all); the fat goal dashed; linked with the weight chart; one right edge with it. |
+| Gear | Its own tab (not with a pair or Everyone). In the Home Assistant app a switch **Electronics** · **Equipment**, the one used last opens (`ui_settings` key `gear-tab`); elsewhere Electronics only, with no switch (`#/stats?tab=gear` leads here). **Electronics** (header: **Time**, **All time on every visit**, and **Options** › Retired devices: Shown (default) | Hidden — hidden ones leave the chart and the table as well —, **remembered per person** (`ui_settings` key `gear-view`), and **One line in the chart**: pick devices and **Join** — they share one row of In use under the first one's picture (×n), one bar per unbroken stretch, each device in its colour, the height shared where they overlap; **Separate** undoes it (`ui_settings` key `gear-groups`); `GET /stats/gear`, `gear.py`, Manual › Gear; excluded activities left out): the devices that recorded the activities — watch, bike computer, app, sensors —, told apart by their serial numbers (two of one model are two devices; their names carry the end of the serial number), and the **scale**. Only devices with a serial number: entries without one, and a watch sending its heart rate, are counted for the device they belong to; unknown sensors and devices with fewer than 5 uses none in the last 61 days are not shown on this tab; the activity page's Gear tile lists whatever the file names (Manual › Gear). The scale has no card and no activities, time or distance: its row names the number of weigh-ins (in the Time filter) and its bars are the days weighed. Each device keeps one colour, given by the order of first use. Pictures: the drawing per kind (or the owner's own file), as on the activity page. On top **one row of square cards**, as many as fit, retired devices left out: the picture inside a **ring** — only its filled part, no track or border —, the time under it and the name; the most time on the left with a full ring, the others filled in proportion to it. Time, not distance: every device and sport has it (strength, indoor and apps have no comparable distance). In a card's top right corner the **battery** as of the last activity that tells (whatever the Time filter): an icon with the percentage under it where the files give one (watch, bike computer), else the icon filled by the status (new, good, ok, low, critical) with no number; low in the warning colour, critical in the danger colour; the date on hover. **In use**: the devices' pictures on the y axis, the days of the Time filter on the x axis (All time: from the first day a shown device was used to today), a thick bar over each stretch of use, a break of 30 days or more left empty, the first used on top (docs/CHARTS.md). **Devices**: a table, the last used first — device (picture, name, maker and kind), serial number, activities, distance, time, elevation gain, activity type icons (the most frequent first, the count on hover), first and last used (a click opens that activity) and a **Retired** badge, a toggle remembered per person (`ui_settings` key `gear-retired`): a retired device stays in the table and in the chart, strongly faded and moved below the others in both (each group keeps its order; the toggle stays clear), and has no card; under the table the number of activities without device information, if any. Hovering a device — its card, its row in the chart or in the table — lights it in all three (accent tint). A click on a card or a device's name opens **Activities** filtered to it (and to the Time filter): `?device=<key>`, shown as a *Device: <name> ×* badge that takes it off; kept with the other list filters, also by Next / Previous on an activity. **Equipment** (§12d; Home Assistant app only): the look of Electronics. Cards: the distance now (the sensor's state), the ring against the one with the most, the number of activities when the sensor tells it; **In use** from the first day Home Assistant has statistics of to today; a table, the most distance first: distance, limit (% used), activities, paired activities, time, activity types, first and last used. **Options**: Retired (Shown | Hidden; retired = retired in Garmin Connect, faded, no card), each equipment's name, **Remove** and **Type** (a badge opening Auto | Shoes | Bike | E-bike | Trainer | Equipment; Auto, the default, names the type found), and the gear sensors to add (tick and **Add**). A click on a card or a name opens **Activities** with its paired activities (`?equipment=<entity>`). |
 | Statistics | Header: **Time** and **Type** (as on Activities) and **X-axis**; on the right the switch **Compare years** · **Timeline** · **Records**. Compare years and Timeline open on the last 7 calendar years when there are more years of data (else all time; All time is kept as `last=all`, Clear filter keeps all time) and share Time, Type and X-axis while on the tab (an X-axis the other view lacks falls back to its default); Records opens on all time. Year column charts with narrow columns label every k-th year (the newest always) and show the totals only when they fit (else on the hovered or clicked year). X-axis: Compare years **Mixed** (default: each per-period chart by month, each running total by week) | Weeks | Months; Timeline Weeks (default) | Months | Years (the style of Activities › Tiles / Charts / List; the filters stay when switching). *Compare years*: each year one series over its weeks (the server's `%W` weeks, week 0 counted in week 1) or months; on top **Distance / Activities / Elevation gain per year** (three column charts, a third of the width each, each year split into running, cycling and other; hovering a year marks it on all three and on the charts below, a click keeps it marked until clicked again or a reload; `stats/totals?parts=1`); then one pair, each chart the full width, one under the other — the metric per period, cumulative and per period — a dot per value, the metric picked in the **Data** badge at the right of the first chart's head: Distance (on entering the tab, kept while on it, `TAB.statMetric`) | Activities | Elevation gain | Time | **Steps** (daily data, `stats/totals?steps=1`); the titles and icons follow it; a year covers only the filtered days (the current year ends today; its running total goes on dashed and level to the end of the year); every chart of the page has the same left and right edge (docs/CHARTS.md). *Timeline* (`GET /stats/activities`: one short row per activity, everything worked out in the browser; Manual › Statistics): a summary strip always on top (Activities, Distance, Avg distance, Avg speed with pace, Around the world ×, To the Moon ×, Steps of the period from the daily data); then half-width cards two per row — **Time of day** | **Day of the week** (chart kind as two icons in each card's head — Columns (default, one colour) | Pie —, one choice for both; framed plot, axis titles, dashed grid, small points; an activity counts in every hour it spans, so the hours add up to more than the activities; tooltips: count, avg distance, avg elevation, avg pace on foot else avg speed), **Activity types** | **Countries** (two icons in each card's head, one choice for both: Pie (default: a ring in the middle of the card, the biggest slice centred on the right, a label with the share and the count — "Poland 54% (181)" — beside each slice of at least 1 % on a leader line (smaller ones: tooltip only), the card higher with many slices; in the middle of Countries the number of countries, of Activity types the number of types; nothing in the middle of the time of day and day of the week rings) | Columns; every activity type and country its own slice (no Other); Countries has a *Virtual* badge: Included — virtual routes count in their route's country — | Excluded — they join Indoor —; Indoor = no route and indoor, No route = no route outdoors), then three cards in a row: **Distance breakdown** (Running and Cycling each a table of its own, its icon and name in the first column head, both with the same column widths; runs: under 5 km, 5–10, 10 km–half, half–marathon, marathon +; rides: under 25 km, 25–50, 50–100, 100–200, 200 +) | **Weather breakdown** (kinds from the weather code, each with its sky icon as on the route map; the most common first, Unknown last) | **Temperature breakdown** (bands; the temperature of the activity's weather — Open-Meteo, the hour and the area —, not the watch's sensor); weather and temperature for outdoor activities only (a route, not marked indoor, not virtual), Unknown = weather not fetched yet; tables: activities, distance, share. At the bottom **Explorer tiles**: size icons (Squares | Explorer tiles) in the head of the summary card and of both charts, one choice for all three, for its summary strip (Tiles, Max square, Max cluster, Cluster tiles, Cluster span, Connected tiles, Longest column, Longest row, Most visited, One activity — the tiles of the routes in the period) and its two charts on the date axis (X-axis Weeks | Months | Years): tiles visited by the end of each period, cumulative as a filled line (tiles from before the Time filter count from its start), and new tiles per period as columns (pills: Most and the average per period). The choices are kept while on the tab. All Statistics charts (docs/CHARTS.md › Statistics): a pill per series at its last value with the label and the value inside; a click on a pill hides / shows that series on every chart of the page (the pill stays, grey); hovering a dot shows its value and lights the same series' dot on the other charts. *Records* (header: Time only; `GET /stats/records`): tiles in the style of the activity's top tiles, in one grid — a table tile (one width for all, as wide as its content needs on one line — each result column as wide as its widest cell in any table, `fitRecordTables`; the curves beside give way) beside its curve tile, each pair one height: **Running best efforts** | Running speed curve; **Cycling power best efforts** | Power curve; **Cycling best efforts** (outdoor) | Cycling speed curve; then, without a curve, **Cycling virtual best efforts** (indoor rides, records of their own), **Walking & hiking best efforts** (walks and hikes together, no speeds: Max distance, Most steps — from the cadence —, Max elevation gain, Biggest climb, Steepest 1 km), **Segment best efforts** (one row per segment the person has an effort on, the name links to the segment; the time and pace or speed by the activity's group) — these three side by side, as wide as the other tables, as many as fit and wrapping, so a sport without results leaves no empty place. A table tile's title: the sport icon and name, then the laurel and BEST EFFORTS in capitals. Tables in the rows of the activity's Best efforts tile, with fixed columns (the same in every tile, so the solid vertical dividers run at the same places through every row and tile) and full names (Max distance, Top speed 1 min): with a Time filter the best in that time and the best of all time (when the best in that time is the all-time best itself, its cell shows the laurel, centred, instead of the same value twice), without one the 3 best of all time (Best, 2nd, 3rd); each cell the result, its pace or speed (the time for the longest) and the date (both in the small muted font), the activity on hover, a click opens it. Running: 400 m … marathon, Max distance, Cooper 12 min, Max elevation gain, Biggest climb, Steepest 1 km. Cycling: 5 … 100 km, Max distance, Max in 1 h, Top speed 1 min, Max elevation gain, Biggest climb, Steepest 1 km. A value without a speed (power, top speed, elevation, grade) sits in the middle of its value and speed columns. Power: 5 s … 2 h (the curve every duration, all rides). Curves: the activity's duration curve with a dot per value, the main series the best in the Time filter (or of all time), the all-time best dashed; the series pills of the chart standard on the right (label and value inside, at the height of the last value, in a column of one width so the curves end evenly); hovering shows the values, a click on a point opens its activity. Heart rate and segments have no records here. |
-| Gear | Its own tab (not with a pair or Everyone). In the Home Assistant app a switch **Electronics** · **Equipment**, the one used last opens (`ui_settings` key `gear-tab`); elsewhere Electronics only, with no switch (`#/stats?tab=gear` leads here). **Electronics** (header: **Time**, **All time on every visit**, and **Options** › Retired devices: Shown (default) | Hidden — hidden ones leave the chart and the table as well —, **remembered per person** (`ui_settings` key `gear-view`), and **One line in the chart**: pick devices and **Join** — they share one row of In use under the first one's picture (×n), one bar per unbroken stretch, each device in its colour, the height shared where they overlap; **Separate** undoes it (`ui_settings` key `gear-groups`); `GET /stats/gear`, `gear.py`, Manual › Gear; excluded activities left out): the devices that recorded the activities — watch, bike computer, app, sensors —, told apart by their serial numbers (two of one model are two devices; their names carry the end of the serial number), and the **scale**. Only devices with a serial number: entries without one, and a watch sending its heart rate, are counted for the device they belong to; unknown sensors and devices with fewer than 5 uses none in the last 61 days are not shown on this tab; the activity page's Gear tile lists whatever the file names (Manual › Gear). The scale has no card and no activities, time or distance: its row names the number of weigh-ins (in the Time filter) and its bars are the days weighed. Each device keeps one colour, given by the order of first use. Pictures: the drawing per kind (or the owner's own file), as on the activity page. On top **one row of square cards**, as many as fit, retired devices left out: the picture inside a **ring** — only its filled part, no track or border —, the time under it and the name; the most time on the left with a full ring, the others filled in proportion to it. Time, not distance: every device and sport has it (strength, indoor and apps have no comparable distance). In a card's top right corner the **battery** as of the last activity that tells (whatever the Time filter): an icon with the percentage under it where the files give one (watch, bike computer), else the icon filled by the status (new, good, ok, low, critical) with no number; low in the warning colour, critical in the danger colour; the date on hover. **In use**: the devices' pictures on the y axis, the days of the Time filter on the x axis (All time: from the first day a shown device was used to today), a thick bar over each stretch of use, a break of 30 days or more left empty, the first used on top (docs/CHARTS.md). **Devices**: a table, the last used first — device (picture, name, maker and kind), serial number, activities, distance, time, elevation gain, activity type icons (the most frequent first, the count on hover), first and last used (a click opens that activity) and a **Retired** badge, a toggle remembered per person (`ui_settings` key `gear-retired`): a retired device stays in the table and in the chart, strongly faded and moved below the others in both (each group keeps its order; the toggle stays clear), and has no card; under the table the number of activities without device information, if any. Hovering a device — its card, its row in the chart or in the table — lights it in all three (accent tint). A click on a card or a device's name opens **Activities** filtered to it (and to the Time filter): `?device=<key>`, shown as a *Device: <name> ×* badge that takes it off; kept with the other list filters, also by Next / Previous on an activity. **Equipment** (§12d; Home Assistant app only): the look of Electronics. Cards: the distance now (the sensor's state), the ring against the one with the most, the number of activities when the sensor tells it; **In use** from the first day Home Assistant has statistics of to today; a table, the most distance first: distance, limit (% used), activities, paired activities, time, activity types, first and last used. **Options**: Retired (Shown | Hidden; retired = retired in Garmin Connect, faded, no card), each equipment's name and **Remove**, and the distance sensors to add (a click adds one). A click on a card or a name opens **Activities** with its paired activities (`?equipment=<entity>`). |
 | Manual (?) | A knowledge base of how Trailbook computes things and how to read them, tabs like Settings: **Training types** (what a training type is, the types with what they do and the recovery, sports and their settings, the detection rules, intervals in detail, relative to you, changing the type, terms) and **Training effect** (what it is, Garmin's aerobic / anaerobic scale, primary benefit with the codes, how to read it, how it relates to the training type, where it is shown). **Weather help** (what the meter shows, which activities, how it is counted with the levels, weights per sport, examples, limits; the weights come from `HELP_PROFILES`, the values the meter uses). **Fitness** (what the charts show, load per activity by method, the fitness model, form and ramp zones, thresholds and the ⚠, terms; constants from `/api/types` › `fitness_rules`, zones from the charts' own tables). **Next workout** (what the Calendar panel shows, the easy / moderate / hard split, models, the rules for the next session, sport and length, form and plan notes; constants from `/api/types` › `next_rules`). Every table is fitted to its content: when every cell fits on one line, the columns keep their natural width and only the last column takes the rest (measured in `fitManualTables`, again on resize); otherwise short columns stay on one line and the text columns share the rest and wrap; row lines run across the card; rules and terms are tables too. A section's text and tables sit 16 px in from its title (the first column without cell padding, so text and tables line up); tiles inside a section are not indented. Built only from the app's existing pieces (grey tiles, ranked rows and panel titles, plain data tables), no colours of its own; the first card holds the contents as tiles that jump to the sections. All of Trailbook's own numbers come from the server (`/api/types`), the same values the code uses; new topics get a tab of their own. |
-| Settings | Tabs: General (appearance, road surface), **Data** (data connection, Garmin Connect / upload / watched folder cards, automatic download or scan, other sources), People, Workouts, Imported, Backup, **Log** (last: the app log, newest first — time, level, area, message; info green, warnings yellow, errors red, a traceback folded under its first line; Show: All / Warnings and errors / Errors, fixed on every visit; refreshed every 10 s while open). The log (`applog.py`): every process (server and import / export jobs) logs the same lines to stdout — the add-on's log in Home Assistant — and to `<data>/trailbook.log` (1 MB, two older files), `GET /api/log?limit`. Line: `2026-11-20T08:15:02Z WARNING garmin: …` (UTC). Trailbook's own loggers from INFO, libraries (uvicorn…) warnings and errors. Logged: import runs (start, summary, failure with traceback), every file that failed to import, Garmin (refused key, failed sync, activities not downloaded, daily summaries or details not available, the run's summary), intervals.icu sends that failed, road surface and weather servers not available, Home Assistant calls that failed, export / restore failures, unexpected errors of the background loops and of API requests. |
-| Settings › Backup | Export (with / without FIT files, optionally with Garmin keys), list of exports (download, restore, delete), restore from an uploaded export (one file picker, no folder choice: every file goes into the archive); progress while a job runs, page reloads after a restore. |
+| Settings | Tabs: General (appearance, road surface, **Storage**: a table of the files kept — database, uploaded and downloaded files, watched folder, exports, map tile cache, other —, each with the number of files, their size and the folder, then the total; counted when the page asks, `GET /api/storage`, `storage.py`; then Support Trailbook), **Data** (data connection, Garmin Connect / upload / watched folder cards, automatic download or scan, other sources), People, Workouts, Imported, Backup, **Log** (last: the app log, newest first — time, level, area, message; info green, warnings yellow, errors red, a traceback folded under its first line; Show: All / Warnings and errors / Errors, fixed on every visit; refreshed every 10 s while open). The log (`applog.py`): every process (server and import / export jobs) logs the same lines to stdout — the add-on's log in Home Assistant — and to `<data>/trailbook.log` (1 MB, two older files), `GET /api/log?limit`. Line: `2026-11-20T08:15:02Z WARNING garmin: …` (UTC). Trailbook's own loggers from INFO, libraries (uvicorn…) warnings and errors. Logged: import runs (start, summary, failure with traceback), every file that failed to import, Garmin (refused key, failed sync, activities not downloaded, daily summaries or details not available, the run's summary), intervals.icu sends that failed, road surface and weather servers not available, Home Assistant calls that failed, export / restore failures, unexpected errors of the background loops and of API requests. |
+| Settings › Backup | Export (with / without FIT files, optionally with the API keys), list of exports (download, restore, delete), restore from an uploaded export (one file picker, no folder choice: every file goes into the archive); progress while a job runs, page reloads after a restore. |
 
 ### Page structure
 Every tab has the same header: the **title**, then **badges** in one row (order: Filter,
@@ -1179,8 +1205,9 @@ workouts* on. Code: `planner.py` (workouts, estimates, text), `icu.py` (key, syn
   Type, the target — Zone (click one, drag across several for a range; the limits from the
   latest activity of the sport; small zone buttons) or a bpm / watt range or None —, Length —
   a Time | Distance switch and a slider (time 15 s … 6 h, distance 100 m … 50 km, finer steps
-  at short lengths; switching keeps about the same time at the step's speed); its value is a
-  field too (15, 15:30, 1:05:00, 90s; 1,6 or 800 m) —, Cue on the
+  at short lengths; switching keeps about the same time at the step's speed; **Rest** takes a
+  time only, so it has no switch — a distance step saved as Rest becomes Recovery); its value
+  is a field too (15, 15:30, 1:05:00, 90s; 1,6 or 800 m) —, Cue on the
   watch; Duplicate and Remove at the bottom right; for a repeat its count and Remove repeat). Steps are added by clicking (after the selected one) or dragging onto the canvas,
   and moved by dragging. **Delete** (outside a field) removes the selected step, or the
   selected repeat with its steps. **Undo** at the bottom left (also Ctrl+Z outside a text field) takes
@@ -1200,6 +1227,10 @@ workouts* on. Code: `planner.py` (workouts, estimates, text), `icu.py` (key, syn
   pencil edits this one entry in the creator (its template in the tray stays as it is) and
   sends it again; the bin removes it here at once and from intervals.icu (and so Garmin) on the next send. A background
   task sleeps until the next send is due (idle: one look an hour).
+  The calendar may change while a request is on its way: each row is read again just before it
+  is sent, every change counts up `rev`, and an answer settles the row only for the `rev` that
+  was sent (the event's id is kept either way). A row being sent (`sending`) is not deleted at
+  once, so its event is removed by the next send.
 - **In the calendar** a planned workout looks like an activity tile with the plan header; on
   hover the kind gives way to edit and remove at the right. A struck-through sync icon (right
   after the time) (hover: the reason) when it cannot reach the watch: no key, key
@@ -1228,7 +1259,8 @@ workouts* on. Code: `planner.py` (workouts, estimates, text), `icu.py` (key, syn
 - Repository layout: `repository.yaml` at root, add-on in `trailbook/` (`config.yaml`,
   `Dockerfile`, `build.yaml`, `DOCS.md`). The Dockerfile is built from the repository root
   (`docker build -f trailbook/Dockerfile .`) so it can install `backend/`.
-- `config.yaml`: `arch: [aarch64, amd64]`, `ingress: true` (port 8099, no published port),
+- `config.yaml`: `arch: [aarch64, amd64]`, `ingress: true` (port 8099, not published), `ports:
+  8100/tcp: null` (serves only the MCP, §12e; closed until the person enters a port),
   `panel_icon`, `map: share (rw), media (ro), addon_config (rw)`,
   `image: ghcr.io/md0005/trailbook-{arch}`. No add-on options yet: everything is set in the UI
   and stored in the database.
@@ -1237,7 +1269,7 @@ workouts* on. Code: `planner.py` (workouts, estimates, text), `icu.py` (key, syn
   /data/trailbook.db`, `TRAILBOOK_ALLOWED_ROOTS=/share:/media:/config`, `TRAILBOOK_EXPORT_DIR=
   /share/trailbook-exports`, `TRAILBOOK_VERSION` (= add-on version, shown in the UI).
 - The UI works under Ingress because every URL is relative and routing uses `#`; static files
-  are sent with `Cache-Control: no-cache`, and `index.html` (`no-store`, built once per start) names every local script and stylesheet as `file?v=<first 10 hex of its SHA-1>`: an update gives changed files new addresses, so no cache on the way (browser, Ingress, the companion app, a proxy) keeps an old UI.
+  are sent with `Cache-Control: no-cache`, and `index.html` (`no-store`) names every local script and stylesheet (also the map library, loaded later) as `file?v=<first 12 hex of its SHA-1>`: an update gives changed files new addresses, so no cache on the way (browser, Ingress, the companion app, a proxy) keeps an old UI. A file asked for by its current address is `immutable` (kept a year): no request on the next load, which every Home Assistant card profits from. Fonts are kept a week.
 - **Shipping a change:** commit to `main` with a bumped `version` in `trailbook/config.yaml`.
   GitHub Actions (`.github/workflows/addon.yml`) runs lint + tests on every push and builds both
   images only when that version is not on GHCR yet. When the run is green: HA › Settings ›
@@ -1373,7 +1405,7 @@ workouts* on. Code: `planner.py` (workouts, estimates, text), `icu.py` (key, syn
     Height (250–800 px), Options (as Map › Options: base map, colours per theme, relief,
     trails, heatmap, explorer tiles; no regions). A new card starts from the Map tab's options.
     **Map buttons**: icon buttons on the right, in the middle, one under another — what the map
-    shows (Heatmap, Explorer tiles, Squares, Cluster), the base map, the shading (and People
+    shows (Heatmap, Explorer tiles, Squares, Cluster), the base map, its colours (and People
     when set); each opens a
     list to its left. They change only what the card shows now; opened again it is back to the
     card's settings.
@@ -1382,10 +1414,10 @@ workouts* on. Code: `planner.py` (workouts, estimates, text), `icu.py` (key, syn
     normalized power, cadence, calories, load, training type, in the order picked), Map
     (the route on a map that does not move, on / off; Base map, Colours (default: the route maps' colours of
     the card's theme) and Shading of its own, and
-    the base map and shading buttons on it, for the moment, as on the map card),
+    the base map and colours buttons on it, for the moment, as on the map card),
     Chart (the tile chart of the training type, on / off). The values in an even grid.
   - *Activity detailed*: Person (or everyone), Activity (latest, 2nd, 3rd latest), Sport, Base
-    map, Colours (as on the Activity card), Shading (also as buttons on its map, for the moment), Route colour (the page's Data:
+    map, Colours (as on the Activity card; base map and colours also as buttons on its map, for the moment), Shading, Route colour (the page's Data:
     single colour, speed, heart rate, power, cadence, altitude, surface, intervals; single
     colour when the activity has no such data). The activity's page as a phone shows it (laid out 420 px wide; the Lovelace
     card zooms it to a wider card, up to 1,6 ×, with CSS zoom so nothing is cut; a card given a
@@ -1407,11 +1439,16 @@ workouts* on. Code: `planner.py` (workouts, estimates, text), `icu.py` (key, syn
 - **The Lovelace card** (`static/ha/trailbook-card.js`, no dependencies) finds the add-on
   (`supervisor/api` `/addons`, slug `trailbook` or `*_trailbook`), opens an Ingress session
   as the add-on's panel does (`/ingress/session`, cookie `ingress_session`) and shows
-  `ingress_url#/embed/<id>` in a frame. The session is checked (and put in the cookie again)
+  `ingress_url#/embed/<id>` in a frame. The cards on the screen load first, the others right
+  after them (their page says it is drawn, `ready` in the size message; at the latest after
+  4 s, at once when scrolled to). The card's page asks for no update check and draws no New
+  tiles. The session is checked (and put in the cookie again)
   before every load of a frame, every 60 s and when the page shows again; a card put back on the
   page loads anew; a refused frame or request (401, the page posts `{trailbook: "auth"}`) loads
   again with a checked, then a new session (3 tries a minute). A card with a fixed height scrolls
-  without a scroll bar (and the card's page keeps no room for one). It works wherever Home Assistant opens
+  without a scroll bar (and the card's page keeps no room for one): the scrolling box is wider than
+  the card, so a bar a phone or tablet draws anyway is cut off, and the frame itself never scrolls
+  (`scrolling="no"`). It works wherever Home Assistant opens
   (also remotely and in the app), for **administrators only** (Supervisor API); others see a
   short message.
 - **Install** (add-on only, at start; `config.yaml` maps `homeassistant_config`): the card file
@@ -1443,22 +1480,94 @@ workouts* on. Code: `planner.py` (workouts, estimates, text), `icu.py` (key, syn
 ## 12d. Equipment from Home Assistant sensors
 
 - **Gear › Equipment** (`equipment.py`, add-on only): shoes, bikes and the like, each a Home
-  Assistant sensor with a distance unit — in practice the gear sensors of a Garmin Connect
-  integration (`gear_uuid`; their attributes give activities, time, limit and retired), or any
-  distance sensor. Options names the integration (cyberjunky/home-assistant-garmin_connect,
-  with a link), so it is clear where the sensors come from. Picked and named per person (`ui_settings` key `equipment`).
-- **Read on demand, nothing in the background:** the states over the REST API and the daily
-  growth over the websocket (`recorder/statistics_during_period`, `change`, in km) when the page
-  or its activities are asked for; the statistics are kept 2 min. No integration of its own:
-  `homeassistant_api: true` is enough.
-- **Pairing** of each growth with activities: worked out on every read over the whole history,
-  nothing stored. Rules: Manual › Gear › Equipment.
+  Assistant gear sensor of a Garmin Connect integration (a distance with `gear_uuid`; the
+  attributes give activities, time, limit and retired). Only these are offered to add — not the
+  other distance sensors; one added before stays. Options names the integration
+  (cyberjunky/home-assistant-garmin_connect, with a link), so it is clear where the sensors come
+  from. Picked, named and typed per person (`ui_settings` key `equipment`:
+  `[{entity, label, kind?}]`). A set `kind` gives the drawing and the sport paired (shoes: on
+  foot; bike, e-bike, trainer: cycling; equipment: found out).
+- **Read on demand, nothing in the background, kept in the database:** the states over the REST API and the daily
+  change over the websocket (`recorder/statistics_during_period`, `state` and `change`, in km;
+  the change is the difference of the states, as HA's own takes a large fall for a new meter) when the page
+  or its activities are asked for and what is kept is 3 hours old: the states (one call for all
+  of them) and the last 90 days of the statistics, where new activities and changes show
+  (further back when the last answer is older, so no gap stays). The whole history is read once,
+  for a sensor new here. Everything read is stored (schema v49: `equipment_states` the last state
+  with a value of each distance sensor, `equipment_days` a row per sensor and day,
+  `equipment_sync` when they were asked for), so it survives restarts and goes into exports.
+  Nothing kept is replaced by nothing: a sensor unknown, unavailable or gone keeps its last
+  value and attributes, days read are put over the kept ones, and without an answer the kept
+  data is used (asked again after 2 min, also with nothing kept yet, so a silent HA is not
+  waited for by every request; a picked sensor without a value too). Nothing is
+  deleted when a sensor is removed in Options. No integration of its own:
+  `homeassistant_api: true` is enough. The activity list and an activity run in a worker
+  thread, so their equipment filter never holds up other requests.
+- **Pairing** of each growth with activities, after the falls are taken back (an activity moved
+  to other gear in Garmin Connect, followed up to 60 days): worked out on every read over the
+  whole kept history, the pairs themselves not stored. Rules: Manual › Gear › Equipment.
 - **On the activity page** the paired equipment follows the devices in the Gear tile (drawing,
   name, kind; in its person's own view a link to its activities). Asked apart
   (`/activities/{id}/equipment`), so the page does not wait for Home Assistant.
 
 ---
 ---
+
+## 12e. MCP: read-only access for an AI assistant
+
+Package `trailbook/mcp/`. An assistant (first target: **Claude Desktop** on a computer in the
+local network, free plan) asks Trailbook for the data; Trailbook computes, the assistant
+interprets. No model is called by Trailbook, no new dependency, nothing runs when idle.
+
+- **Off by default.** Settings › MCP: On / Off, the people shared (none at first; a badge per
+  person), the address, the token (hidden until *Show token*; *New token* ends the old one and
+  every download link), *Download extension*.
+- **Transport:** `POST /mcp`, MCP Streamable HTTP with plain JSON answers, no sessions, the
+  initialize-handshake revisions (2024-11-05 … 2025-11-25). A client of the stateless
+  2026-07-28 revision gets an empty `400` for its probe and falls back. Tools only.
+- **Access:** `Authorization: Bearer <token>`; requests with an `Origin` header (web pages)
+  are refused. Every tool checks the person, also behind `activity_id`, `planned_id` and
+  `file_id`, and on every record joined to them (files, Garmin summaries: a duplicate of a
+  shared recording links one person's file to another's activity). A call runs on one
+  database snapshot and only while its token is still the current one. The token is a
+  transient setting: never in an export, new after a restore.
+- **Not encrypted:** plain HTTP, meant for the owner's own network (a certificate for a
+  local address would have to be trusted by Claude Desktop by hand); the settings page and
+  the app's docs say so.
+- **Files:** given out only from inside the archive or the watched folder (links resolved),
+  only FIT / GPX / TCX content, at most 40 MB (checked while reading, also unpacking ZIP
+  and gzip), one large read or decode at a time. Import error texts are not passed on.
+- **Read-only by construction:** a separate SQLite connection opened with `mode=ro` and
+  `PRAGMA query_only`. Tools use stored data and compute in memory: Home Assistant, Garmin,
+  weather or map servers are never asked, no cache is filled (`equipment.stored`,
+  `together.between`).
+- **Where it answers:**
+
+| Version | Address |
+|---|---|
+| Home Assistant app | own port **8100**, which serves only `/mcp` and its download links (`mcp.web.PortGuard`, `TRAILBOOK_MCP_PORT`). **Closed by default** (`8100/tcp: null`): the person enters 8100 under Configuration › Network; clearing it closes it again. The app stays behind Ingress |
+| Docker | `/mcp` on port 8099, beside the password login (own token); 8100 works too when published |
+| Windows app | `http://127.0.0.1:<port>/mcp`, this computer only, while Trailbook runs; the port differs when 8099 is taken |
+
+- **Claude Desktop extension** (`GET /api/mcp/extension?url=`): `trailbook.mcpb`, a manifest
+  and `bridge.js` (Node's standard library, Node ships with Claude Desktop) that passes the
+  stdio messages to the server. It asks for the address and the token; the token is not inside.
+- **Tools** (20): `list_people`, `get_health_trends`, `get_daily_context`,
+  `get_data_coverage`, `get_training_summary`, `search_activities`, `get_activity`,
+  `compare_activity_sets`, `get_records`, `get_equipment_usage`, `get_training_calendar`,
+  `suggest_training`, `get_plan_adherence`, `evaluate_goals`, `correlate_metrics`,
+  `analyze_event_response`, `compare_people`, `list_source_files`, `inspect_fit`,
+  `download_activity`. Calculations: `docs/MANUAL.md` › MCP.
+- **Common contract:** answers carry the period used, the day rule, units, sources and
+  coverage; null = not measured; estimates and forecasts are named; aggregates and rankings
+  use every matching record (activities excluded from statistics are left out of them), lists
+  and samples come in pages; an answer over 90 000 characters is refused with a request to
+  narrow it; no server paths, only file names.
+- **Downloads:** `GET /mcp/file/<ticket>`: signed with the token, 30 minutes, bound to the
+  record's owner and identity (SQLite may give an id again); the person is checked again.
+  Making a link reads only the start of a file. The link's address is the one the request
+  came to.
+- Not done yet: `docs/TODO.md`.
 
 ## 13. Migration to another device (export / restore)
 
@@ -1480,8 +1589,10 @@ a single, documented operation.
   ```
 - Settings (people, watches, thresholds, accent, data source...) live in the database, so there
   is no separate `app/` folder. Transient state (import progress) is removed from the snapshot.
-- **Secrets:** Garmin access tokens are never exported. API keys only with *Include Garmin API
-  keys*; otherwise the restored accounts show *key refused* until the key is entered again.
+- **Secrets:** Garmin access tokens are never exported. API keys (Garmin, intervals.icu; every
+  table in `backup.KEY_TABLES`) only with *Include API keys*; otherwise they and their hints are
+  cleared and the restored accounts show *key refused* until the key is entered again. The
+  snapshot is rebuilt (`VACUUM`), so no cleared or earlier deleted key stays in its bytes.
 - Started from Settings › Backup, `POST /api/export` or `trailbook export [--no-files]
   [--include-secrets] [--out DIR]`. Runs as the low-priority job process (only one job — import,
   export or restore — at a time) and streams to disk in 1 MB chunks (ZIP64; FIT deflated, ZIP
@@ -1496,15 +1607,21 @@ a single, documented operation.
 - Settings › Backup: upload an export or pick one from the list; `trailbook restore ZIP
   [--yes]` from the CLI.
 - Steps: validate `manifest.json` → refuse an export from a newer format or schema → refuse an
-  install with data unless confirmed → restore every file into the archive (`files/uploads/…`
-  into `uploads/`, watched-folder files not archived on the old install `files/root/…` into
-  `uploads/_folder/…`), each checked against its size + sha256 and given back its mtime, unsafe
-  paths rejected → check the database copy (`PRAGMA integrity_check`) and copy it into the live
-  database with the backup API → run migrations if the export is older → point the restored
-  folder rows at the archive; keep the watched-folder setting only if that folder exists on
-  this device (otherwise it is cleared and chosen in Settings › Data sources) → scan (Garmin
-  downloads wait for the next run). Nothing depends on a folder of the old device.
-- A damaged archive stops before the database is touched; files already written stay.
+  install with data unless confirmed, unsafe paths rejected → check the free space (the files
+  that are not here byte for byte + 3 × the database) → unpack those files and the database
+  into `.restore-staging/`, each checked against its size + sha256 and given back its mtime →
+  prepare that database: `PRAGMA integrity_check`, migrations if the export is older, the
+  restored folder rows pointed at the archive, the watched-folder setting kept only if that
+  folder exists on this device (otherwise it is cleared and chosen in Settings › Data sources)
+  → move the files into place (`files/uploads/…` into `uploads/`, watched-folder files not
+  archived on the old install `files/root/…` into `uploads/_folder/…`) → copy the database
+  into the live one with the backup API → scan (Garmin downloads wait for the next run).
+  Nothing depends on a folder of the old device.
+- **All or nothing:** an export that cannot be restored completely changes nothing. Replaced
+  files wait in `.restore-previous/` and the moves are listed in `.restore-journal.json` until
+  the live database holds the restore's id (setting `restore_id`); a failure before that puts
+  the files back, an interruption (power cut, killed) at the server's next start. A lock
+  (`.restore.lock`) allows one restore at a time.
 - Restoring onto a non-empty install requires explicit confirmation and replaces the database.
 - SQLite files and FIT files are architecture-independent, so `amd64` ↔ `aarch64` moves are fine.
 
@@ -1548,6 +1665,7 @@ API: `GET /api/backup`, `POST /api/export`, `GET/DELETE /api/export/{name}`, `PO
 ## 16. Open questions
 
 - UI framework (Svelte vs. plain TS) — decide at milestone 2 with the design.
+- Open work on the MCP and on data not imported yet: `docs/TODO.md`.
 - Exact OSMF vector tile/style endpoint and its usage policy for many installations.
 - Units: metric only at first, or imperial from the start?
 - Should HA receive sensors (weekly distance, last activity, form) — milestone 5 or later?

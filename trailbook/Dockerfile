@@ -14,11 +14,13 @@ ENV TRAILBOOK_DB=/data/trailbook.db \
     TRAILBOOK_ALLOWED_ROOTS=/share:/media:/config \
     TRAILBOOK_EXPORT_DIR=/share/trailbook-exports \
     TRAILBOOK_VERSION=${BUILD_VERSION} \
+    TRAILBOOK_MCP_PORT=8100 \
     PYTHONUNBUFFERED=1
 
 LABEL io.hass.type="addon" io.hass.arch="${BUILD_ARCH}" io.hass.version="${BUILD_VERSION}"
 
 # No s6 services: one process; `init: true` gives it a reaper for the job subprocesses.
-# Reached only through Ingress (no published port).
+# The app is reached only through Ingress. Port 8100 (closed unless the person publishes it)
+# serves only the MCP, and only when it is switched on in Settings > MCP.
 ENTRYPOINT []
 CMD ["trailbook", "serve", "--host", "0.0.0.0", "--port", "8099"]

@@ -37,6 +37,62 @@ def test_match_takes_each_activity_once_the_closest_first():
     assert equipment.match(events, acts) == {0: [1], 1: [2]}
 
 
+def test_match_an_activity_given_to_the_gear_weeks_later():
+    acts = [(1, _day("2026-05-01"), 10.02)]
+    acts += [(i, _day("2026-05-02") + timedelta(days=i), 3.0) for i in range(2, 30)]
+    acts += [(30, _day("2026-06-10"), 10.2)]
+    # the exact distance of 41 days before, not the roughly fitting one of the day
+    assert equipment.match([(_day("2026-06-11"), 10.02)], acts) == {0: [1]}
+    # too long ago
+    assert equipment.match([(_day("2026-07-15"), 10.02)], acts) == {}
+
+
+def test_a_fall_takes_earlier_growth_back():
+    acts = [
+        (1, _day("2026-05-01"), 8.49),
+        (2, _day("2026-05-03"), 8.42),
+        (3, _day("2026-05-10"), 12.0),
+        (4, _day("2026-05-10"), 5.0),
+        (5, _day("2026-05-12"), 7.0),
+    ]
+    changes = [
+        (_day("2026-05-01"), 8.49),
+        (_day("2026-05-03"), 8.42),
+        (_day("2026-05-10"), 17.0),  # two activities in a day
+        (_day("2026-05-12"), 7.0),
+        (_day("2026-05-20"), -16.91),  # the first two moved to other gear
+        (_day("2026-05-21"), -5.0),  # one of the two of 10 May
+        (_day("2026-05-22"), -3.3),  # corrected by hand: nothing explains it
+        (_day("2026-09-01"), -7.0),  # too long after the growth
+    ]
+    assert equipment.corrected(changes, acts) == [
+        (_day("2026-05-10"), 12.0),
+        (_day("2026-05-12"), 7.0),
+    ]
+
+
+def test_history_counts_the_change_of_the_state(tmp_path, monkeypatch):
+    def row(day, state, change):
+        start = datetime(2026, 5, day, tzinfo=UTC).timestamp() * 1000
+        return {"start": start, "state": state, "change": change}
+
+    class Ws:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return None
+
+        def call(self, msg):
+            # Home Assistant takes the fall of over a tenth for a new meter
+            return {"sensor.new": [row(1, 20.0, 20.0), row(2, 35.0, 15.0), row(3, 25.0, 25.0)]}
+
+    monkeypatch.setattr(hacards, "Ws", Ws)
+    equipment._asked.clear()
+    history = equipment._history(_conn(tmp_path), ["sensor.new"])
+    assert [km for _, km in history["sensor.new"]] == [20, 15, -10]
+
+
 def _conn(tmp_path):
     c = db.connect(tmp_path / "t.db")
     c.execute("INSERT INTO persons (id, label) VALUES ('ann', 'Ann')")
@@ -141,16 +197,14 @@ def ha(monkeypatch):
     monkeypatch.setattr(homeassistant, "available", lambda: True)
     monkeypatch.setattr(homeassistant, "get_json", get_json)
     monkeypatch.setattr(hacards, "Ws", Ws)
-    equipment._cache.clear()
+    equipment._asked.clear()
     return asked
 
 
-def test_sensors_of_a_distance(ha):
-    found = equipment.sensors()
-    assert [(s["entity"], s["km"], s["gear"]) for s in found] == [
-        ("sensor.bike", 9000.4, True),
-        ("sensor.shoes", 878.2, False),
-    ]
+def test_sensors_of_a_distance(tmp_path, ha):
+    found = equipment.sensors(_conn(tmp_path))
+    # gear sensors only: not the other distances
+    assert [(s["entity"], s["km"]) for s in found] == [("sensor.bike", 9000.4)]
     assert found[0]["name"] == "Bike 6.0"
 
 
@@ -167,6 +221,132 @@ def test_summary(tmp_path, ha):
     assert (shoes["kind"], shoes["km"], shoes["activities"]) == ("shoe", 878.2, None)
     assert ha[0]["type"] == "recorder/statistics_during_period" and ha[0]["period"] == "day"
     assert ha[0]["units"] == {"distance": "km"}
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Both clocks of equipment.py, moved by hand (seconds)."""
+    passed = [0.0]
+    start = datetime(2026, 6, 6, tzinfo=UTC)
+    monkeypatch.setattr(equipment.time, "monotonic", lambda: 1000.0 + passed[0])
+    monkeypatch.setattr(equipment, "_now", lambda: start + timedelta(seconds=passed[0]))
+    return passed
+
+
+def test_home_assistant_is_asked_every_few_hours(tmp_path, ha, clock, monkeypatch):
+    states = []
+    real = homeassistant.get_json
+    monkeypatch.setattr(homeassistant, "get_json", lambda path: states.append(path) or real(path))
+    c = _conn(tmp_path)
+    first = equipment.summary(c, "ann")
+    equipment.sensors(c)
+    # one call for all the states, one for the whole history
+    assert states == ["states"] and len(ha) == 1
+    assert ha[0]["start_time"].startswith("2000-")
+    clock[0] += equipment.REFRESH_S - 1
+    assert equipment.summary(c, "ann") == first
+    assert states == ["states"] and len(ha) == 1
+    # then the states and the last 90 days only, the older ones kept
+    clock[0] += 2
+    assert equipment.summary(c, "ann") == first
+    assert states == ["states"] * 2 and len(ha) == 2
+    assert ha[1]["start_time"].startswith("2026-03-08")  # 90 days before 6 June
+    # a restart: the history is kept, so still the last days only
+    equipment._asked.clear()
+    clock[0] += equipment.REFRESH_S
+    equipment.summary(c, "ann")
+    assert ha[2]["start_time"].startswith("2026-03-08")
+    # not asked for longer than that: from the day before the last answer, no gap
+    clock[0] += 200 * 24 * 3600
+    equipment.summary(c, "ann")
+    assert ha[3]["start_time"].startswith("2026-06-05")
+
+
+def test_a_sensor_without_a_value_is_asked_for_sooner(tmp_path, ha, clock, monkeypatch):
+    asked = []
+    value = ["unavailable"]
+
+    def get_json(path):
+        asked.append(path)
+        return [{**STATES["sensor.bike"], "state": value[0]}]
+
+    monkeypatch.setattr(homeassistant, "get_json", get_json)
+    c = _conn(tmp_path)
+    wanted = ("sensor.bike",)
+    assert equipment._states(c, wanted) == {}
+    clock[0] += equipment.RETRY_S + 1
+    value[0] = "9001"
+    assert equipment._states(c, wanted)["sensor.bike"]["state"] == "9001" and len(asked) == 2
+    clock[0] += equipment.RETRY_S + 1
+    equipment._states(c, wanted)
+    assert len(asked) == 2  # it has a value now: kept for the hour
+
+
+def test_nothing_kept_is_replaced_by_nothing(tmp_path, ha, clock, monkeypatch):
+    c = _conn(tmp_path)
+    first = equipment.summary(c, "ann")
+    unavailable = {
+        "entity_id": "sensor.bike",
+        "state": "unavailable",
+        "attributes": {"unit_of_measurement": "km"},
+    }
+
+    class Empty:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return None
+
+        def call(self, msg):
+            return {"sensor.bike": [{"start": 0, "state": None, "change": None}]}
+
+    class Down(Empty):
+        def call(self, msg):
+            raise OSError("down")
+
+    # the bike unavailable, the shoes gone, no statistics
+    monkeypatch.setattr(homeassistant, "get_json", lambda path: [unavailable])
+    monkeypatch.setattr(hacards, "Ws", Empty)
+    clock[0] += equipment.REFRESH_S + 1
+    assert equipment.summary(c, "ann") == first
+    # after a restart, with Home Assistant not answering: all of it from the database
+    c.close()
+    c = db.connect(tmp_path / "t.db")
+    equipment._asked.clear()
+    monkeypatch.setattr(homeassistant, "get_json", lambda path: None)
+    monkeypatch.setattr(hacards, "Ws", Down)
+    clock[0] += equipment.REFRESH_S + 1
+    assert equipment.summary(c, "ann") == first
+
+
+def test_no_answer_and_nothing_kept(tmp_path, ha, monkeypatch):
+    class Down:
+        def __enter__(self):
+            raise OSError("down")
+
+        def __exit__(self, *exc):
+            return None
+
+    monkeypatch.setattr(hacards, "Ws", Down)
+    data = equipment.summary(_conn(tmp_path), "ann")
+    assert data["history"] is False and data["items"][0]["uses"] == 0
+
+
+def test_a_type_set_by_the_person(tmp_path, ha):
+    c = _conn(tmp_path)
+    chosen = [
+        {"entity": "sensor.bike", "label": "Bike", "kind": "trainer"},
+        {"entity": "sensor.shoes", "label": "Shoes", "kind": "bike"},
+    ]
+    c.execute(
+        "UPDATE ui_settings SET value = ? WHERE key = ?",
+        (json.dumps(chosen), equipment.SETTING),
+    )
+    bike, shoes = equipment.summary(c, "ann")["items"]
+    assert (bike["kind"], bike["paired"]) == ("trainer", 2)
+    # as a bike it is paired with rides only: none adds up to the runs' distances
+    assert (shoes["kind"], shoes["paired"]) == ("bike", 0)
 
 
 def test_outside_home_assistant(tmp_path, monkeypatch):
@@ -218,3 +398,25 @@ def test_equipment_of_an_activity(tmp_path, ha):
     # no growth of a sensor adds up to it
     assert client.get(f"/api/activities/{ids['unused']}/equipment").json() == {"items": []}
     assert client.get("/api/activities/999/equipment").status_code == 404
+
+
+def test_no_answer_is_not_waited_for_again_at_once(tmp_path, ha, clock, monkeypatch):
+    asked = []
+
+    class Down:
+        def __enter__(self):
+            asked.append("history")
+            raise OSError("down")
+
+        def __exit__(self, *exc):
+            return None
+
+    monkeypatch.setattr(homeassistant, "get_json", lambda path: asked.append(path))
+    monkeypatch.setattr(hacards, "Ws", Down)
+    c = _conn(tmp_path)
+    for _ in range(3):
+        assert equipment.summary(c, "ann")["history"] is False
+    assert sorted(asked) == ["history", "states"]
+    clock[0] += equipment.RETRY_S + 1
+    equipment.summary(c, "ann")
+    assert sorted(asked) == ["history", "history", "states", "states"]

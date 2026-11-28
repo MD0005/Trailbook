@@ -19,17 +19,22 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
+import shutil
 import sqlite3
+import uuid
 import zipfile
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from . import __version__, db, importer
+
+log = logging.getLogger("trailbook.backup")
 
 FORMAT = "trailbook-export"
 FORMAT_VERSION = 1
@@ -41,7 +46,12 @@ FILE_SUFFIXES = (".fit", ".zip", ".gz", ".gpx", ".tcx")  # watched folder: these
 PARTIAL_SUFFIXES = (".part", ".tmp")  # unfinished writes, never exported
 # Machine-specific or transient settings that must not move with the database.
 # garmin.HA_NOTIFIED_SETTING, hasensors.SENT_SETTING
-TRANSIENT_SETTINGS = ("import_progress", "garmin_ha_notified", "ha_sensors_sent")
+# restore_id: RESTORE_ID
+# mcp_token (mcp.access.SETTING_TOKEN): a secret; a new one is made after a restore
+TRANSIENT_SETTINGS = (
+    "import_progress", "garmin_ha_notified", "ha_sensors_sent", "restore_id", "mcp_token",
+)  # fmt: skip
+KEY_TABLES = ("garmin_accounts", "icu_accounts")  # every table with a person's API key
 
 ProgressFn = Callable[..., None]
 
@@ -155,8 +165,14 @@ def _snapshot(db_path: str | Path, target: Path, include_secrets: bool) -> dict:
         c.executemany("DELETE FROM settings WHERE key = ?", [(k,) for k in TRANSIENT_SETTINGS])
         c.execute("UPDATE garmin_accounts SET token = NULL, token_expires = NULL")
         if not include_secrets:
-            c.execute("UPDATE garmin_accounts SET api_key = '', status = 'auth_error',"
-                      " last_error = 'API key not included in the export'")  # fmt: skip
+            for table in KEY_TABLES:
+                c.execute(
+                    f"UPDATE {table} SET api_key = '', key_hint = NULL, status = 'auth_error',"
+                    " last_error = 'API key not included in the export'"
+                )
+        # rebuild the file: nothing cleared above, or deleted by the person earlier, stays
+        # readable in its unused space
+        c.execute("VACUUM")
         persons = [r[0] for r in c.execute("SELECT id FROM persons ORDER BY sort_order, id")]
         counts = {
             "activities": c.execute("SELECT COUNT(*) FROM activities").fetchone()[0],
@@ -332,6 +348,105 @@ def is_empty_install(db_path: str | Path) -> bool:
         )
 
 
+# A restore prepares everything in STAGING, then moves the files into place, keeping the ones
+# they replace in PREVIOUS, and copies the database. JOURNAL lists the moves while that runs:
+# until the live database holds the restore's id, the files are put back.
+STAGING = ".restore-staging"
+PREVIOUS = ".restore-previous"
+JOURNAL = ".restore-journal.json"
+RESTORE_ID = "restore_id"  # setting of a restored database
+
+
+@contextmanager
+def _restore_lock(db_path: str | Path):
+    """Held while a restore runs or is undone; the system frees it when the process dies."""
+    lock = sqlite3.connect(data_dir(db_path) / ".restore.lock", timeout=0, isolation_level=None)
+    try:
+        try:
+            lock.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError as exc:
+            raise BackupError("another restore is running") from exc
+        yield
+    finally:
+        lock.close()
+
+
+def _settle(db_path: str | Path) -> bool:
+    """End whatever a restore left behind: put the files back unless its database arrived,
+    then drop the working folders. True when files were put back. Safe to repeat."""
+    base = data_dir(db_path)
+    journal = base / JOURNAL
+    undone = False
+    if journal.is_file():
+        plan = json.loads(journal.read_text(encoding="utf-8"))
+        with closing(db.connect(db_path, apply_migrations=False)) as c:
+            arrived = db.get_setting(c, RESTORE_ID) == plan["id"]
+        if not arrived:
+            up_dir = uploads_dir(db_path)
+            for rel, replaced in plan["files"]:
+                if not replaced:
+                    (up_dir / rel).unlink(missing_ok=True)
+                elif (base / PREVIOUS / rel).is_file():  # else not moved yet, or back already
+                    os.replace(base / PREVIOUS / rel, up_dir / rel)
+            undone = True
+        journal.unlink()
+    shutil.rmtree(base / STAGING, ignore_errors=True)
+    shutil.rmtree(base / PREVIOUS, ignore_errors=True)
+    return undone
+
+
+def recover(db_path: str | Path) -> None:
+    """At the server's start: undo a restore that was interrupted (power cut, killed)."""
+    base = data_dir(db_path)
+    if not any((base / name).exists() for name in (JOURNAL, STAGING, PREVIOUS)):
+        return
+    try:
+        with _restore_lock(db_path):
+            if _settle(db_path):
+                log.warning("An interrupted restore was undone: the data is as before it")
+    except BackupError:
+        pass  # it is running right now
+
+
+def _same_file(path: Path, entry: dict) -> bool:
+    if not path.is_file() or path.stat().st_size != entry.get("size"):
+        return False
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while chunk := fh.read(CHUNK):
+            h.update(chunk)
+    return h.hexdigest() == entry.get("sha256")
+
+
+def _check_space(folder: Path, needed: int) -> None:
+    free = shutil.disk_usage(folder).free
+    if needed > free:
+        mb = [f"{n // 1_000_000 + 1:,}".replace(",", " ") for n in (needed, free)]
+        raise BackupError(f"not enough free space: the restore needs {mb[0]} MB, {mb[1]} MB free")
+
+
+def _prepare_database(path: Path, folder_files: list[str], restore_id: str) -> int:
+    """Check the database of the export and make it ready to go live: migrated, folder rows
+    pointing at the archive, no settings of the old device. Returns its activity count."""
+    with closing(sqlite3.connect(path)) as c:
+        if c.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise BackupError("the database in the export is damaged")
+    with closing(db.connect(path)) as c:  # runs migrations if the export is older
+        c.executemany(
+            "UPDATE files SET rel_path = ? WHERE source_rel = ? AND rel_path = source_rel",
+            [(importer.folder_archive_rel(rel), rel) for rel in folder_files],
+        )
+        root = db.get_setting(c, "root")
+        if root and not Path(root).is_dir():
+            db.set_setting(c, "root", None)  # a folder of the old device: choose one here
+        for key in TRANSIENT_SETTINGS:
+            db.set_setting(c, key, None)
+        db.set_setting(c, RESTORE_ID, restore_id)
+        activities = c.execute("SELECT COUNT(*) FROM activities").fetchone()[0]
+        c.execute("PRAGMA journal_mode = DELETE")  # one self-contained file
+    return activities
+
+
 @dataclass
 class RestoreResult:
     files: int = 0
@@ -346,7 +461,8 @@ def restore(
     replace: bool = False,
     progress: ProgressFn | None = None,
 ) -> RestoreResult:
-    """Validate, restore files, then replace the database contents and migrate it.
+    """Validate and prepare the whole export, then put its files and its database in place;
+    an export that cannot be restored completely changes nothing.
 
     Every file goes into the archive next to the database (`uploads/`): watched-folder files
     that were not archived yet on the old install (`files/root/…`) land in `uploads/_folder/`
@@ -355,10 +471,23 @@ def restore(
     """
     report = progress or (lambda **_: None)
     manifest = read_manifest(archive)
-    if not replace and not is_empty_install(db_path):
-        raise BackupError("this install already has data; confirm that it may be replaced")
+    data_dir(db_path).mkdir(parents=True, exist_ok=True)
+    with _restore_lock(db_path):
+        _settle(db_path)
+        if not replace and not is_empty_install(db_path):
+            raise BackupError("this install already has data; confirm that it may be replaced")
+        try:
+            return _restore(db_path, archive, manifest, report)
+        finally:
+            _settle(db_path)  # after a failure: the files put back; the working folders gone
+
+
+def _restore(
+    db_path: str | Path, archive: str | Path, manifest: dict, report: ProgressFn
+) -> RestoreResult:
     entries: dict[str, dict] = manifest["entries"]
-    up_dir = uploads_dir(db_path)
+    base, up_dir = data_dir(db_path), uploads_dir(db_path)
+    staging = base / STAGING
     result = RestoreResult(persons=list(manifest.get("persons") or []))
 
     with zipfile.ZipFile(archive) as zf:
@@ -366,50 +495,60 @@ def restore(
         missing = [n for n in entries if n not in names]
         if missing:
             raise BackupError(f"the archive is incomplete ({len(missing)} files missing)")
-        plan: list[tuple[str, Path]] = []
+        wanted: dict[str, str] = {}  # path in `uploads/` → its entry
         folder_files: list[str] = []  # watched-folder paths restored into the archive
         for arcname in entries:
             if arcname == DB_NAME:
                 continue
             if (rel := _safe_rel(arcname, "files/root")) is not None:
-                plan.append((arcname, up_dir.joinpath(importer.FOLDER_ARCHIVE, *rel.parts)))
+                wanted[(PurePosixPath(importer.FOLDER_ARCHIVE) / rel).as_posix()] = arcname
                 folder_files.append(rel.as_posix())
             elif (rel := _safe_rel(arcname, "files/uploads")) is not None:
-                plan.append((arcname, up_dir.joinpath(*rel.parts)))
+                wanted[rel.as_posix()] = arcname
             else:
                 raise BackupError(f"unexpected path in the archive: {arcname}")
-
-        # 1. Files first: a damaged archive stops before the database is touched.
-        report(phase="files", done=0, total=len(plan))
-        for i, (arcname, target) in enumerate(plan, start=1):
-            _extract(zf, arcname, entries[arcname], target)
             result.files += 1
-            if i % 20 == 0 or i == len(plan):
-                report(phase="files", done=i, total=len(plan))
 
-        # 2. Database: checked copy next to the live one, then copied in via the backup API
-        #    (safe with WAL and with other short-lived connections), then migrated.
-        report(phase="database", done=len(plan), total=len(plan))
-        tmp = data_dir(db_path) / ".restore.db"
-        try:
-            _extract(zf, DB_NAME, entries[DB_NAME], tmp)
-            with closing(sqlite3.connect(tmp)) as src:
-                if src.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                    raise BackupError("the database in the export is damaged")
-                with closing(db.connect(db_path, apply_migrations=False)) as dst:
-                    src.backup(dst)
-        finally:
-            tmp.unlink(missing_ok=True)
+        # 1. Files that are here already, byte for byte, stay; there must be room for the rest
+        #    and for the database (its copy, the migrations, the live database's journal).
+        report(phase="files", done=0, total=len(wanted))
+        new = {r: a for r, a in wanted.items() if not _same_file(up_dir / r, entries[a])}
+        size = sum(entries[a].get("size", 0) for a in new.values())
+        _check_space(base, size + 3 * entries[DB_NAME].get("size", 0))
 
-    with closing(db.connect(db_path)) as c:  # runs migrations if the export is older
-        c.executemany(
-            "UPDATE files SET rel_path = ? WHERE source_rel = ? AND rel_path = source_rel",
-            [(importer.folder_archive_rel(rel), rel) for rel in folder_files],
-        )
-        root = db.get_setting(c, "root")
-        if root and not Path(root).is_dir():
-            db.set_setting(c, "root", None)  # a folder of the old device: choose one here
-        for key in TRANSIENT_SETTINGS:
-            db.set_setting(c, key, None)
-        result.activities = c.execute("SELECT COUNT(*) FROM activities").fetchone()[0]
+        # 2. Everything is unpacked and checked aside: nothing in use is touched yet.
+        for i, (rel, arcname) in enumerate(new.items(), start=1):
+            _extract(zf, arcname, entries[arcname], staging / "uploads" / rel)
+            if i % 20 == 0 or i == len(new):
+                report(phase="files", done=i, total=len(new))
+        report(phase="database", done=len(new), total=len(new))
+        database = staging / DB_NAME
+        _extract(zf, DB_NAME, entries[DB_NAME], database)
+        restore_id = uuid.uuid4().hex
+        result.activities = _prepare_database(database, folder_files, restore_id)
+
+    # 3. Into place. The journal comes first, so an interruption at any point can be undone.
+    plan = {"id": restore_id, "files": [[rel, (up_dir / rel).is_file()] for rel in new]}
+    journal = base / JOURNAL
+    part = journal.with_name(journal.name + ".part")
+    part.write_text(json.dumps(plan), encoding="utf-8")
+    if hasattr(os, "sync"):
+        os.sync()  # the unpacked files are on the disk before they replace anything
+    os.replace(part, journal)
+    for rel, replaced in plan["files"]:
+        target = up_dir / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if replaced:
+            kept = base / PREVIOUS / rel
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(target, kept)
+        os.replace(staging / "uploads" / rel, target)
+    # The database last, in one transaction (the backup API is safe with WAL and with other
+    # short-lived connections): from here on the restore counts.
+    with closing(sqlite3.connect(database)) as src:
+        with closing(db.connect(db_path, apply_migrations=False)) as dst:
+            src.backup(dst)
+    for rel, arcname in wanted.items():  # files that stayed get the time they had
+        if rel not in new and (mtime := entries[arcname].get("mtime_ns")):
+            os.utime(up_dir / rel, ns=(mtime, mtime))
     return result

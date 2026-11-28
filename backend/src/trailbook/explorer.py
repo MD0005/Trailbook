@@ -37,10 +37,14 @@ def tile_xy(lat: float, lon: float, zoom: int = ZOOM) -> tuple[float, float]:
     ) / 2.0 * n
 
 
-def walk_tiles(a: tuple[float, float], b: tuple[float, float]) -> list[Tile]:
+def walk_tiles(a: tuple[float, float], b: tuple[float, float], zoom: int = ZOOM) -> list[Tile]:
     """Every tile a straight segment passes through after its first (a grid walk: crossing an x
-    or a y edge, whichever comes first), so a line cutting a tile's corner counts it too."""
+    or a y edge, whichever comes first), so a line cutting a tile's corner counts it too. The
+    segment goes the short way round the globe (across 180° when that is nearer)."""
+    n = 1 << zoom
     (ax, ay), (bx, by) = a, b
+    if abs(bx - ax) > n / 2:
+        bx += n if bx < ax else -n
     x, y, ex, ey = math.floor(ax), math.floor(ay), math.floor(bx), math.floor(by)
     dx, dy = bx - ax, by - ay
     sx, sy = (dx > 0) - (dx < 0), (dy > 0) - (dy < 0)
@@ -49,12 +53,13 @@ def walk_tiles(a: tuple[float, float], b: tuple[float, float]) -> list[Tile]:
     tx = (x + 1 - ax) / dx if dx > 0 else (ax - x) / -dx if dx < 0 else math.inf
     ty = (y + 1 - ay) / dy if dy > 0 else (ay - y) / -dy if dy < 0 else math.inf
     out: list[Tile] = []
-    while (x, y) != (ex, ey) and len(out) < 100_000:
-        if tx < ty:
+    # never past the end's column or row: a segment ending on a grid corner stops there
+    while x != ex or y != ey:
+        if x != ex and (y == ey or tx < ty):
             x, tx = x + sx, tx + tdx
         else:
             y, ty = y + sy, ty + tdy
-        out.append((x, y))
+        out.append((x % n, y))
     return out
 
 
@@ -82,7 +87,7 @@ def tiles_of_track(
         tiles.add(tile_of(lat, lon, zoom))
         p = tile_xy(lat, lon, zoom)
         if prev is not None:
-            tiles.update(walk_tiles(prev, p))
+            tiles.update(walk_tiles(prev, p, zoom))
         prev = p
     return tiles
 

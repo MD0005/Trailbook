@@ -13,12 +13,12 @@ import logging
 import os
 import re
 import sqlite3
-import unicodedata
 import zipfile
 from calendar import monthrange
 from contextlib import asynccontextmanager, closing
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from urllib.parse import parse_qs
 
 from starlette.applications import Starlette
 from starlette.background import BackgroundTask
@@ -59,6 +59,7 @@ from . import (
     scheduler,
     segments,
     sports,
+    storage,
     streams,
     suggest,
     surface,
@@ -69,18 +70,49 @@ from . import (
     wellbeing,
     workout,
 )
+from .mcp import web as mcp_web
 
 STATIC_DIR = Path(__file__).parent / "static"
 log = logging.getLogger("trailbook.server")
 
 
-class _RevalidatedStatic(StaticFiles):
-    """Static files that the browser re-checks on every load (ETag), so an updated
-    add-on never shows a stale UI."""
+# file -> ((mtime, size), hash): a file is read again only when it changed
+_ASSET_HASHES: dict[str, tuple[tuple[int, int], str]] = {}
+
+
+def _asset_hash(name: str) -> str | None:
+    """The hash in the address of a static file (`name?v=<hash>`); None without the file."""
+    path = STATIC_DIR / name
+    try:
+        st = path.stat()
+        known = _ASSET_HASHES.get(name)
+        if known and known[0] == (st.st_mtime_ns, st.st_size):
+            return known[1]
+        # 12 characters (10 before 0.1.31): every address is new once, so no browser keeps a
+        # copy it still asks about on every load
+        digest = hashlib.sha1(path.read_bytes()).hexdigest()[:12]
+    except OSError:
+        return None
+    _ASSET_HASHES[name] = ((st.st_mtime_ns, st.st_size), digest)
+    return digest
+
+
+class _CachedStatic(StaticFiles):
+    """Static files: one asked for by the address of its content (`?v=<hash>`, as index.html
+    names it) is kept by the browser for good, the fonts (they do not change) for a week; any
+    other is re-checked on every load (ETag), so an updated add-on never shows a stale UI."""
 
     async def get_response(self, path, scope):
         response = await super().get_response(path, scope)
-        response.headers["Cache-Control"] = "no-cache"
+        asked = parse_qs(scope.get("query_string", b"").decode("latin-1")).get("v")
+        current = asked and response.status_code in (200, 304) and asked[0] == _asset_hash(path)
+        if current:
+            cache = "public, max-age=31536000, immutable"
+        elif path.endswith(".woff2") and response.status_code in (200, 304):
+            cache = "public, max-age=604800"
+        else:
+            cache = "no-cache"
+        response.headers["Cache-Control"] = cache
         return response
 
 
@@ -94,11 +126,8 @@ def _versioned_index() -> str:
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
 
     def stamp(m: re.Match) -> str:
-        try:
-            digest = hashlib.sha1((STATIC_DIR / m[2]).read_bytes()).hexdigest()[:10]
-        except OSError:
-            return m[0]
-        return f"{m[1]}{m[2]}?v={digest}{m[3]}"
+        digest = _asset_hash(m[2])
+        return f"{m[1]}{m[2]}?v={digest}{m[3]}" if digest else m[0]
 
     return _ASSET_RE.sub(stamp, html)
 
@@ -144,8 +173,9 @@ def _sort_shared(items: list, q) -> list:
     return known + [i for i in items if value(i) is None]
 
 
-# Settings › Imported lists the files and, as one row per day, Garmin Connect's daily summaries
-# (garmin_days). Both come from this union (`x`), so sorting, filters and paging cover both.
+# Settings › Imported lists the files and what Garmin Connect gives without a file: a row per
+# daily summary (garmin_days) and per weigh-in (garmin_weights). All come from this union (`x`),
+# so sorting, filters and paging cover them.
 IMPORT_ITEMS_SQL = """
     SELECT 'file' AS kind, f.id, f.person_id, COALESCE(f.source_rel, f.rel_path) AS rel_path,
            f.rel_path LIKE '@uploads/%' AS archived, f.zip_member, f.size, f.status,
@@ -172,6 +202,17 @@ IMPORT_ITEMS_SQL = """
                || 'pulse ox spo2 calories intensity',
            g.day
     FROM garmin_days g
+    UNION ALL
+    SELECT 'weight', NULL, w.person_id, 'Garmin Connect', 0, NULL, NULL, 'imported',
+           NULL, NULL, NULL, NULL, w.fetched_at, NULL,
+           0, w.fetched_at, NULL, NULL, w.ts, NULL,
+           NULL, NULL, NULL, NULL,
+           NULL, json_object('weight', w.weight, 'fat_pct', w.fat_pct),
+           'Garmin Connect weigh-in ' || w.ts,
+           'weigh-in',
+           'weigh-in weight body fat',
+           w.ts
+    FROM garmin_weights w
 """
 # Columns of IMPORT_ITEMS_SQL only used to sort and filter (not sent).
 INTERNAL_ITEM_KEYS = {"summary", "file_key", "content_key", "content_text", "recorded_key"}
@@ -246,6 +287,19 @@ def years_of(q) -> list[str]:
     if any(not re.fullmatch(r"\d{4}", v) for v in raw):
         raise HTTPException(400, "years must be a comma list of years (YYYY)")
     return raw
+
+
+def days_in_time(q, days: dict) -> dict:
+    """The values by local day (daily data) that the shared time filter (activity_filters)
+    covers: all of from / to, last and years."""
+    lo = max(filter(None, [q.get("from"), last_since(q.get("last"))]), default="")
+    hi = q.get("to") or "9999-12-31"
+    years = set(years_of(q))
+    if q.get("year"):
+        years = {q["year"]} if not years else years & {q["year"]}
+        if not years:
+            return {}
+    return {d: v for d, v in days.items() if lo <= d <= hi and (not years or d[:4] in years)}
 
 
 def activity_filters(q, alias: str = "a", person: bool = True) -> tuple[list[str], list]:
@@ -362,9 +416,14 @@ STREAM_CHANNELS = (
 )
 
 
-def create_app(db_path: str | Path) -> Starlette:
+def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
+    """`mcp_port`: a second port the server listens on, which serves only the MCP."""
     db_path = str(db_path)
     db.connect(db_path).close()  # apply migrations once
+    try:
+        backup.recover(db_path)  # a restore interrupted by a power cut is undone
+    except Exception:  # noqa: BLE001 - the server starts anyway; tried again next time
+        log.exception("Undoing an interrupted restore failed")
     job = jobs.ImportJob(db_path)
     sched = scheduler.Scheduler(db_path, job)
     tiles = basemap.TileCache(Path(db_path).parent / "tilecache")
@@ -521,6 +580,7 @@ def create_app(db_path: str | Path) -> Starlette:
                     "default_hr_rest": analysis.DEFAULT_HR_REST,
                     "hr_max_range": [100, 230],
                     "stale_days": analysis.STALE_DAYS,
+                    "power_min_share": analysis.POWER_MIN_SHARE,
                     "ftp_groups": list(analysis.FTP_GROUPS),
                 },
                 # the small charts of Activities › Charts (Manual › Activity charts)
@@ -936,7 +996,9 @@ def create_app(db_path: str | Path) -> Starlette:
 
     # ---- activities ------------------------------------------------------------------
 
-    async def activities(request: Request):
+    # `def`, not `async def`: the equipment filter may wait for Home Assistant, so this runs
+    # in a worker thread and other requests go on
+    def activities(request: Request):
         q = request.query_params
         where, params = activity_filters(q, "")
         if q.get("group"):
@@ -1014,7 +1076,7 @@ def create_app(db_path: str | Path) -> Starlette:
                 }
             )
 
-    async def activity(request: Request):
+    def activity(request: Request):  # in a worker thread, like `activities`
         aid = request.path_params["id"]
         with closing(conn()) as c:
             row = _activity_or_404(c, aid)
@@ -1163,10 +1225,10 @@ def create_app(db_path: str | Path) -> Starlette:
             return JSONResponse({"error": str(exc)}, status_code=503)
         return JSONResponse(result)
 
-    index_html = _versioned_index()  # once per start: the files change only with an update
-
     async def app_index(request: Request):
-        return Response(index_html, media_type="text/html", headers={"Cache-Control": "no-store"})
+        return Response(
+            _versioned_index(), media_type="text/html", headers={"Cache-Control": "no-store"}
+        )
 
     # Settings › Log: the app log (applog), newest first.
     async def app_log(request: Request):
@@ -1314,14 +1376,7 @@ def create_app(db_path: str | Path) -> Starlette:
         with closing(conn()) as c:
             a = _activity_or_404(c, aid)
             root = db.get_setting(c, "root")
-            local = datetime.strptime(a["start_time_utc"][:19], "%Y-%m-%dT%H:%M:%S") + timedelta(
-                seconds=a["utc_offset_s"] or 0
-            )
-            t = sports.TYPES.get(a["activity_type"])
-            label = a["name"] or (t.en if t else "Activity")
-            plain = unicodedata.normalize("NFKD", label.replace("ł", "l").replace("Ł", "L"))
-            plain = plain.encode("ascii", "ignore").decode()
-            base = re.sub(r"[^A-Za-z0-9._-]+", "-", f"{local:%Y-%m-%d}-{plain}").strip("-")[:80]
+            label, base = export.activity_name(a), export.file_base(a)
             if kind == "gpx":
                 text = export.gpx_text(c, a, label)
                 if text is None:
@@ -1369,6 +1424,12 @@ def create_app(db_path: str | Path) -> Starlette:
             data = {k: [v[i] for i in idx] for k, v in data.items()}
             length = max_points
         return JSONResponse({"length": length, "streams": data})
+
+    # Only the sport, asked before the page: the loader shows the matching figure while it loads.
+    async def activity_sport(request: Request):
+        with closing(conn()) as c:
+            row = _activity_or_404(c, request.path_params["id"])
+        return JSONResponse({"activity_type": row["activity_type"], "category": row["category"]})
 
     async def activity_track(request: Request):
         aid = request.path_params["id"]
@@ -1740,10 +1801,13 @@ def create_app(db_path: str | Path) -> Starlette:
         # first days of a shown range have it too).
         for i, d in enumerate(series):
             d["ramp"] = round(d["ctl"] - series[max(0, i - 7)]["ctl"], 1)
+        # fitness and fatigue run over the whole history; only the chosen days are sent
         shown = [
             d
             for d in series
-            if (not since or d["date"] >= since) and (not until or d["date"] <= until)
+            if (not since or d["date"] >= since)
+            and (not until or d["date"] <= until)
+            and (not years or d["date"][:4] in years)
         ]
         # VO2 max on every shown day: the latest estimate up to that day (it stands until the
         # next activity), None before the first one
@@ -1938,7 +2002,8 @@ def create_app(db_path: str | Path) -> Starlette:
             if q.get("steps"):
                 fmt = {"year": "%Y", "month": "%Y-%m", "week": "%Y-W%W"}[q.get("by", "year")]
                 per: dict[str, int] = {}
-                for d, v in analysis.daily_values(c, pid, "0000-01-01", "9999-12-31").items():
+                days = analysis.daily_values(c, pid, "0000-01-01", "9999-12-31")
+                for d, v in days_in_time(q, days).items():
                     if v["steps"]:
                         key = date.fromisoformat(d).strftime(fmt)
                         per[key] = per.get(key, 0) + v["steps"]
@@ -1975,7 +2040,7 @@ def create_app(db_path: str | Path) -> Starlette:
             steps = None
             if q.get("steps_from") and q.get("steps_to"):
                 days = analysis.daily_values(c, pid, q["steps_from"], q["steps_to"])
-                steps = sum(v["steps"] or 0 for v in days.values())
+                steps = sum(v["steps"] or 0 for v in days_in_time(q, days).values())
         items = []
         for r in rows:
             w = json.loads(r["weather"]) if r["weather"] else None
@@ -2028,7 +2093,11 @@ def create_app(db_path: str | Path) -> Starlette:
         return JSONResponse(await run_in_threadpool(work))
 
     async def equipment_sensors(request: Request):
-        found = await run_in_threadpool(equipment.sensors)
+        def work():
+            with closing(conn()) as c:
+                return equipment.sensors(c)
+
+        found = await run_in_threadpool(work)
         return JSONResponse({"addon": homeassistant.available(), "sensors": found})
 
     # Statistics › Records: per sport (run, ride) and best effort (kind, key, v) the 3 best of
@@ -2870,6 +2939,16 @@ def create_app(db_path: str | Path) -> Starlette:
         backup.write_progress(db_path, kind, **before)
         return False
 
+    async def storage_usage(request: Request):
+        """Settings › General › Storage (storage.py)."""
+
+        def collect():
+            with closing(conn()) as c:
+                root = db.get_setting(c, "root")
+            return storage.usage(db_path, root)
+
+        return JSONResponse(await run_in_threadpool(collect))
+
     async def backup_status(request: Request):
         def collect():
             return {
@@ -2999,6 +3078,8 @@ def create_app(db_path: str | Path) -> Starlette:
             item = {k: r[k] for k in r.keys() if k not in INTERNAL_ITEM_KEYS}
             if r["kind"] == "day":
                 item["day_contents"] = garmin.day_contents(json.loads(r["summary"] or "{}"))
+            elif r["kind"] == "weight":
+                item["weigh_in"] = json.loads(r["summary"])
             items.append(item)
         return JSONResponse({"total": total, "items": items})
 
@@ -3055,6 +3136,7 @@ def create_app(db_path: str | Path) -> Starlette:
         Route("/api/activities/{id:int}", activity_update, methods=["PATCH"]),
         Route("/api/activities/{id:int}", activity_delete, methods=["DELETE"]),
         Route("/api/activities/{id:int}/streams", activity_streams),
+        Route("/api/activities/{id:int}/sport", activity_sport),
         Route("/api/activities/{id:int}/records", activity_records),
         Route("/api/activities/{id:int}/surface", activity_surface),
         Route("/api/activities/{id:int}/intervals", activity_intervals),
@@ -3121,6 +3203,7 @@ def create_app(db_path: str | Path) -> Starlette:
         Route("/api/garmin/{id}", garmin_account_set, methods=["PUT"]),
         Route("/api/garmin/{id}", garmin_account_delete, methods=["DELETE"]),
         Route("/api/garmin/{id}/test", garmin_account_test, methods=["POST"]),
+        Route("/api/storage", storage_usage),
         Route("/api/backup", backup_status),
         Route("/api/export", export_start, methods=["POST"]),
         Route("/api/export/{name}", export_download),
@@ -3133,9 +3216,10 @@ def create_app(db_path: str | Path) -> Starlette:
         Route("/api/import/files/{id:int}", import_file_forget, methods=["DELETE"]),
         Route("/api/import/files/{id:int}/dismiss", import_file_dismiss, methods=["POST"]),
         Route("/api/import/files/{id:int}/retry", import_file_retry, methods=["POST"]),
+        *mcp_web.routes(db_path, mcp_port),
         Route("/", app_index),
         Route("/index.html", app_index),
-        Mount("/", _RevalidatedStatic(directory=STATIC_DIR, html=True), name="static"),
+        Mount("/", _CachedStatic(directory=STATIC_DIR, html=True), name="static"),
     ]
 
     # Road surface for all activities in the background (setting surface_mode = "background"),
@@ -3336,6 +3420,9 @@ def create_app(db_path: str | Path) -> Starlette:
     if pw := auth.password():
         data_dir = Path(db_path).resolve().parent
         middleware.insert(0, Middleware(auth.PasswordMiddleware, pw=pw, data_dir=data_dir))
+    # The extra port of the MCP (Settings > MCP) serves nothing else.
+    if mcp_port:
+        middleware.insert(0, Middleware(mcp_web.PortGuard, port=mcp_port))
     app = Starlette(
         routes=routes,
         exception_handlers={HTTPException: http_error},

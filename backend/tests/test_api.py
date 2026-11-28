@@ -37,6 +37,41 @@ def test_info_types_persons(setup):
     assert persons[0]["id"] == "alice" and persons[0]["activities"] == 0
 
 
+def test_storage(setup):
+    client, root, db_path = setup
+    data = db_path.parent
+    (data / "uploads" / "alice").mkdir(parents=True)
+    (data / "uploads" / "alice" / "a.fit").write_bytes(b"x" * 300)
+    (data / "tilecache" / "hot").mkdir(parents=True)
+    (data / "tilecache" / "hot" / "1.png").write_bytes(b"x" * 20)
+    (data / "note.log").write_bytes(b"x" * 5)
+    found = client.get("/api/storage").json()
+    items = {x["key"]: x for x in found["items"]}
+    # no exports yet: left out; the watched folder (inside the data folder here) not counted twice
+    assert set(items) == {"database", "uploads", "tiles", "other"}
+    assert (items["uploads"]["files"], items["uploads"]["bytes"]) == (1, 300)
+    assert items["uploads"]["path"].endswith("uploads")
+    assert items["database"]["files"] >= 1 and items["database"]["bytes"] > 0
+    assert items["other"]["bytes"] >= 5
+    assert found["files"] == sum(x["files"] for x in found["items"])
+    assert found["bytes"] == sum(x["bytes"] for x in found["items"])
+
+
+def test_storage_counts_a_watched_folder(tmp_path):
+    from trailbook import storage
+
+    data, root = tmp_path / "data", tmp_path / "watched"
+    (root / "ann").mkdir(parents=True)
+    (root / "ann" / "a.fit").write_bytes(b"x" * 10)
+    data.mkdir()
+    (data / "t.db").write_bytes(b"x" * 4)
+    found = storage.usage(data / "t.db", str(root))
+    assert [(x["key"], x["files"], x["bytes"]) for x in found["items"]] == [
+        ("database", 1, 4),
+        ("folder", 1, 10),
+    ]
+
+
 def test_person_label_update(setup):
     client, _, _ = setup
     r = client.patch("/api/persons/alice", json={"label": "Alice"})
@@ -76,6 +111,7 @@ def test_unknown_activity(setup):
     client, _, _ = setup
     assert client.get("/api/activities/999").status_code == 404
     assert client.get("/api/activities/999/streams").status_code == 404
+    assert client.get("/api/activities/999/sport").status_code == 404
 
 
 @pytest.mark.samples
@@ -213,7 +249,17 @@ def test_index_versions_its_files(setup):
     client, _, _ = setup
     r = client.get("/")
     assert r.headers["cache-control"] == "no-store"
-    assert re.search(r'src="preview\.js\?v=[0-9a-f]{10}"', r.text)
-    assert re.search(r'href="preview\.css\?v=[0-9a-f]{10}"', r.text)
+    assert re.search(r'src="preview\.js\?v=[0-9a-f]{12}"', r.text)
+    assert re.search(r'href="preview\.css\?v=[0-9a-f]{12}"', r.text)
     assert client.get("/index.html").text == r.text
     assert client.get("/preview.js?v=abc").status_code == 200  # the query does not matter
+    # the map library is loaded later, by the address named here
+    assert re.search(r'rel="map-script" href="vendor/maplibre-gl\.js\?v=[0-9a-f]{12}"', r.text)
+    # a file asked for by its current address is kept for good, any other is re-checked
+    current = re.search(r'src="(preview\.js\?v=[0-9a-f]{12})"', r.text)[1]
+    kept = client.get("/" + current)
+    assert kept.headers["cache-control"] == "public, max-age=31536000, immutable"
+    again = client.get("/" + current, headers={"If-None-Match": kept.headers["etag"]})
+    assert again.status_code == 304 and "immutable" in again.headers["cache-control"]
+    for old in ("/preview.js?v=abc", "/preview.js"):
+        assert client.get(old).headers["cache-control"] == "no-cache"

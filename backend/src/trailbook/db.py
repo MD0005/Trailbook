@@ -716,6 +716,118 @@ MIGRATIONS: list[str] = [
     ) WITHOUT ROWID;
     CREATE INDEX together_cache_b ON together_cache(b_id);
     """,
+    # v49 — Gear › Equipment (equipment.py): what Home Assistant gave of the distance sensors,
+    # kept so nothing is lost while it gives nothing: the last state with a value of each, its
+    # daily statistics, and when those were last asked for (`full_at`: the whole history).
+    """
+    CREATE TABLE equipment_states (
+        entity      TEXT PRIMARY KEY,
+        data        TEXT NOT NULL,           -- JSON: Home Assistant's state and attributes
+        fetched_at  TEXT NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE equipment_days (
+        entity      TEXT NOT NULL,
+        day         TEXT NOT NULL,
+        state_km    REAL,                    -- the sensor at the end of the day
+        change_km   REAL,                    -- the day's growth as Home Assistant counts it
+        PRIMARY KEY (entity, day)
+    ) WITHOUT ROWID;
+    CREATE TABLE equipment_sync (
+        entity      TEXT PRIMARY KEY,
+        asked_at    TEXT NOT NULL,
+        full_at     TEXT
+    ) WITHOUT ROWID;
+    """,
+    # v50 — `garmin_activities.trailbook_id` references the activity (NULL once it is deleted:
+    # SQLite gives the id to a later activity, which then showed the old Garmin data). Links
+    # that point at another activity are cleared and the titles they gave taken back, matched
+    # rows are linked again by their start. Indexes for the lookups by activity and by file.
+    # Planned workouts: `rev` counts the changes and `sending` marks a request under way, so a
+    # change made meanwhile is not overwritten by the answer (icu.sync_due).
+    """
+    CREATE INDEX ix_files_activity ON files(activity_id);
+    CREATE INDEX ix_garmin_activities_old ON garmin_activities(trailbook_id);
+    CREATE TABLE garmin_activities_new (
+        person_id    TEXT NOT NULL,
+        activity_id  INTEGER NOT NULL,
+        start_gmt    TEXT,
+        name         TEXT,
+        type_key     TEXT,
+        status       TEXT NOT NULL,             -- downloaded / matched / error
+        file_rel     TEXT,
+        error        TEXT,
+        fetched_at   TEXT NOT NULL,
+        summary      TEXT,
+        trailbook_id INTEGER REFERENCES activities(id) ON DELETE SET NULL,
+        details_at   TEXT,
+        PRIMARY KEY (person_id, activity_id)
+    ) WITHOUT ROWID;
+    INSERT INTO garmin_activities_new
+        (person_id, activity_id, start_gmt, name, type_key, status, file_rel, error,
+         fetched_at, summary, trailbook_id, details_at)
+    SELECT person_id, activity_id, start_gmt, name, type_key, status, file_rel, error,
+           fetched_at, summary, CASE WHEN ok THEN trailbook_id END,
+           CASE WHEN ok OR trailbook_id IS NULL THEN details_at END
+    FROM (SELECT g.*, (
+              EXISTS (SELECT 1 FROM files f
+                      WHERE f.activity_id = g.trailbook_id AND f.rel_path = g.file_rel)
+              OR EXISTS (SELECT 1 FROM activities a
+                         WHERE a.id = g.trailbook_id AND a.person_id = g.person_id
+                           AND ABS(CAST(strftime('%s', a.start_time_utc) AS INTEGER)
+                                   - CAST(strftime('%s', g.start_gmt) AS INTEGER)) <= 120)
+          ) AS ok
+          FROM garmin_activities g);
+    CREATE TABLE v50_retitle (aid INTEGER);
+    INSERT INTO v50_retitle
+    SELECT a.id FROM activities a
+    WHERE a.name_source = 'garmin' AND a.name_overridden = 0 AND EXISTS (
+        SELECT 1 FROM garmin_activities o
+        JOIN garmin_activities_new n
+            ON n.person_id = o.person_id AND n.activity_id = o.activity_id
+        WHERE o.trailbook_id = a.id AND n.trailbook_id IS NULL AND o.name = a.name);
+    UPDATE activities SET name = NULL, name_source = NULL
+    WHERE id IN (SELECT aid FROM v50_retitle);
+    CREATE TABLE v50_unlinked AS
+    SELECT person_id, activity_id FROM garmin_activities_new
+    WHERE trailbook_id IS NULL AND status = 'matched';
+    DROP TABLE garmin_activities;
+    ALTER TABLE garmin_activities_new RENAME TO garmin_activities;
+    CREATE INDEX ix_garmin_activities_local ON garmin_activities(trailbook_id);
+    CREATE INDEX ix_garmin_activities_file ON garmin_activities(file_rel, person_id);
+    UPDATE garmin_activities SET details_at = NULL, trailbook_id = (
+        SELECT a.id FROM activities a
+        WHERE a.person_id = garmin_activities.person_id
+          AND NOT (a.fit_uid LIKE 'gpx:%' OR a.fit_uid LIKE 'tcx:%'
+                   OR a.fit_uid LIKE 'strava:%')
+          AND a.start_time_utc BETWEEN
+              strftime('%Y-%m-%dT%H:%M:%SZ', garmin_activities.start_gmt, '-120 seconds')
+              AND strftime('%Y-%m-%dT%H:%M:%SZ', garmin_activities.start_gmt, '+120 seconds')
+        ORDER BY a.start_time_utc, a.id LIMIT 1)
+    WHERE trailbook_id IS NULL AND status = 'matched';
+    INSERT INTO v50_retitle
+    SELECT g.trailbook_id FROM v50_unlinked u
+    JOIN garmin_activities g
+        ON g.person_id = u.person_id AND g.activity_id = u.activity_id
+    WHERE g.trailbook_id IS NOT NULL;
+    WITH titles (aid, name, gid) AS (
+        SELECT trailbook_id, name, activity_id FROM garmin_activities
+        WHERE trailbook_id IS NOT NULL AND name != ''
+        UNION ALL
+        SELECT f.activity_id, g.name, g.activity_id FROM files f
+        JOIN garmin_activities g ON g.file_rel = f.rel_path AND g.person_id = f.person_id
+        WHERE f.activity_id IS NOT NULL AND g.name != ''
+    ),
+    chosen AS (SELECT aid, name, MIN(gid) AS gid FROM titles GROUP BY aid)
+    UPDATE activities SET name = chosen.name, name_source = 'garmin'
+    FROM chosen
+    WHERE activities.id = chosen.aid AND activities.name IS NULL
+      AND activities.name_overridden = 0
+      AND activities.id IN (SELECT aid FROM v50_retitle);
+    DROP TABLE v50_retitle;
+    DROP TABLE v50_unlinked;
+    ALTER TABLE planned_workouts ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE planned_workouts ADD COLUMN sending INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

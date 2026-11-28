@@ -37,8 +37,10 @@ from . import countries, streams
 # v7: top speed (rides), distance within a time (Cooper 12 min, the hour), biggest climb and
 # steepest 1 km (runs and rides); v8: time in heart rate / power zones from the streams when
 # the file has none (virtual rides), with borrowed zone limits; the country of the route;
-# v9: top speed also from smart recording (samples up to 12 s apart)
-ANALYSIS_VERSION = 9
+# v9: top speed also from smart recording (samples up to 12 s apart); v10: heart rate load
+# counts the timer time without heart rate samples, the power method needs power for most of the
+# activity, best stretches may also end on a sample
+ANALYSIS_VERSION = 10
 
 # Best efforts (SPEC §7.5). Pace: metres → best time in s. Power / HR: seconds → best mean.
 # Ride: kilometres → best time in s (kind "ride"). Efforts also keep where they happened
@@ -95,6 +97,9 @@ SPEED_TRACK_SHARE = 0.10  # the window's distance and the track's length agree w
 SPEED_PAD_S = 5  # seconds next to a doubtful one are not trusted either
 SPEED_STEP_S = 12  # samples further apart: no speed for that stretch (smart recording: 1-10 s)
 MAX_GAP_S = 10  # longer gaps in a stream break a window (pause, lost signal)
+# The load comes from power only when power covers this share of the timer time (a meter that
+# dropped out would count as 0 W); else the next method, power again only when there is none
+POWER_MIN_SHARE = 0.75
 
 DEFAULT_HR_REST = 60
 LTHR_SHARE_OF_MAX = 0.9
@@ -296,14 +301,15 @@ def best_time_for_distance(time: list, distance: list, metres: float) -> float |
 def best_time_for_distance_at(
     time: list, distance: list, metres: float
 ) -> tuple[float, float] | None:
-    """Like `best_time_for_distance`, with the time the best stretch starts: (s, start)."""
+    """Like `best_time_for_distance`, with the time the best stretch starts: (s, start). The
+    stretch starts or ends on a sample, its other end interpolated between two."""
     pts = [(t, d) for t, d in zip(time, distance, strict=False) if t is not None and d is not None]
     if len(pts) < 2 or pts[-1][1] - pts[0][1] < metres:
         return None
     best = None
     start = 0.0
     j = 0
-    for i in range(len(pts)):
+    for i in range(len(pts)):  # from a sample on
         while j < len(pts) and pts[j][1] - pts[i][1] < metres:
             j += 1
         if j >= len(pts):
@@ -316,6 +322,19 @@ def best_time_for_distance_at(
         elapsed = (t0 + frac * (t1 - t0)) - pts[i][0]
         if elapsed > 0 and (best is None or elapsed < best):
             best, start = elapsed, pts[i][0]
+    i = 0
+    for t_end, d_end in pts:  # up to a sample
+        need = d_end - metres
+        if need < pts[0][1]:
+            continue
+        while i + 1 < len(pts) and pts[i + 1][1] <= need:  # the last moment still at `need`
+            i += 1
+        t0, d0 = pts[i]
+        t1, d1 = pts[i + 1]
+        t_start = t0 + (need - d0) / (d1 - d0) * (t1 - t0) if d1 > d0 else t0
+        elapsed = t_end - t_start
+        if elapsed > 0 and (best is None or elapsed < best):
+            best, start = elapsed, t_start
     return (best, start) if best is not None else None
 
 
@@ -425,8 +444,8 @@ def top_speed_at(
 
 
 def best_distance_in_at(time: list, distance: list, seconds: float) -> tuple[float, float] | None:
-    """Longest distance (m) covered within `seconds` (two pointers over the distance stream,
-    the end interpolated): (metres, start time)."""
+    """Longest distance (m) covered within `seconds` (two pointers over the distance stream;
+    the stretch starts or ends on a sample, its other end interpolated): (metres, start time)."""
     pts = [(t, d) for t, d in zip(time, distance, strict=False) if t is not None and d is not None]
     if len(pts) < 2 or pts[-1][0] - pts[0][0] < seconds:
         return None
@@ -445,6 +464,19 @@ def best_distance_in_at(time: list, distance: list, seconds: float) -> tuple[flo
         metres = d0 + frac * (d1 - d0) - pts[i][1]
         if best is None or metres > best:
             best, start = metres, pts[i][0]
+    i = 0
+    for t_end, d_end in pts:  # up to a sample
+        start_t = t_end - seconds
+        if start_t < pts[0][0]:
+            continue
+        while i + 1 < len(pts) and pts[i + 1][0] <= start_t:
+            i += 1
+        t0, d0 = pts[i]
+        t1, d1 = pts[i + 1]
+        frac = 0.0 if t1 == t0 else (start_t - t0) / (t1 - t0)
+        metres = d_end - (d0 + frac * (d1 - d0))
+        if best is None or metres > best:
+            best, start = metres, start_t
     return (best, start) if best else None
 
 
@@ -584,21 +616,35 @@ def _trimp_weight(hrr: float) -> float:
     return hrr * 0.64 * math.exp(1.92 * hrr)
 
 
-def hr_tss(hr_1hz: list[float | None], th: Thresholds) -> float | None:
-    """TRIMP normalised so one hour at threshold HR = 100."""
+def hr_tss(
+    hr_1hz: list[float | None],
+    th: Thresholds,
+    seconds: float = 0,
+    avg_hr: float | None = None,
+) -> float | None:
+    """TRIMP normalised so one hour at threshold HR = 100. `seconds` (the timer time) longer
+    than the samples cover: the rest counts at `avg_hr` (the watch's average; without it the
+    average of the samples)."""
     if not th.hr_max or not th.lthr or th.hr_rest is None or th.hr_max <= th.hr_rest:
         return None
     span = th.hr_max - th.hr_rest
+
+    def weight(v: float) -> float:
+        return _trimp_weight(min(1.0, max(0.0, (v - th.hr_rest) / span)))
+
     trimp = 0.0
+    total = 0.0
     samples = 0
     for v in hr_1hz:
         if v is None:
             continue
-        hrr = min(1.0, max(0.0, (v - th.hr_rest) / span))
-        trimp += _trimp_weight(hrr) / 60.0
+        trimp += weight(v) / 60.0
+        total += v
         samples += 1
     if samples < 60:
         return None
+    if seconds > samples:
+        trimp += weight(avg_hr or total / samples) * (seconds - samples) / 60.0
     ref = 60.0 * _trimp_weight(min(1.0, (th.lthr - th.hr_rest) / span))
     return trimp / ref * 100.0 if ref > 0 else None
 
@@ -691,10 +737,13 @@ def analyse(activity: sqlite3.Row, ch: dict[str, list], th: Thresholds) -> Analy
             if r is not None:
                 efforts.append(("speed", s, round(r[0], 2), r[1] - int(t0), r[1] - int(t0) + s))
 
+    def power_load(watts: float) -> float:
+        return duration * watts * (watts / th.ftp) / (th.ftp * 3600) * 100
+
     load = method = None
-    if np_power and th.ftp and duration:
-        intensity = np_power / th.ftp
-        load, method = duration * np_power * intensity / (th.ftp * 3600) * 100, "power"
+    measured = sum(v is not None for v in power)
+    if np_power and th.ftp and duration and measured >= POWER_MIN_SHARE * duration:
+        load, method = power_load(np_power), "power"
     elif (
         group in RUN_GROUPS
         and th.threshold_pace
@@ -705,11 +754,17 @@ def analyse(activity: sqlite3.Row, ch: dict[str, list], th: Thresholds) -> Analy
         intensity = activity["avg_speed"] / (1000.0 / th.threshold_pace)
         load, method = duration / 3600 * intensity**2 * 100, "pace"
     if load is None:
-        v = hr_tss(hr, th) if hr else None
+        v = hr_tss(hr, th, duration, activity["avg_hr"]) if hr else None
         if v is None and activity["avg_hr"]:
             v = hr_tss_from_average(activity["avg_hr"], duration, th)
         if v is not None:
             load, method = v, "hr"
+    if load is None and th.ftp and duration:
+        # power for only a part of the activity and nothing else: the time without it counts
+        # like the measured part
+        part = normalized_power([v for v in power if v is not None])
+        if part:
+            load, method = power_load(part), "power"
     return Analysis(
         load=round(load, 1) if load is not None else None,
         method=method,
