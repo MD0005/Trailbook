@@ -718,7 +718,8 @@ def analyze_event_response(ctx: Ctx, args: dict) -> dict:
         "outcomes": results,
         "example_columns": ["event_day", "value", "activity_ids"],
         "caution": "An observed difference, not a proven effect: the days may differ in other "
-        "ways. Under 10 events is weak evidence. Sleep and HRV are not available yet.",
+        "ways. Under 10 events is weak evidence. Night metrics are on the day of waking: the night "
+        "after an event day is from_day 1.",
     }  # fmt: skip
 
 

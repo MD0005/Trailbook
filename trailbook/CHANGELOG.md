@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.33
+
+### Added
+- MCP: the assistant reads the sleep, HRV and Body Battery of every night (from Garmin Connect),
+  night by night and in trends, goals and comparisons.
+
+### Changed
+- The cards of a night page fill the whole width, whatever the watch measured.
+- Body Battery is blue everywhere and has its own icon.
+- Settings › MCP in Home Assistant: the note about the closed port is bold, and MCP switches on
+  only after you confirm it with OK.
+
+### Fixed
+- On a phone you can switch the person again: the list opens inside the menu.
+
 ## 0.1.32
 
 ### Added

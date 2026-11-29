@@ -341,12 +341,17 @@ equally); hovering one marks its point. A pinned value shows every series of the
   fades, no shading behind); a pill marks its night, stage or line, a click keeps it.
 - **One colour per part** of the score, wherever it shows: duration teal (every length of sleep:
   pills, list, night tiles), deep dark blue, light blue, REM violet, awake / awakenings amber,
-  restlessness green, stress red.
+  restlessness green, stress red. Body Battery is blue everywhere (`BB_COLOR`, `--m-battery`):
+  activity chart, night chart and battery, icons.
 - **Night page**: three standard charts (heart rate, HRV columns, Body Battery), each beside its
   card (250 px), over one clock (`kind: "clock"`, one `xRange`), one side column, the crosshair
   carried between them. Pills of values on the curve top down by value (`slLevels`), shares last.
   The Body Battery card's values hover the chart's pills. Body Battery gets a point at the first
   and last minute of the night, between the readings on both sides.
+- **Night card grid** (`slArrange`, 24 columns, no empty place): score 6, time 6, need 4,
+  bedtime 8; stages 12, stress, respiration, Pulse Ox 4 each. Without one of the last three the
+  stages take 16 − 4 × the cards left and bedtime spans both rows; a missing card of the first
+  row widens its neighbours. Narrower than 1200 px: halves and thirds, below 700 px one column.
 - **Night cards**: SVG drawn in the card's own size where it fills it (bedtime cloud, range
   charts; redrawn by a `ResizeObserver`). Orange marks this night among others (time, stress);
   linking by `data-part` and `data-night` (`slLinks`).

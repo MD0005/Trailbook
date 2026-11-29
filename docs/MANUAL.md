@@ -938,8 +938,12 @@ Settings › MCP. The numbers are the app's own (load, fitness, best efforts, su
 planned estimates); these are worked out only here. Nothing is saved.
 
 - **Days:** the activity's local day; Garmin Connect daily values by Garmin's calendar day;
-  weigh-ins by UTC day. A day without a value is missing, not zero; training totals count 0 on
-  days without an activity from the first activity on.
+  weigh-ins by UTC day; a night (sleep, HRV, Body Battery at wake-up) by the day of waking up,
+  so the night after a training day is the next day. A day without a value is missing, not zero;
+  training totals count 0 on days without an activity from the first activity on.
+- **Night values:** Garmin Connect's, hours for lengths. Sleep balance = time asleep − sleep
+  need. Bedtime and wake-up = hours from the midnight of the waking day (−0,5 = 23:30,
+  7,5 = 07:30), so their average works across midnight.
 - **Buckets:** week = from Monday. Value = total (training), last day (fitness, fatigue,
   form) or mean of the measured days. A daily or weekly series over 400 rows becomes coarser.
 - **Trend:** least squares slope per week; needs ≥ 8 values over ≥ 14 days.

@@ -87,15 +87,20 @@ def night(day: str, item: dict) -> dict | None:
     return out
 
 
-def _rows(conn: sqlite3.Connection, person_id: str, start: str, end: str):
-    """(night, Garmin's summary) of the days start … end, oldest first."""
+def records(conn: sqlite3.Connection, person_id: str, kind: str, start: str, end: str):
+    """(day, Garmin's answer) of one kind (garminsleep.KINDS), days start … end, oldest first."""
     rows = conn.execute(
         """SELECT day, data FROM garmin_sleep
-           WHERE person_id = ? AND kind = 'sleep' AND day BETWEEN ? AND ? ORDER BY day""",
-        (person_id, start, end),
+           WHERE person_id = ? AND kind = ? AND day BETWEEN ? AND ? ORDER BY day""",
+        (person_id, kind, start, end),
     )
     for day, blob in rows:
-        item = garminsleep.decode(blob)
+        yield day, garminsleep.decode(blob)
+
+
+def _rows(conn: sqlite3.Connection, person_id: str, start: str, end: str):
+    """(night, Garmin's summary) of the days start … end, oldest first."""
+    for day, item in records(conn, person_id, "sleep", start, end):
         if found := night(day, item):
             yield found, item
 
@@ -175,9 +180,12 @@ def _utc_ms(text: str) -> float:
     return datetime.fromisoformat(text).replace(tzinfo=UTC).timestamp() * 1000
 
 
-def detail(conn: sqlite3.Connection, person_id: str, day: str) -> dict | None:
+def detail(
+    conn: sqlite3.Connection, person_id: str, day: str, neighbours: int = AROUND
+) -> dict | None:
     """Everything of one night: its summary, the curves over it (heart rate, HRV, Body
-    Battery), HRV against the baseline, Body Battery gained, and the nights around it."""
+    Battery), HRV against the baseline, Body Battery gained, and up to `neighbours` nights
+    before and after it."""
     item = _record(conn, person_id, day, "sleep")
     head = night(day, item) if item else None
     if head is None:
@@ -208,11 +216,11 @@ def detail(conn: sqlite3.Connection, person_id: str, day: str) -> dict | None:
     resting = _num(_record(conn, person_id, day, "heart_rate").get("restingHeartRate"))
     around = list(_rows(
         conn, person_id,
-        (date.fromisoformat(day) - timedelta(days=AROUND * 2)).isoformat(),
-        (date.fromisoformat(day) + timedelta(days=AROUND * 2)).isoformat(),
+        (date.fromisoformat(day) - timedelta(days=neighbours * 2)).isoformat(),
+        (date.fromisoformat(day) + timedelta(days=neighbours * 2)).isoformat(),
     ))  # fmt: skip
-    before = [x for x in around if x[0]["day"] < day][-AROUND:]
-    after = [x for x in around if x[0]["day"] > day][:AROUND]
+    before = [x for x in around if x[0]["day"] < day][::-1][:neighbours][::-1]
+    after = [x for x in around if x[0]["day"] > day][:neighbours]
     keys = (
         "day", "start", "end", "score", "parts", "sleep", "stress", "hr", "resp", "resp_low",
         "resp_high", "spo2", "spo2_low", "spo2_high",

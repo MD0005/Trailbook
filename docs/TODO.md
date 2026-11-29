@@ -6,20 +6,18 @@ then extend the MCP (SPEC §12e) with it.
 ## Data not imported yet
 
 Sleep, HRV, Body Battery, heart rate and Pulse Ox from Garmin Connect are stored
-(`garmin_sleep`) and shown on the sleep pages; no MCP tool reads them yet. Sleep FIT files of
-older exports are not read.
+(`garmin_sleep`), shown on the sleep pages and read by the MCP. Sleep FIT files of older exports
+are not read.
 
 The files are kept (`files.status = 'skipped'`), so they can be read later without a new
-download. Until then the MCP lists these metrics as unavailable (`mcp.metrics.UNAVAILABLE`);
+download. The MCP lists metrics not imported at all as unavailable (`mcp.metrics.UNAVAILABLE`);
 `inspect_fit` already decodes the raw files.
 
 - [ ] Review everything skipped: FIT file types `sleep`, `hrv`, `health_snapshot`,
       `skin_temperature`, `respiration`, unnamed types, and unused fields of activity and
       monitoring files; the unused fields of Garmin Connect's daily summary (Body Battery
       charged / drained, stress durations, hydration goal). Reference: `GARMIN-DATA.md`.
-- [ ] Sleep: duration, stages, score. Rule for the day a night belongs to (proposed: the day
-      of waking up), stated in every answer.
-- [ ] HRV: nightly value, baseline, status.
+- [ ] Sleep and HRV from FIT files, for installs without a Garmin Connect key.
 - [ ] Training readiness, skin temperature.
 - [ ] Monitoring files: resting heart rate, heart rate and intensity minutes for installs
       without a Garmin Connect key (today only from the daily summary).
@@ -28,10 +26,8 @@ download. Until then the MCP lists these metrics as unavailable (`mcp.metrics.UN
 
 ## MCP: after the new data
 
-- [ ] `get_daily_context`: the night's sleep and HRV on each row.
-- [ ] `get_health_trends`, `correlate_metrics`, `evaluate_goals`, `analyze_event_response`:
-      the new metrics (e.g. sleep after late intervals, HRV the next day).
-- [ ] `list_people`: the new metrics in `available_metrics` once their import is verified.
+- [ ] `suggest_training`: take sleep and HRV into account (today training load and heart rate
+      only).
 
 ## MCP: limits of the first version
 

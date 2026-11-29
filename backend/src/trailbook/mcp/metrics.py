@@ -8,7 +8,7 @@ import json
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from .. import analysis, wellbeing
+from .. import analysis, nights, wellbeing
 from .common import DAY, Ctx, ToolError, bucket_of, days_of, marks, rounded
 
 
@@ -45,6 +45,29 @@ METRICS: dict[str, Metric] = {
         _m("calories_total", "kcal/day", "Calories burned", "estimate", digits=0),
         _m("calories_active", "kcal/day", "Active calories", "estimate", digits=0),
         _m("hydration_ml", "ml/day", "Logged drinking", "measured", digits=0),
+        _m("sleep_h", "h/night", "Time asleep", "measured", digits=2),
+        _m("sleep_need_h", "h/night", "Sleep Garmin recommended", "estimate", digits=2),
+        _m("sleep_balance_h", "h/night", "Time asleep minus the sleep need", "estimate",
+           digits=2),
+        _m("sleep_score", "0-100", "Garmin's sleep score", "estimate", digits=0),
+        _m("sleep_deep_h", "h/night", "Deep sleep", "estimate", digits=2),
+        _m("sleep_light_h", "h/night", "Light sleep", "estimate", digits=2),
+        _m("sleep_rem_h", "h/night", "REM sleep", "estimate", digits=2),
+        _m("sleep_awake_h", "h/night", "Time awake in the night", "estimate", digits=2),
+        _m("sleep_awakenings", "count", "Awakenings", "estimate"),
+        _m("bedtime_h", "h from midnight", "Time of falling asleep; -0.5 = 23:30", "measured",
+           digits=2),
+        _m("wake_up_h", "h from midnight", "Time of waking up; 7.5 = 07:30", "measured",
+           digits=2),
+        _m("nap_h", "h/day", "Naps", "measured", digits=2),
+        _m("sleep_stress", "0-100", "Average stress during sleep", "measured", digits=0),
+        _m("sleep_hr", "bpm", "Average heart rate during sleep", "measured", digits=0),
+        _m("sleep_respiration", "breaths/min", "Average respiration during sleep", "measured"),
+        _m("sleep_spo2", "%", "Average pulse oximetry during sleep", "measured"),
+        _m("hrv", "ms", "Heart rate variability, average of the night", "measured", digits=0),
+        _m("body_battery_wake", "0-100", "Body Battery at wake-up", "measured", digits=0),
+        _m("body_battery_charged", "points", "Body Battery charged during sleep", "measured",
+           digits=0),
         _m("weight_kg", "kg", "Weight (last weigh-in of the day)", "measured", digits=2),
         _m("body_fat_pct", "%", "Body fat", "estimate"),
         _m("body_water_pct", "%", "Body water", "estimate"),
@@ -76,15 +99,9 @@ METRICS: dict[str, Metric] = {
 
 # Asked for by name, not imported yet (docs/TODO.md).
 UNAVAILABLE = {
-    "sleep": "not imported yet",
-    "hrv": "not imported yet",
     "training_readiness": "not imported yet",
     "skin_temperature": "not imported yet",
 }
-NOTE_UNAVAILABLE = (
-    "Sleep, HRV, training readiness and skin temperature are not read by this Trailbook yet. "
-    "Watch files holding them may still be listed by list_source_files and read by inspect_fit."
-)
 
 # metric -> path in Garmin Connect's daily summary; True = 0 means not measured
 GARMIN = {
@@ -99,6 +116,40 @@ GARMIN = {
     "calories_active": (("calories", "burnedActive"), False),
     "hydration_ml": (("hydration", "consumedInMl"), True),
 }
+
+
+def _hours(seconds):
+    return None if seconds is None else seconds / 3600
+
+
+# metric -> its value of a night (nights.night)
+NIGHT = {
+    "sleep_h": lambda n: _hours(n["sleep"]),
+    "sleep_need_h": lambda n: _hours(n["need"]),
+    "sleep_balance_h": lambda n: (
+        None if n["sleep"] is None or n["need"] is None else _hours(n["sleep"] - n["need"])
+    ),
+    "sleep_score": lambda n: n["score"],
+    "sleep_deep_h": lambda n: _hours(n["deep"]),
+    "sleep_light_h": lambda n: _hours(n["light"]),
+    "sleep_rem_h": lambda n: _hours(n["rem"]),
+    "sleep_awake_h": lambda n: _hours(n["awake"]),
+    "sleep_awakenings": lambda n: n["awakenings"],
+    "bedtime_h": lambda n: _hours(n["start"]),
+    "wake_up_h": lambda n: _hours(n["end"]),
+    "nap_h": lambda n: _hours(n["nap"]),
+    "sleep_stress": lambda n: n["stress"],
+    "sleep_hr": lambda n: n["hr"],
+    "sleep_respiration": lambda n: n["resp"],
+    "sleep_spo2": lambda n: n["spo2"],
+}
+# metric -> (record of garmin_sleep, path in it)
+NIGHT_RECORDS = {
+    "hrv": ("hrv", ("hrvSummary", "lastNightAvg")),
+    "body_battery_wake": ("day", ("bodyBatteryAtWakeTime",)),
+    "body_battery_charged": ("day", ("bodyBatteryDuringSleep",)),
+}
+NIGHTLY = (*NIGHT, *NIGHT_RECORDS)
 DAILY = {"steps": "steps", "floors": "floors", "daily_ascent_m": "ascent_m", "stress": "stress"}
 BODY = {
     "weight_kg": "weight",
@@ -195,6 +246,20 @@ def load(
                     vig = _value(s, ("intensityMinutes", "vigorous"))
                     if mod is not None or vig is not None:
                         out[k][d] = ((mod or 0) + 2 * (vig or 0), "garmin_connect")
+    wanted = [k for k in keys if k in NIGHT]
+    if wanted:
+        for night in nights.nights(c, pid, a, b):
+            for k in wanted:
+                v = NIGHT[k](night)
+                if v is not None:
+                    out[k][night["day"]] = (v, "garmin_connect")
+    for kind in dict.fromkeys(NIGHT_RECORDS[k][0] for k in keys if k in NIGHT_RECORDS):
+        for d, item in nights.records(c, pid, kind, a, b):
+            for k in keys:
+                if k in NIGHT_RECORDS and NIGHT_RECORDS[k][0] == kind:
+                    v = _value(item, NIGHT_RECORDS[k][1])
+                    if v is not None:
+                        out[k][d] = (v, "garmin_connect")
     body = [k for k in keys if k in BODY]
     if body:
         from_files = {

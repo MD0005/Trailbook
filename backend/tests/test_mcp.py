@@ -12,8 +12,9 @@ import subprocess
 import threading
 import time
 import zipfile
+import zlib
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from urllib.parse import unquote
 
 import pytest
@@ -79,6 +80,33 @@ def _activity(c, aid, pid, back, km=10.0, seconds=3000, hr=150, category="run", 
     )
 
 
+def _night(c, pid, back):
+    """A night of Garmin Connect woken from on the day: 23:30 to 07:00."""
+    day = _day(back)
+    zero = datetime.fromisoformat(day).replace(tzinfo=UTC).timestamp() * 1000
+    start, end = zero - 1800_000, zero + 7 * 3600_000
+    sleep = {
+        "sleepStartTimestampLocal": start, "sleepEndTimestampLocal": end,
+        "sleepStartTimestampGMT": start, "sleepEndTimestampGMT": end,
+        "sleepTimeSeconds": 25200, "deepSleepSeconds": 5400, "lightSleepSeconds": 14400,
+        "remSleepSeconds": 5400, "awakeSleepSeconds": 1800, "awakeCount": 1,
+        "sleepNeed": {"actual": 480}, "avgSleepStress": 18, "avgHeartRate": 52,
+        "sleepScores": {"overall": {"value": 60 + back, "qualifierKey": "FAIR"},
+                        "deepPercentage": {"qualifierKey": "GOOD", "value": 21,
+                                           "optimalStart": 16, "optimalEnd": 33}},
+    }  # fmt: skip
+    for kind, item in (
+        ("sleep", sleep),
+        ("hrv", {"hrvSummary": {"lastNightAvg": 40 + back % 5, "status": "BALANCED"}}),
+        ("day", {"bodyBatteryAtWakeTime": 80, "bodyBatteryDuringSleep": 55}),
+        ("heart_rate", {"heartRateValues": [[start + 60_000, 55]], "restingHeartRate": 50}),
+    ):
+        c.execute(
+            "INSERT INTO garmin_sleep VALUES (?, ?, ?, ?, '{}', '2026-01-01T00:00:00Z')",
+            (pid, day, kind, zlib.compress(json.dumps(item).encode())),
+        )
+
+
 def _build(tmp_path):
     path = tmp_path / "t.db"
     with closing(db.connect(path)) as c:
@@ -106,6 +134,8 @@ def _build(tmp_path):
                 " VALUES ('p', ?, ?, '2026-01-01T00:00:00Z')",
                 (f"{_day(back)}T06:00:00Z", 70 + back / 100),
             )
+        for back in range(20, 0, -1):
+            _night(c, "p", back)
         c.execute(
             """INSERT INTO segments (id, name, polyline, point_count, distance_m, start_lat,
                    start_lon, end_lat, end_lon, bbox_min_lat, bbox_min_lon, bbox_max_lat,
@@ -201,7 +231,7 @@ def test_protocol(path):
     assert r["protocolVersion"] == protocol.VERSIONS[0]
     assert _rpc(c, token, "notifications/initialized", rid=None).status_code == 202
     tools = _rpc(c, token, "tools/list").json()["result"]["tools"]
-    assert [t["name"] for t in tools] == list(protocol.ORDER) and len(tools) == 20
+    assert [t["name"] for t in tools] == list(protocol.ORDER) and len(tools) == 21
     assert all(t["annotations"]["readOnlyHint"] for t in tools)
     assert _rpc(c, token, "resources/list").json()["error"]["code"] == -32601
     # a client of the stateless revision falls back on an empty 400
@@ -258,11 +288,13 @@ def test_the_connection_cannot_write(path):
 
 CALLS = [
     ("list_people", {}),
-    ("get_health_trends", {"metrics": ["steps", "resting_hr", "weight_kg", "sleep",
+    ("get_health_trends", {"metrics": ["steps", "resting_hr", "weight_kg", "sleep_h",
         "fitness_ctl", "run_efficiency", "distance_km"], "bucket": "week"}),
     ("get_daily_context", {"group_by": "weekday"}),
     ("get_daily_context", {"group_by": "threshold", "split_metric": "steps",
         "split_value": 7000, "metrics": ["resting_hr", "hrv"]}),
+    ("get_sleep", {"last": "30d", "limit": 5}),
+    ("get_sleep", {"day": _day(2)}),
     ("get_data_coverage", {}),
     ("get_training_summary", {"last": "6m", "detect_periods": True,
         "reference": {"preset": "previous"}}),
@@ -332,13 +364,13 @@ def test_answers_in_detail(path):
     c = _client(path)
     token = _enable(c, ["p", "q"])
     health, _ = _call(c, token, "get_health_trends", person_id="p", last="30d",
-                      bucket="day", metrics=["steps", "stress", "sleep"])  # fmt: skip
+                      bucket="day", metrics=["steps", "stress", "skin_temperature"])  # fmt: skip
     steps = health["metrics"]["steps"]
     assert steps["sources"] == {
         "garmin_connect": {"days": steps["coverage"]["days_with_value"],
                            "first": steps["first_value_day"], "last": steps["last_value_day"]}
     }  # fmt: skip
-    assert health["unavailable"] == {"sleep": "not imported yet"}
+    assert health["unavailable"] == {"skin_temperature": "not imported yet"}
     assert health["metrics"]["stress"]["coverage"]["days_with_value"] == 0  # -1 = not measured
     cover, _ = _call(c, token, "get_data_coverage", person_id="p", last="30d",
                      metrics=["steps", "activities"])  # fmt: skip
@@ -355,6 +387,39 @@ def test_answers_in_detail(path):
     plan, _ = _call(c, token, "get_plan_adherence", planned_id=1)
     assert plan["workouts"][0]["status"] == "likely_match"
     assert plan["workouts"][0]["steps"]["assigned_by"].startswith("one lap per step")
+
+
+def test_sleep(path):
+    c = _client(path)
+    token = _enable(c, ["p", "q"])
+    found, _ = _call(c, token, "get_sleep", person_id="p", last="30d", limit=5)
+    assert found["nights"] == 20 and len(found["rows"]) == 5
+    row = dict(zip(found["columns"], found["rows"][0], strict=True))
+    assert (row["day"], row["bedtime"], row["wake_up"]) == (_day(20), "23:30", "07:00")
+    assert (row["sleep_h"], row["need_h"], row["score"], row["rating"]) == (7, 8, 80, "fair")
+    night, _ = _call(c, token, "get_sleep", person_id="p", day=_day(2))
+    assert night["score_parts"]["deep"] == {
+        "rating": "good", "measured": 21, "unit": "% of sleep", "ideal": [16, 33]
+    }  # fmt: skip
+    assert night["hrv_ms"]["night"] == 42 and night["hrv_ms"]["status"] == "balanced"
+    assert night["body_battery"] == {"at_wake_up": 80, "charged_in_sleep": 55}
+    assert night["curves"]["heart_rate_bpm"] == [["23:31", 55]] and night["resting_hr"] == 50
+    assert (night["previous_night"], night["next_night"]) == (_day(3), _day(1))
+    message, failed = _call(c, token, "get_sleep", person_id="p", day=_day(40))
+    assert failed and "no night" in message
+    none, _ = _call(c, token, "get_sleep", person_id="q")
+    assert none["nights"] == 0
+    health, _ = _call(c, token, "get_health_trends", person_id="p", last="all", bucket="day",
+                      metrics=["sleep_h", "sleep_balance_h", "bedtime_h", "hrv",
+                               "body_battery_wake"])  # fmt: skip
+    values = {k: v["mean_per_day"] for k, v in health["metrics"].items()}
+    assert (values["sleep_h"], values["sleep_balance_h"], values["bedtime_h"]) == (7, -1, -0.5)
+    assert values["body_battery_wake"] == 80
+    assert health["metrics"]["hrv"]["coverage"]["days_with_value"] == 20
+    people, _ = _call(c, token, "list_people")
+    mine = {p["person_id"]: p["available_metrics"] for p in people["people"]}
+    assert mine["p"]["hrv"] == [_day(20), _day(1), 20] and "sleep_h" not in mine["q"]
+    assert "sleep_spo2" not in mine["p"]  # never measured
 
 
 def test_excluded_activities_stay_out_of_totals(path):

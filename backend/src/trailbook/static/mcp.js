@@ -19,18 +19,22 @@ async function settingsMcp(el) {
   let data = await api("mcp");
   PERSONS = await api("persons");
   let shown = false; // the token, hidden on every visit
+  let confirming = false; // Home Assistant app: the port note waits for OK before MCP is on
   const people = realPeople();
   const toggle = (attr, on) => `<button class="badge ${on ? "on" : ""}" ${attr} aria-pressed="${on}">${on ? "On" : "Off"}</button>`;
 
   const paint = () => {
     const url = mcpAddress(data);
+    const portNote = `<p><b>The port is closed at first: enter ${data.port || 8100} in Home Assistant › Apps › Trailbook › Configuration › Network, save and restart the app.</b></p>`;
     const access = `<div class="card">
       <div class="card-head"><h3>MCP <span class="title-note">(read-only access for an AI assistant in your local network)</span></h3>
         <span class="spacer"></span><div class="badges">${toggle("data-mcp-on", data.enabled)}</div></div>
       ${hint("What the assistant reads is sent to its provider, for example Anthropic.")}
     </div>`;
     if (!data.enabled) {
-      el.innerHTML = access;
+      el.innerHTML = access + (confirming
+        ? `<div class="card">${portNote}<div class="badges"><button class="badge" data-mcp-ok>OK</button></div></div>`
+        : "");
       return bind();
     }
     const person = (p) => `<tr><td><span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span></td>
@@ -46,7 +50,7 @@ async function settingsMcp(el) {
         <div class="panel-title">Address</div>
         ${haCopyBox(url)}
         ${url.startsWith("http://") && !url.startsWith("http://127.0.0.1") ? hint("Not encrypted: use it only in a network you trust.") : ""}
-        ${data.addon ? hint(`The port is closed at first: enter <b>${data.port || 8100}</b> in Home Assistant › Apps › Trailbook › Configuration › Network, save and restart the app.`) : ""}
+        ${data.addon ? portNote : ""}
         <div class="panel-title">Token</div>
         <div class="ha-copy"><pre class="ha-yaml" data-mcp-token>${shown ? esc(data.token) : "•".repeat(24)}</pre>
           <button type="button" class="ha-copy-btn" title="Copy" aria-label="Copy" data-mcp-copy>${ICON_COPY}</button></div>
@@ -80,7 +84,18 @@ async function settingsMcp(el) {
 
   const bind = () => {
     bindCopy(el);
-    el.querySelector("[data-mcp-on]").onclick = () => save({ enabled: !data.enabled });
+    el.querySelector("[data-mcp-on]").onclick = () => {
+      if (!data.enabled && data.addon) {
+        confirming = !confirming;
+        return paint();
+      }
+      save({ enabled: !data.enabled });
+    };
+    const ok = el.querySelector("[data-mcp-ok]");
+    if (ok) ok.onclick = () => {
+      confirming = false;
+      save({ enabled: true });
+    };
     el.querySelectorAll("[data-mcp-person]").forEach((b) => b.onclick = () => {
       const id = b.dataset.mcpPerson;
       save({ persons: data.persons.includes(id) ? data.persons.filter((p) => p !== id) : [...data.persons, id] });

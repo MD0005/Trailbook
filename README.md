@@ -310,18 +310,18 @@ network; other clients have not been tried.
 | Browser requests | refused (any request with an `Origin` header) |
 | Limits | an answer up to 90 000 characters, a file up to 40 MB, a download link valid 30 minutes |
 
-The assistant gets 20 tools:
+The assistant gets 21 tools:
 
 | Area | Tools |
 |---|---|
-| People and daily data | `list_people`, `get_data_coverage`, `get_daily_context`, `get_health_trends` |
+| People and daily data | `list_people`, `get_data_coverage`, `get_daily_context`, `get_health_trends`, `get_sleep` |
 | Training | `get_training_summary`, `search_activities`, `get_activity`, `compare_activity_sets`, `get_records`, `get_equipment_usage` |
 | Plan | `get_training_calendar`, `suggest_training`, `get_plan_adherence` |
 | Analysis | `evaluate_goals`, `correlate_metrics`, `analyze_event_response`, `compare_people` |
 | Files | `list_source_files`, `inspect_fit`, `download_activity` |
 
-Sleep, HRV, training readiness and skin temperature are not imported yet. The connection is
-plain HTTP: use it only in a network you trust and do not forward the port on your router.
+Sleep, HRV and Body Battery of the night come from Garmin Connect; training readiness and skin
+temperature are not imported yet. The connection is plain HTTP: use it only in a network you trust and do not forward the port on your router.
 **What the assistant reads is sent to its provider.** How its numbers are worked out:
 [manual](docs/MANUAL.md#mcp-answers-to-an-ai-assistant).
 

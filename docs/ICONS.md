@@ -50,6 +50,7 @@ Tokens live in `preview.css` (`:root` and `[data-theme="dark"]`).
 | Cadence & steps | `--m-cadence` | `#0d9488` teal | `#2dd4bf` | cadence, avg/max_cadence, steps, cycles, crank_revolutions, swim_strokes, wheelchair_pushes |
 | Energy | `--m-energy` | `#db2777` pink | `#f472b6` | calories, active/resting/metabolic/fat_calories |
 | Blood oxygen | `--m-oxygen` | `#4f46e5` indigo | `#818cf8` | spo2, muscle_oxygen, hemoglobin |
+| Body Battery | `--m-battery` | `#1c8fdc` blue | `#55b8f7` | body_battery (own icon) |
 | Neutral | `--muted` | | | time, distance, position, date; own `type` and `name`; environment other than temperature (pressure, wind, humidity, weather), training effect, RPE, device |
 
 Yellow is darkened in the light theme so it stays readable on white. Speed follows the

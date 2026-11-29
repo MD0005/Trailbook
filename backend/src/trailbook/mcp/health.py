@@ -106,6 +106,10 @@ def _available(ctx: Ctx, pid: str) -> dict:
                 AND time_s >= ? AND {extra}""",
             (pid, category, metrics.PERFORMANCE_MIN_S),
         ).fetchone())  # fmt: skip
+    nightly = metrics.load(ctx, pid, list(metrics.NIGHTLY), date.min, ctx.today)
+    for name, values in nightly.items():
+        if values:
+            keep(name, (min(values), max(values), len(values)))
     return {k: out[k] for k in metrics.METRICS if k in out}
 
 
@@ -208,7 +212,7 @@ def get_health_trends(ctx: Ctx, args: dict) -> dict:
 
 
 CONTEXT_DEFAULT = ["steps", "resting_hr", "stress", "training_load", "activities",
-                   "training_time_h"]  # fmt: skip
+                   "training_time_h", "sleep_h", "sleep_score", "hrv"]  # fmt: skip
 
 
 @tool(
@@ -309,7 +313,8 @@ def get_data_coverage(ctx: Ctx, args: dict) -> dict:
     end = min(end, ctx.today)
     asked = args.get("metrics") or [
         "steps", "stress", "resting_hr", "body_battery_max", "respiration", "spo2",
-        "weight_kg", "vo2max_run", "vo2max_ride", "training_load",
+        "weight_kg", "vo2max_run", "vo2max_ride", "training_load", "sleep_h", "sleep_score",
+        "hrv",
     ]  # fmt: skip
     keys, missing = metrics.split(asked)
     data = metrics.load(ctx, pid, keys, start, end)
@@ -358,6 +363,9 @@ def get_data_coverage(ctx: Ctx, args: dict) -> dict:
         ).fetchone()[0],
         "garmin_daily_summary": c.execute(
             "SELECT MAX(fetched_at) FROM garmin_days WHERE person_id = ?", (pid,)
+        ).fetchone()[0],
+        "garmin_sleep_change": c.execute(
+            "SELECT MAX(fetched_at) FROM garmin_sleep WHERE person_id = ?", (pid,)
         ).fetchone()[0],
         "garmin_weigh_in": c.execute(
             "SELECT MAX(fetched_at) FROM garmin_weights WHERE person_id = ?", (pid,)

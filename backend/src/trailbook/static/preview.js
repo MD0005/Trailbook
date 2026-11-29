@@ -178,12 +178,15 @@ const METRIC_COLOR = {
   cadence: ["cadence", "avg_cadence", "max_cadence", "steps", "cycles", "crank_revolutions", "swim_strokes", "wheelchair_pushes"],
   energy: ["calories", "active_calories", "resting_calories", "metabolic_calories", "fat_calories"],
   oxygen: ["spo2", "muscle_oxygen", "hemoglobin"],
+  battery: ["body_battery"], // blue, as in Garmin
 };
 const metricGroup = (key) => Object.keys(METRIC_COLOR).find((g) => METRIC_COLOR[g].includes(key));
 // Trailbook's own drawings in the style of the set (24 grid, 2.1 stroke, round joins):
 // icons the set lacks (sleep, type, name) and replacements for weak ones.
 const iconLine = (w = 2.1) => `fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"`;
 const OWN_ICONS = {
+  // a battery with a flash
+  body_battery: `<rect x="3" y="7" width="16" height="10" rx="2" ${iconLine()}/><path d="M21.5 10.5v3" ${iconLine()}/><path d="m11.5 8.5-2.5 4h3l-2 3" ${iconLine(1.7)}/>`,
   // bathroom scale with its dial
   weight: `<rect x="3.5" y="3.5" width="17" height="17" rx="4" ${iconLine()}/><path d="M7.5 10.5a6.4 6.4 0 0 1 9 0M12 12.5l1.8-3" ${iconLine()}/>`,
   sleep: `<path d="M20 13.5A8 8 0 1 1 10.5 4a6.2 6.2 0 0 0 9.5 9.5Z" ${iconLine()}/><path d="M15 4h3l-3 3.5h3" ${iconLine(1.6)}/>`,
@@ -309,7 +312,11 @@ function renderHeader(section) {
     ${APP.ha ? `<a href="#/ha" class="icon-link ${section === "ha" ? "active" : ""}" title="Home Assistant" aria-label="Home Assistant">${ICON.ha}</a>` : ""}
     <a href="#/settings" class="icon-link ${section === "settings" ? "active" : ""}" title="Settings" aria-label="Settings">${ICON.gear}</a>`;
   const menu = document.getElementById("person-menu");
-  document.getElementById("person-btn").onclick = (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; };
+  document.getElementById("person-btn").onclick = (e) => {
+    e.stopPropagation();
+    menu.hidden = !menu.hidden;
+    if (!menu.hidden) menu.scrollIntoView({ block: "nearest" }); // a low phone screen
+  };
   document.addEventListener("click", () => { menu.hidden = true; }, { once: true });
   menu.querySelectorAll("[data-person]").forEach((b) => b.onclick = () => {
     selectPeople(b.dataset.person);
@@ -898,13 +905,14 @@ async function renderActivities(params) {
 // Charts of an activity: every stream the file has (watch dependent). Visible by default: heart
 // rate, speed, altitude; power and cadence on rides. The user's choice is saved per person.
 // [key, label, unit, decimals, pastel colour, icon, explanation, convert]
+const BB_COLOR = "#4cabef"; // Body Battery, wherever it is drawn
 const CHART_DEFS = [
   ["hr", "Heart rate", "bpm", 0, "#ef8a8a", "heart_rate", "Heart beats per minute, from a chest strap or the watch's optical sensor."],
   ["speed", "Speed", "km/h", 1, "#86aef5", "speed", "Speed over ground (GPS, foot pod or speed sensor).", (v) => v * 3.6],
   ["power", "Power", "W", 0, "#b9a2f2", "power", "Mechanical power in watts — a power meter on the bike, or running power from the watch."],
   ["cadence", "Cadence", null, 0, "#7ccfc3", "cadence", "Steps per minute on foot, crank revolutions per minute on a bike."],
   ["altitude", "Altitude", "m", 0, "#93cf99", "altitude", "Height above sea level, from the barometer (or GPS); Garmin's corrected elevation when Garmin Connect corrected it."],
-  ["body_battery", "Body Battery", "", 0, "#7aa7e8", "battery", "Garmin's estimate of your energy reserve (0–100), from Garmin Connect."],
+  ["body_battery", "Body Battery", "", 0, BB_COLOR, "body_battery", "Garmin's estimate of your energy reserve (0–100), from Garmin Connect."],
   ["gap_speed", "Grade adjusted speed", "km/h", 1, "#86aef5", "grade_adjusted_speed", "Speed adjusted for the slope: what it would be on flat ground (Garmin Connect).", (v) => v * 3.6],
   ["respiration", "Respiration", "br/min", 0, "#86cfe6", "respiration_rate", "Breaths per minute, estimated by the watch from heart-rate variability."],
   ["temperature", "Temperature", "°C", 0, "#f5b27f", "temperature", "Temperature at the watch or sensor; worn on the wrist it is warmed by the body."],
@@ -3962,7 +3970,7 @@ const DAY_CONTENT = {
   floors: ["Floors climbed", "", () => dayIc(`<path d="M2.5 21h7v-6h6V9h6" ${iconLine(2.4)}/><path d="M3 12.5 10.5 5M7 5h3.5v3.5" ${iconLine(1.9)}/>`, "--m-elev")],
   resting_hr: ["Resting heart rate", "bpm", () => metricIcon("heart_rate", 16)],
   stress: ["Average stress", "", () => dayIc(`<circle cx="12" cy="12" r="9" ${iconLine()}/><path d="M6.5 13.5 9 9.5l2.5 5 2.5-6 3.5 4.5" ${iconLine(1.9)}/>`, "--m-stress")],
-  body_battery: ["Body Battery, highest", "", () => dayIc(`<rect x="3" y="7" width="16" height="10" rx="2" ${iconLine()}/><path d="M21.5 10.5v3" ${iconLine()}/><path d="m11.5 8.5-2.5 4h3l-2 3" ${iconLine(1.7)}/>`, "--m-breath")],
+  body_battery: ["Body Battery, highest", "", () => dayIc(OWN_ICONS.body_battery, "--m-battery")],
   respiration: ["Respiration, average", "brpm", () => metricIcon("respiration_rate", 16)],
   spo2: ["Pulse Ox, average", "%", () => metricIcon("muscle_oxygen", 16)],
   intensity: ["Intensity minutes", "min", () => dayIc(`<path d="M13.5 2.5 5 13.5h6l-1 8 8.5-11h-6Z" ${iconLine()}/>`, "--m-temp")],
@@ -3986,7 +3994,7 @@ const SLEEP_CONTENT = {
   hrv: ["HRV, night average", (v) => `${num(v)} ms`, () => metricIcon("hrv", 16)],
   body_battery: ["Body Battery, highest", (v) => num(v), () => DAY_CONTENT.body_battery[2]()],
   spo2: ["Pulse Ox in sleep", (v) => `${num(v)} %`, () => DAY_CONTENT.spo2[2]()],
-  wake_battery: ["Body Battery at wake-up", (v) => num(v), () => dayIc(`<circle cx="12" cy="12" r="4.5" ${iconLine()}/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8" ${iconLine(1.7)}/>`, "--m-breath")],
+  wake_battery: ["Body Battery at wake-up", (v) => num(v), () => dayIc(`<circle cx="12" cy="12" r="4.5" ${iconLine()}/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8" ${iconLine(1.7)}/>`, "--m-battery")],
 };
 function sleepContent(f) {
   const icons = (f.sleep_contents || []).filter(([k]) => SLEEP_CONTENT[k]).map(([k, v]) => {

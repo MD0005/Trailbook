@@ -467,6 +467,7 @@ async function renderSleepNight(day) {
       ${prevNextHtml(night.prev && slHref(night.prev), night.next && slHref(night.next), "night")}</div>
     <div class="night-tiles">${slNightTiles(night)}</div>
     <div class="night-rows charts" data-charts></div></div>`;
+  slArrange(view.querySelector(".night-tiles"));
   view.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => { location.hash = b.dataset.go; }));
   slNightCharts(view.querySelector("[data-charts]"), night);
   // drawn in the room their cards have, again when it changes
@@ -492,6 +493,26 @@ const slNight = (day) => `data-night="${day}"`;
 function slNightTiles(n) {
   return [slScoreTile(n), slDurationTile(n), slNeedTile(n), slTimesTile(n), slStagesTile(n), slStressTile(n),
     slRespTile(n), slRangeTile(n, "spo2")].join("");
+}
+
+// The cards over 24 columns with no place left empty, whatever the watch measured. The first row:
+// score, time and need over 16, Bedtime and wake-up over 8. The second: the stages over 12 and
+// stress, respiration and Pulse Ox over 4 each; without one of those three the stages narrow and
+// Bedtime and wake-up takes the height of both rows. --span: on a wide screen, --mid: narrower.
+function slArrange(box) {
+  const cards = (...names) => names.map((name) => box.querySelector(`:scope > .${name}`)).filter(Boolean);
+  const set = (list, span, mid) => list.forEach((card, i) => {
+    card.style.setProperty("--span", Array.isArray(span) ? span[i] : span);
+    card.style.setProperty("--mid", Array.isArray(mid) ? mid[i] : mid);
+  });
+  const top = cards("score", "time", "need"), side = cards("stress", "resp", "spo2"), stages = cards("stages"), times = cards("times");
+  const tall = side.length < 3 && side.length + stages.length > 0;
+  set(top, [[16], [8, 8], [6, 6, 4]][top.length - 1], top.length === 1 ? 24 : [12, 12, 24]);
+  set(times, 8, 24);
+  times.forEach((card) => card.style.setProperty("--rows", tall ? 2 : 1));
+  const width = tall ? 16 : 24;
+  set(stages, side.length ? width - 4 * side.length : width, 24);
+  set(side, stages.length ? 4 : width / side.length, 24 / side.length);
 }
 
 // Linking on the page of a night, both ways: a part of the score (data-part: its line, a stage,
@@ -803,7 +824,7 @@ function slNightCharts(root, n) {
   if (battery.length) {
     const v = values(battery), { wake, gained } = n.battery;
     const before = wake != null && gained != null ? Math.max(0, wake - gained) : null;
-    add("battery", battery, { key: "night-battery", label: "Body Battery", unit: "", dec: 0, color: "#2e9e6b", yMin: 0, iconHtml: DAY_CONTENT.body_battery[2](),
+    add("battery", battery, { key: "night-battery", label: "Body Battery", unit: "", dec: 0, color: BB_COLOR, yMin: 0, iconHtml: DAY_CONTENT.body_battery[2](),
       tip: "Body Battery during the sleep.",
       stats: [...slLevels([Math.max(...v), ["Max", num(Math.max(...v)), "max"]], [wake, ["At wake-up", num(wake), wake]], [before, ["At bedtime", num(before), before]]),
         ...(gained != null ? [["Charged", `+${num(gained)}`, { ranges: [[0, v.length - 1]] }, "What the sleep charged: the curve of the night"]] : [])] });

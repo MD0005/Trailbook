@@ -610,8 +610,8 @@ def suggest_training(ctx: Ctx, args: dict) -> dict:
         **({"forecast_with_plan_and_scenario":
             project(plan + [(x["day"], x["load"]) for x in extra])} if extra else {}),
         "limits_of_this": [
-            "Rules, not medical advice: it knows training load and heart rate, not sleep, HRV, "
-            "illness or goals.",
+            "Rules, not medical advice: it uses training load and heart rate only, not sleep, "
+            "HRV, illness or goals (see get_sleep for the last nights).",
             "Forecast loads are estimates from the workout steps; days without a plan count as "
             "rest.",
             "For a past as_of_date the planned workouts are the ones stored now.",

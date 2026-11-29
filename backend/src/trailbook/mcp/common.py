@@ -20,7 +20,8 @@ DAY = analysis.LOCAL_DAY_SQL
 DAY_RULE = (
     "Days are local days: an activity belongs to the day it started in its own time zone; "
     "Garmin Connect daily values to Garmin's calendar day; watch monitoring to the watch's "
-    "local day; weigh-ins to their UTC day."
+    "local day; weigh-ins to their UTC day; a night (sleep, HRV, Body Battery at wake-up) to "
+    "the day of waking up."
 )
 
 
@@ -212,6 +213,7 @@ def first_day(ctx: Ctx, pid: str) -> date:
             f"""SELECT MIN(d) FROM (
                 SELECT MIN({DAY}) d FROM activities WHERE person_id = :p
                 UNION ALL SELECT MIN(day) FROM garmin_days WHERE person_id = :p
+                UNION ALL SELECT MIN(day) FROM garmin_sleep WHERE person_id = :p
                 UNION ALL SELECT MIN(substr(ts, 1, 10)) FROM garmin_weights WHERE person_id = :p
                 UNION ALL SELECT MIN(q.day) FROM daily_parts q JOIN files f ON f.id = q.file_id
                     WHERE f.person_id = :p
