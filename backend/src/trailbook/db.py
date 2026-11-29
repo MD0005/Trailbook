@@ -828,6 +828,29 @@ MIGRATIONS: list[str] = [
     ALTER TABLE planned_workouts ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE planned_workouts ADD COLUMN sending INTEGER NOT NULL DEFAULT 0;
     """,
+    # v51 — sleep and night data from Garmin Connect (garminsleep.fetch): one row per day and
+    # kind (the sleep summary, the day's heart rate, HRV, Body Battery and Pulse Ox curves, the
+    # day's own summary). `data` is Garmin's answer (zlib-compressed JSON), merged over the
+    # stored one so nothing is lost (merge.keep_best); `contents` (JSON) is what it holds, for
+    # Settings › Imported. `garmin_sleep_days`: the days asked for; `done` = not asked again.
+    """
+    CREATE TABLE garmin_sleep (
+        person_id   TEXT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+        day         TEXT NOT NULL,           -- calendar day (a night: the day of waking up)
+        kind        TEXT NOT NULL,
+        data        BLOB NOT NULL,
+        contents    TEXT NOT NULL,
+        fetched_at  TEXT NOT NULL,
+        PRIMARY KEY (person_id, day, kind)
+    );
+    CREATE TABLE garmin_sleep_days (
+        person_id   TEXT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+        day         TEXT NOT NULL,
+        asked_at    TEXT NOT NULL,
+        done        INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (person_id, day)
+    ) WITHOUT ROWID;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

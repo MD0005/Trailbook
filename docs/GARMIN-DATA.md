@@ -42,7 +42,13 @@ Notes that apply to everything:
   lifestyle history without calling the API day by day.
 - The daily summary (`/usersummary-service/v2/dailysummaries`, steps, floors, stress, resting HR,
   Body Battery, calories, intensity minutes) works with the personal API key and is stored
-  (`garmin_days`, SPEC §3a); the other wellness endpoints are not tested yet.
+  (`garmin_days`, SPEC §3a).
+- Sleep and night data are stored too (`garmin_sleep`, SPEC §3a), from the paths of Garmin's
+  list for the personal API
+  (https://developer.garmin.com/gc-developer-program/personal/swagger-docs/). Checked in
+  November 2026: of the sleep sub-scores only the overall score is a number (REM, deep and
+  light give a share of the night, the others a word); no stress, respiration or sleep stage
+  curves; heart rate and HRV curves only for about the last 5 months; no wellness FIT download.
   Fields marked *undocumented* are written by newer watches in FIT, but are not part of the
   public FIT profile; values may change between firmware versions.
 

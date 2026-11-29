@@ -654,6 +654,41 @@ the days that have them; stress as the average of the days' averages.
 - **Floors** and **active calories** (burned by moving, without the resting part): the average day
   of the week or month.
 
+## Wellbeing › Sleep
+
+Everything comes from Garmin Connect; nothing is computed from the watch's files. A night belongs
+to the day you wake up, and times are the watch's local time.
+
+- **Sleep score** (0–100) and the ratings of its parts are Garmin's. Garmin gives the parts only as
+  words, so a line has four heights: Poor 1, Fair 2, Good 3, Excellent 4. Poor ends right after
+  the bend and each rating above it is one equal step higher. A column of several
+  nights shows their average (also between the steps).
+- **Averaging**: when the nights of the period do not fit, a column shows the average of a week
+  (Monday to Sunday), and when the weeks do not fit either, of a month, over the nights that have
+  data. How many columns fit depends on the width of the screen. Bedtime and wake-up always show
+  every night.
+- **Stages**: deep + light + REM is the time asleep; the time awake is shown on top and not
+  counted. **Sleep need** is the amount Garmin recommended for that night.
+- **Trend of bedtime and wake-up**: at each night a straight line is fitted to the nights around
+  it, the near ones counting most (the same fit as the weight trend), so single late nights do
+  not bend it much.
+- **Sleep time on a night page**: "longer than 43 %" is the share of the nights around (up to 30
+  before and 30 after) that were shorter than this one, "shorter than" the share that were longer.
+- **Cloud of bedtimes and wake-ups**: the shaded box holds the middle half of the nights around,
+  in both times.
+- **Heart rate, respiration, Pulse Ox cards**: each line is one night from its lowest to its
+  highest value, the dot its average; up to 30 nights beside this one, 15 before and 15 after,
+  else more of one side. **Resting heart rate** is the value Garmin gives for that day.
+- **Night page**: the heart rate card's lowest and highest come from the heart rate readings
+  during the sleep, the average from Garmin. HRV columns are 5-minute values, red when below the
+  lower end of your balanced range. Body Battery charged is Garmin's value for the sleep, at
+  bedtime = the value at wake-up less what was charged. Where a Body Battery reading does not
+  fall on the first or last minute of the night, that point lies on the line between the readings
+  on both sides.
+- Garmin keeps the curves (heart rate, HRV, Body Battery) only for the last months; older nights
+  show the tiles without them. Stress, breathing and the sleep stages over the night are not
+  available from Garmin Connect.
+
 ## Wellbeing › Body
 
 - **Weigh-ins** come from a scale's FIT files and from Garmin Connect (scale and manual entries);

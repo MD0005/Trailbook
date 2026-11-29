@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.32
+
+### Added
+- Wellbeing › Sleep overview: sleep score, sleep stages and bedtime and wake-up of every night.
+- Wellbeing › Sleep list: all nights in a sortable table.
+- A page for every night: score, sleep time and need, bedtime, stages, stress, respiration,
+  Pulse Ox, heart rate, HRV and Body Battery, set against the nights around it.
+- Garmin Connect also downloads sleep and night data from your "Download from" date, newest
+  first; older nights arrive over the next syncs. Listed in Settings › Imported.
+
+### Changed
+- Wellbeing tabs: Movement, Recovery, Body, Sleep overview, Sleep list; a chosen period stays
+  when you switch tabs.
+- The back button of an activity returns to where you opened it from.
+- Home Assistant Activity detailed card: a lower route map.
+
+### Fixed
+- A poorer later answer from Garmin Connect no longer overwrites stored data.
+- Home Assistant cards loading side by side look the same while they load.
+
+### Docs
+- README: Home Assistant dashboard cards.
+
 ## 0.1.31
 
 ### Added

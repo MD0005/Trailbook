@@ -491,7 +491,10 @@ function embedSize() {
   if (window.parent === window) return;
   const fill = embedSize.fill || 0;
   // `ready`: the card is drawn (the Lovelace card then loads the cards off the screen)
-  window.parent.postMessage({ trailbook: "size", fill: !!fill, phone: !!embedSize.phone, ready: document.body.classList.contains("embed-ready"),
+  // `phone` (the card zooms the frame): not while the loader shows, so cards loading side by
+  // side look the same, whenever each learnt its kind
+  const phone = !!embedSize.phone && !view.querySelector(":scope > .page-loader");
+  window.parent.postMessage({ trailbook: "size", fill: !!fill, phone, ready: document.body.classList.contains("embed-ready"),
     height: fill || Math.ceil(view.getBoundingClientRect().height) }, "*");
 }
 
@@ -662,7 +665,7 @@ async function haRouteMap(el, polyline, c) {
 }
 
 // Activity detailed: the activity's page as a phone shows it (the card is drawn phone-wide),
-// with the route map on top as a square; nothing to edit or open.
+// with the route map (5:4) on top; nothing to edit or open.
 var EMBED_ROUTE_MAP = null; // a card's base map and shading for the route map (showRouteMap)
 const HA_RELIEF = [["on", "Hills shaded"], ["off", "Off"]];
 // Colours of the base map (Faded light, Soft dark, …): a card's default; the map card keeps one

@@ -46,6 +46,7 @@ from . import (
     fitfile,
     fixes,
     garmin,
+    garminsleep,
     gear,
     hacards,
     hasensors,
@@ -54,6 +55,7 @@ from . import (
     icufiles,
     importer,
     jobs,
+    nights,
     planner,
     records,
     scheduler,
@@ -174,8 +176,8 @@ def _sort_shared(items: list, q) -> list:
 
 
 # Settings › Imported lists the files and what Garmin Connect gives without a file: a row per
-# daily summary (garmin_days) and per weigh-in (garmin_weights). All come from this union (`x`),
-# so sorting, filters and paging cover them.
+# daily summary (garmin_days), per weigh-in (garmin_weights) and per day of sleep and night
+# data (garmin_sleep). All come from this union (`x`), so sorting, filters and paging cover them.
 IMPORT_ITEMS_SQL = """
     SELECT 'file' AS kind, f.id, f.person_id, COALESCE(f.source_rel, f.rel_path) AS rel_path,
            f.rel_path LIKE '@uploads/%' AS archived, f.zip_member, f.size, f.status,
@@ -213,6 +215,19 @@ IMPORT_ITEMS_SQL = """
            'weigh-in weight body fat',
            w.ts
     FROM garmin_weights w
+    UNION ALL
+    SELECT 'sleep', NULL, s.person_id, 'Garmin Connect', 0, NULL, NULL, 'imported',
+           NULL, NULL, NULL, NULL, MIN(s.fetched_at), NULL,
+           0, MAX(s.fetched_at), NULL, NULL, NULL, NULL,
+           NULL, NULL, NULL, NULL,
+           s.day, json_group_array(json(s.contents)),
+           'Garmin Connect sleep ' || s.day,
+           'sleep',
+           'sleep night stages score heart rate hrv body battery pulse ox spo2',
+           s.day
+    FROM garmin_sleep s
+    GROUP BY s.person_id, s.day
+    HAVING SUM(s.kind != 'day') > 0
 """
 # Columns of IMPORT_ITEMS_SQL only used to sort and filter (not sent).
 INTERNAL_ITEM_KEYS = {"summary", "file_key", "content_key", "content_text", "recorded_key"}
@@ -1850,6 +1865,32 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             days = [d for d in days if d["day"][:4] in years]
         return JSONResponse({"from": start, "to": end, "first": first, "days": days})
 
+    async def wellbeing_sleep(request: Request):
+        """Wellbeing › Sleep overview and Sleep tiles: the nights of the time filter."""
+        qp = request.query_params
+        with closing(conn()) as c:
+            pid = _single_person(c, request)
+            years = years_of(qp)
+            first = nights.first_day(c, pid)
+            since = max(filter(None, [qp.get("from"), last_since(qp.get("last"))]), default=None)
+            start, end = wellbeing.span(first, since, qp.get("to"), years)
+            rows = nights.nights(c, pid, start, end) if start <= end else []
+        if years:
+            rows = [r for r in rows if r["day"][:4] in years]
+        return JSONResponse({"from": start, "to": end, "first": first, "nights": rows})
+
+    async def wellbeing_night(request: Request):
+        """The page of one night (nights.detail); `night` is null when there is none."""
+        day = request.path_params["day"]
+        try:
+            date.fromisoformat(day)
+        except ValueError:
+            raise HTTPException(400, "not a date") from None
+        with closing(conn()) as c:
+            pid = _single_person(c, request)
+            found = nights.detail(c, pid, day)
+        return JSONResponse({"night": found})
+
     async def wellbeing_body(request: Request):
         """Wellbeing › Body: the weigh-ins of the time filter (wellbeing.body_rows) and the
         last one with a full body composition (any time)."""
@@ -3080,6 +3121,8 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                 item["day_contents"] = garmin.day_contents(json.loads(r["summary"] or "{}"))
             elif r["kind"] == "weight":
                 item["weigh_in"] = json.loads(r["summary"])
+            elif r["kind"] == "sleep":
+                item["sleep_contents"] = garminsleep.day_contents(json.loads(r["summary"]))
             items.append(item)
         return JSONResponse({"total": total, "items": items})
 
@@ -3163,6 +3206,8 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         Route("/api/calendar", calendar),
         Route("/api/wellbeing/movement", wellbeing_movement),
         Route("/api/wellbeing/body", wellbeing_body),
+        Route("/api/wellbeing/sleep", wellbeing_sleep),
+        Route("/api/wellbeing/sleep/{day}", wellbeing_night),
         Route("/api/forecast", forecast),
         Route("/api/stats/totals", stats_totals),
         Route("/api/stats/activities", stats_activities),

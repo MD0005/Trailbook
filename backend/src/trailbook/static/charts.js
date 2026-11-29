@@ -44,6 +44,10 @@ const fillAlpha = (a) => (dark() ? a * 0.65 : a);
 //              value (instead of stats / legend), pushed apart so they never overlap }]
 //   xExact: (x) => text  the exact x in the flag and pins instead of the date (e.g. "Week 12 2026")
 //   kind "month" (x = 1…12) or "week" (x = week of the year): periods of a year (Statistics)
+//   kind "clock" (x = seconds from a midnight, negative before it): times of day (a night)
+//   bars may take barColors: [colour per value]; a line may take width (px); xRange: [x0, x1]
+//   shown in place of the data's own, padRight (px): room right of the plot, so that two groups
+//   with one xRange and `shared` line up also when only one has a right axis
 //   multi: true - every series is in `lines` (no main one): a dot per value (points), the
 //              hovered dot (nearest line) gets the value flag and the same line's dot is lit on
 //              every multi chart of the group; tagsInside: the pills carry label and value
@@ -80,7 +84,7 @@ const fillAlpha = (a) => (dark() ? a * 0.65 : a);
 //               `keys` and a strip above each with the values of every section (label). A line
 //               can be dragged; on the strip a ball with − over a line removes it, a ball with +
 //               elsewhere adds one. Changes apply to all those charts.
-function chartGroup(root, { x, kind, series, hidden = [], sections = null, shared = null, xExact = null, pair = null, onHover = () => {}, onRanges = () => {}, onState = () => {}, onOrder = () => {}, onToggle = () => {} }) {
+function chartGroup(root, { x, kind, series, hidden = [], sections = null, shared = null, xExact = null, xRange = null, pair = null, onHover = () => {}, onRanges = () => {}, onState = () => {}, onOrder = () => {}, onToggle = () => {} }) {
   const g = { kind, plots: [], pins: [], range: null, hoverIdx: null, dragged: false, mark: null, hidden: new Set(hidden), secs: [].concat(sections || []) };
   const syncKey = "tb-" + Math.random().toString(36).slice(2);
   const xs = () => x[g.kind];
@@ -145,7 +149,8 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
   })();
   const fmtPeriod = (v, exact) => (g.kind === "month" ? (exact ? MONTHS_FULL[v - 1] : MONTHS_3[v - 1]) : `${exact ? "Week " : "W"}${v}`);
   const MONTHS_FULL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-  const fmtX = (v, exact = false, incr = 1) => (v == null ? "" : exact && xExact ? xExact(v) : g.kind === "month" || g.kind === "week" ? fmtPeriod(Math.round(v), exact) : g.kind === "date" ? fmtDate(v) : g.kind === "distance" ? (exact ? `${num(v, 2)} km` : num(v, stepDec(incr)))
+  const fmtClock = (s) => fmtTime(((s % 86400) + 86400) % 86400).padStart(5, "0");
+  const fmtX = (v, exact = false, incr = 1) => (v == null ? "" : exact && xExact ? xExact(v) : g.kind === "clock" ? fmtClock(v) : g.kind === "month" || g.kind === "week" ? fmtPeriod(Math.round(v), exact) : g.kind === "date" ? fmtDate(v) : g.kind === "distance" ? (exact ? `${num(v, 2)} km` : num(v, stepDec(incr)))
     : g.kind === "percent" ? `${num(v, exact ? 1 : 0)}${exact ? " %" : ""}` : g.kind === "together" ? fmtSigned(v, exact) : fmtTime(v, exact));
   // columns over x values: half the step between the first two values of room at both ends
   const barRange = (mn, mx) => { const v = xs(), h = v.length > 1 ? (v[1] - v[0]) / 2 : 1; return [mn - h, mx + h]; };
@@ -202,7 +207,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
       return stops.length ? c : s.color;
     };
     const multi = Boolean(s.lines?.length);
-    const extra = (s.lines || []).map((l) => ({ label: l.label, stroke: l.color, width: 2, dash: l.dash, show: !l.hidden, spanGaps: !s.multi && !s.breaks,
+    const extra = (s.lines || []).map((l) => ({ label: l.label, stroke: l.color, width: l.width || 2, dash: l.dash, show: !l.hidden, spanGaps: !s.multi && !s.breaks,
       ...(l.axis === "right" ? { scale: "y2", fill: l.fill ? withAlpha(l.color, fillAlpha(0.18)) : undefined } : {}),
       points: s.multi && s.points ? { show: true, size: 5, width: 0, fill: l.color } : { show: false } }));
     const period = g.kind === "month" || g.kind === "week";
@@ -223,8 +228,8 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     // a line on its own scale (axis: "right"): a second y axis on the right with its title
     const right = (s.lines || []).find((l) => l.axis === "right");
     return {
-      width, height: s.height || CHART_H, padding: [8, period ? 14 : 2, 0, 0],
-      scales: { x: { time: g.kind === "date", range: (u, mn, mx) => (g.range || (pair ? pair.range : period ? [mn - 0.5, mx + 0.5] : s.bars ? barRange(mn, mx) : [mn, mx])) },
+      width, height: s.height || CHART_H, padding: [8, s.padRight || (period ? 14 : 2), 0, 0],
+      scales: { x: { time: g.kind === "date", range: (u, mn, mx) => (g.range || xRange || (pair ? pair.range : period ? [mn - 0.5, mx + 0.5] : s.bars ? barRange(mn, mx) : [mn, mx])) },
                 y: { dir: s.invert ? -1 : 1,
                      range: (u, mn, mx) => liftForSurface(u, s.yMin != null || s.yMax != null ? yRange(u, mn, mx) : uPlot.rangeNum(mn ?? 0, mx ?? 1, 0.1, true)) },
                 ...(right ? { y2: { range: (u, mn, mx) => [0, (mx || 1) * 1.08] } } : {}) },
@@ -236,12 +241,13 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
                   fill: (u, si) => (si === 1 ? colorAt(s, s.values[u.cursor.idx]) : s.lines[si - 2].color) },
       },
       series: [{}, s.bars
-        ? { label: s.label, stroke: s.color, width: 0, fill: withAlpha(s.color, 0.8), paths: uPlot.paths.bars({ size: [s.barSize || 0.72, 64], gap: 1 }), points: { show: false } }
+        ? { label: s.label, stroke: s.color, width: 0, fill: withAlpha(s.color, 0.8), points: { show: false },
+            paths: uPlot.paths.bars({ size: [s.barSize || 0.72, 64], gap: 1, ...(s.barColors ? { disp: { fill: { unit: 3, values: () => s.barColors.map((c) => withAlpha(c, 0.8)) } } } : {}) }) }
         : { label: s.label, stroke: s.multi ? "transparent" : s.zones ? zoneStroke : s.color, width: s.zones ? 2.4 : 2, fill: (s.fill ?? !(multi || s.zones)) ? grad : undefined, points: s.points ? { show: true, size: 6, width: 0, fill: s.color } : { show: false }, spanGaps: !s.breaks }, ...extra],
       axes: [
         { font: CHART_FONT, stroke: muted, space: 46, size: date ? 32 : 18, gap: 2, border: { show: true, stroke: axis, width: 1 },
           grid: { show: false }, ticks: { stroke: axis, size: 3, width: 1 },
-          ...(pair ? { incrs: [60, 120, 300, 600, 900, 1800, 3600, 7200, 14400] } : {}), // round minutes
+          ...(pair || g.kind === "clock" ? { incrs: [60, 120, 300, 600, 900, 1800, 3600, 7200, 14400] } : {}), // round minutes
           ...(date ? { splits: dateSplits, values: dateLabels } : period ? { splits: periodSplits, values: (u, vals) => vals.map((v) => fmtX(v)) } : { values: (u, vals, ax, space, incr) => vals.map((v) => fmtX(v, false, incr)) }) },
         { font: CHART_FONT, stroke: muted, space: 22, gap: 2, border: { show: true, stroke: axis, width: 1 },
           ...(s.ySplits ? { splits: (u) => s.ySplits.filter((v) => v >= u.scales.y.min && v <= u.scales.y.max) } : {}),
@@ -681,7 +687,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
       const v = s.values[i];
       if (v == null) continue;
       const x = u.valToPos(v0[i], "x", true) - w / 2, y1 = u.valToPos(v, "y", true);
-      ctx.globalAlpha = 1; ctx.fillStyle = s.color; ctx.fillRect(x, Math.min(y0, y1), w, Math.abs(y0 - y1));
+      ctx.globalAlpha = 1; ctx.fillStyle = s.barColors?.[i] || s.color; ctx.fillRect(x, Math.min(y0, y1), w, Math.abs(y0 - y1));
       ctx.strokeStyle = cssVar("--fg") || "#1b1e25"; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.5 * dpr;
       ctx.strokeRect(x, Math.min(y0, y1), w, Math.abs(y0 - y1));
     }

@@ -408,7 +408,7 @@ function tableHtml(columns, rows, params, total) {
   const sort = params.sort, dir = params.dir || "desc";
   const head = columns.map((c) => {
     const label = c.icon ? `<span class="th-icon">${metricIcon(c.icon)}${esc(c.label)}</span>` : esc(c.label);
-    const cls = c.num ? "num" : "";
+    const cls = c.num ? "num" : c.center ? "center" : "";
     if (!c.sort) return `<th class="${cls}">${label}</th>`;
     const active = sort === c.key;
     const arrow = active ? (dir === "asc" ? "▲" : "▼") : "↕";
@@ -1369,7 +1369,7 @@ async function renderActivity(id, col = null) {
     <div></div>
     <div><div class="pair-owner">${owner}</div>${chartsBox}</div>
     <div><div class="pair-owner">${owner}</div>${lapsCard}</div>` : `
-    ${backLink(`#/activities`, "Activities")}
+    ${backFrom("activity", "#/activities", "Activities")}
     <div class="page-head"><h2 class="tb-activity-name">${typeIcon(a.activity_type, 24)}<span>${esc(a.name || typeLabel(a.activity_type))}</span><span class="head-date">${localTime(a)}${a.connect?.locationName ? ` · ${esc(a.connect.locationName)}` : ""}${a.country_name ? ` · ${esc(a.country_name)}` : ""}${a.excluded ? ` · <span data-tip="Edit › Statistics">Excluded from statistics</span>` : ""}</span></h2>
       <div class="badges">${available.length && chartX ? `${badgeHtml("charts", "Charts", `${visibleSeries().length} of ${available.length}`, { panel: chartsPanel })}
           ${badgeHtml("chart-options", "Options", "", { panel: optionsPanel })}` : ""}
@@ -2795,12 +2795,32 @@ function densify(tracks) {
 // header on wide screens; on narrow ones it folds above the header as a text link.
 const backLink = (href, label) => `<a class="back" href="${href}" title="Back to ${esc(label)}" aria-label="Back to ${esc(label)}">
   <span class="back-box">${ICON.back}</span><span class="back-text">← ${esc(label)}</span></a>`;
+// The pages walked through in this window, oldest first, for backFrom: a page opened again cuts
+// the trail back to it, so Back (the button or the browser's) never goes in circles.
+const TRAIL = [];
+function noteTrail(hash) {
+  const i = TRAIL.lastIndexOf(hash);
+  if (i < 0) TRAIL.push(hash); else TRAIL.length = i + 1;
+}
+// the page of one night is a level of its own below the Wellbeing tabs
+const pageKind = (hash) => (hash.startsWith("#/wellbeing/night/") ? "night" : hash.replace(/^#\//, "").split(/[/?]/)[0]);
+const PAGE_NAMES = { segment: "Segment", settings: "Settings", manual: "Manual", ha: "Home Assistant" };
+const TAB_NAMES = [["#/wellbeing/sleep-list", "Sleep list"], ["#/wellbeing/sleep", "Sleep overview"]];
+// A back link to where the person came from: the latest page of the trail of another kind than
+// `own` (Previous / Next stay on one level); none (a direct link, a reload): `href`.
+function backFrom(own, href, label) {
+  const from = TRAIL.findLast((h) => pageKind(h) !== own);
+  if (!from) return backLink(href, label);
+  const kind = pageKind(from);
+  const tab = TAB_NAMES.find(([h]) => from.startsWith(h))?.[1];
+  return backLink(esc(from), tab || NAV.find((n) => n.key === kind)?.label || PAGE_NAMES[kind] || label);
+}
 // Previous / next item (e.g. activity) at the right of the page header, in the style of the
 // view switch (Tiles / List). Newer on the left, older on the right, like the newest-first
 // list. A missing side is left out.
-const prevNextHtml = (prev, next) => (prev || next ? `<div class="switch" role="group">
-  ${next ? `<button data-go="${next}" title="Next activity">${ICON.chevLeft}<span>Next</span></button>` : ""}
-  ${prev ? `<button data-go="${prev}" title="Previous activity"><span>Previous</span>${ICON.chevRight}</button>` : ""}</div>` : "");
+const prevNextHtml = (prev, next, what = "activity") => (prev || next ? `<div class="switch" role="group">
+  ${next ? `<button data-go="${next}" title="Next ${what}">${ICON.chevLeft}<span>Next</span></button>` : ""}
+  ${prev ? `<button data-go="${prev}" title="Previous ${what}"><span>Previous</span>${ICON.chevRight}</button>` : ""}</div>` : "");
 
 function pageHead(title, badges = "", right = "") {
   return `<div class="page-head"><h2>${title}</h2><div class="badges">${badges}</div><span class="spacer"></span>${right}</div>`;
@@ -3957,6 +3977,25 @@ function dayContent(f) {
   return `<span class="tb-metric-name">${metricIcon("date", 16)}<span>Daily summary</span></span><span class="day-parts">${icons}</span>`;
 }
 
+// Sleep and night data of one day from Garmin Connect, shown the same way. Keys from
+// garminsleep.CONTENT_KEYS.
+const SLEEP_CONTENT = {
+  sleep: ["Sleep", (v) => durMin(v), () => metricIcon("sleep", 16)],
+  score: ["Sleep score", (v) => num(v), () => dayIc(`<circle cx="12" cy="12" r="9" ${iconLine()}/><path d="m12 7.5 1.4 2.9 3.1.4-2.3 2.2.6 3.2-2.8-1.6-2.8 1.6.6-3.2-2.3-2.2 3.1-.4Z" ${iconLine(1.6)}/>`, "--m-sleep")],
+  heart_rate: ["Heart rate curve", (v) => `${num(v)} readings`, () => metricIcon("heart_rate", 16)],
+  hrv: ["HRV, night average", (v) => `${num(v)} ms`, () => metricIcon("hrv", 16)],
+  body_battery: ["Body Battery, highest", (v) => num(v), () => DAY_CONTENT.body_battery[2]()],
+  spo2: ["Pulse Ox in sleep", (v) => `${num(v)} %`, () => DAY_CONTENT.spo2[2]()],
+  wake_battery: ["Body Battery at wake-up", (v) => num(v), () => dayIc(`<circle cx="12" cy="12" r="4.5" ${iconLine()}/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8" ${iconLine(1.7)}/>`, "--m-breath")],
+};
+function sleepContent(f) {
+  const icons = (f.sleep_contents || []).filter(([k]) => SLEEP_CONTENT[k]).map(([k, v]) => {
+    const [label, text, icon] = SLEEP_CONTENT[k];
+    return `<span class="day-part" title="${esc(`${label}: ${text(v)}`)}">${icon()}</span>`;
+  }).join("");
+  return `<span class="tb-metric-name">${metricIcon("sleep", 16)}<span>Sleep</span></span><span class="day-parts">${icons}</span>`;
+}
+
 // File column: only the file name; the full path (and the ZIP member) on hover.
 function fileShort(f) {
   if (f.kind !== "file") return `<span class="file-short">Garmin Connect</span>`;
@@ -3967,6 +4006,7 @@ function fileShort(f) {
 
 function fileContent(f) {
   if (f.kind === "day") return dayContent(f);
+  if (f.kind === "sleep") return sleepContent(f);
   if (f.kind === "weight") {
     const { weight, fat_pct } = f.weigh_in;
     return `<span class="tb-metric-name">${metricIcon("weight", 16)}<span>Weigh-in</span></span> <span class="hint">${num(weight, 1)} kg${fat_pct == null ? "" : ` · body fat ${num(fat_pct, 1)} %`}</span>`;
@@ -4008,7 +4048,7 @@ function scanCard(st) {
     .filter(([, n]) => n).map(([k, n]) => `${num(n)} ${k}`).join(", ") || "nothing new";
   const last = st.running || p.state === "running"
     ? state(p.phase === "garmin"
-      ? `Downloading from Garmin: ${num(p.done ?? 0)} activities`
+      ? `Downloading from Garmin: ${num(p.done ?? 0)} activities${p.sleep_days ? ` · sleep of ${num(p.sleep_days)} ${p.sleep_days === 1 ? "day" : "days"}` : ""}`
       : `Running: ${esc(p.phase || "")} ${num(p.done ?? 0)} / ${p.total != null ? num(p.total) : "?"}`, "warn")
     : p.state === "failed" ? state(`Failed ${browserTime(p.finished_at)}: ${esc(p.error)}`, "bad")
     : p.state === "finished" ? `${browserTime(p.finished_at)} — ${counts(p)}`
@@ -4242,6 +4282,7 @@ async function route() {
   const [path, query] = (location.hash.slice(1) || "/activities").split("?");
   const params = Object.fromEntries(new URLSearchParams(query || ""));
   const parts = path.split("/").filter(Boolean);
+  if (parts[0] !== "embed") noteTrail(location.hash || "#/activities");
   try {
     TYPES ??= await api("types");
     APP ??= await api("info");
@@ -4250,7 +4291,9 @@ async function route() {
     else keepSelection();
     if (parts[0] === "embed") { await renderEmbed(parts[1], params); return; } // a Home Assistant card (hacards.js)
     let section = parts[0] === "activity" || parts[0] === "together" ? "activities" : parts[0] === "segment" ? "segments" : parts[0] || "activities";
-    if (section !== LAST_SECTION) { for (const k of Object.keys(TAB)) delete TAB[k]; LAST_SECTION = section; }
+    // an activity is one level below the page it was opened from: that tab's state stays for Back
+    const below = parts[0] === "activity" || parts[0] === "together";
+    if (!below && section !== LAST_SECTION) { for (const k of Object.keys(TAB)) delete TAB[k]; LAST_SECTION = section; }
     if (UI.person !== CURRENT) {
       UI.data = await api("ui-settings?" + new URLSearchParams({ person: CURRENT || "all" })).catch(() => ({}));
       UI.person = CURRENT;
@@ -4277,6 +4320,7 @@ async function route() {
     else if (section === "calendar") await renderCalendar(params);
     else if (section === "fitness") await renderFitness(params);
     else if (section === "stats") await renderStats(params);
+    else if (section === "wellbeing" && parts[1] === "night") await renderSleepNight(parts[2]);
     else if (section === "wellbeing") await renderWellbeing(parts[1], params);
     else if (section === "gear") await renderGearPage(parts[1], params);
     else if (PLANNED[section]) renderPlanned(section);
@@ -4297,7 +4341,7 @@ window.addEventListener("hashchange", route);
 // → the right one (Previous, older). Not while typing or with a modifier key.
 document.addEventListener("keydown", (e) => {
   if (!["ArrowLeft", "ArrowRight"].includes(e.key) || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-  if (!/^#\/(activity|together)\//.test(location.hash) || e.target.closest?.("input, textarea, select, [contenteditable=true], .maplibregl-map")) return;
+  if (!/^#\/(activity|together|wellbeing\/night)\//.test(location.hash) || e.target.closest?.("input, textarea, select, [contenteditable=true], .maplibregl-map")) return;
   const label = e.key === "ArrowLeft" ? "Next" : "Previous";
   const b = [...view.querySelectorAll(".page-head .switch button[data-go]")].find((x) => x.textContent.trim() === label);
   if (b) { e.preventDefault(); location.hash = b.dataset.go; }

@@ -5,6 +5,10 @@ then extend the MCP (SPEC §12e) with it.
 
 ## Data not imported yet
 
+Sleep, HRV, Body Battery, heart rate and Pulse Ox from Garmin Connect are stored
+(`garmin_sleep`) and shown on the sleep pages; no MCP tool reads them yet. Sleep FIT files of
+older exports are not read.
+
 The files are kept (`files.status = 'skipped'`), so they can be read later without a new
 download. Until then the MCP lists these metrics as unavailable (`mcp.metrics.UNAVAILABLE`);
 `inspect_fit` already decodes the raw files.

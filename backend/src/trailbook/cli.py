@@ -102,20 +102,21 @@ def cmd_scan(conn, args) -> int:
         if source == "garmin" and not args.no_garmin:
             jobs.write_progress(conn, state="running", phase="garmin", started_at=started, done=0)
 
-            def garmin_progress(person, downloaded, name):
+            def garmin_progress(person, downloaded, name, sleep_days=0):
                 jobs.write_progress(
                     conn, state="running", phase="garmin", started_at=started,
-                    done=downloaded, current=f"{person}: {name or ''}",
+                    done=downloaded, current=f"{person}: {name or ''}", sleep_days=sleep_days,
                 )  # fmt: skip
 
             synced = garmin.sync_all(conn, uploads_dir, progress=garmin_progress)
             (log.warning if synced.errors or synced.stopped else log.info)(
-                "Garmin: %s activities downloaded, %s errors%s",
-                synced.downloaded, synced.errors,
+                "Garmin: %s activities downloaded, sleep of %s days, %s errors%s",
+                synced.downloaded, synced.sleep_days, synced.errors,
                 f" (stopped: {synced.stopped})" if synced.stopped else "",
             )  # fmt: skip
             out(
-                f"Garmin: {synced.downloaded} activities downloaded, {synced.errors} errors"
+                f"Garmin: {synced.downloaded} activities downloaded, "
+                f"sleep of {synced.sleep_days} days, {synced.errors} errors"
                 + (f" (stopped: {synced.stopped})" if synced.stopped else "")
             )
 

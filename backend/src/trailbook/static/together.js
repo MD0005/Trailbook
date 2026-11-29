@@ -248,7 +248,7 @@ async function renderTogether(aId, bId) {
   try {
     shared = await api(`together/${ids[0]}/${ids[1]}?` + new URLSearchParams({ ...togetherMatch(), ...filterQuery(TAB.filter || {}) }));
   } catch (e) {
-    view.innerHTML = `${backLink("#/activities", "Activities")}<div class="card">${state(esc(e.message), "bad")}</div>`;
+    view.innerHTML = `${backFrom("together", "#/activities", "Activities")}<div class="card">${state(esc(e.message), "bad")}</div>`;
     return;
   }
   // opened by its address with someone else chosen: choose these two
@@ -260,7 +260,7 @@ async function renderTogether(aId, bId) {
   const [a, b] = await Promise.all(ids.map((id) => api(`activities/${id}`)));
   const colors = shared.people.map(pairColor);
   view.innerHTML = `
-    ${backLink("#/activities", "Activities")}
+    ${backFrom("together", "#/activities", "Activities")}
     <div class="page-head"><h2 class="tb-activity-name">${typeIcon(a.activity_type, 24)}<span>${esc(sharedName(a, b))}</span><span class="head-date">${localTime(a)} · ${km(shared.together_m)} together · ${durMin(shared.together_s)} · ${num(shared.share * 100)} %</span></h2>
       <div class="badges" data-pair-badges></div><span class="spacer"></span>
       ${prevNextHtml(shared.prev && `#/together/${shared.prev.a}/${shared.prev.b}`, shared.next && `#/together/${shared.next.a}/${shared.next.b}`)}</div>

@@ -26,8 +26,7 @@ export, FIT/GPX/TCX files) are there to bring in older history or a second devic
   - [Windows app](#windows-app)
   - [Docker](#docker)
 - [First steps](#first-steps)
-- [Sensors in Home Assistant](#sensors-in-home-assistant)
-- [Records in Home Assistant](#records-in-home-assistant)
+- [Cards, sensors and records in Home Assistant](#cards-sensors-and-records-in-home-assistant)
 - [AI assistant (MCP)](#ai-assistant-mcp)
 - [Updating](#updating)
 - [Privacy](#privacy)
@@ -116,6 +115,8 @@ export, FIT/GPX/TCX files) are there to bring in older history or a second devic
 **And more**
 - Several people in one install; pick two to see the activities they did together.
 - Home Assistant sensors per person: VO2 max, running and cycling distance, with history.
+- Home Assistant [dashboard cards](#dashboard-cards): maps, activities, records and your
+  calendar.
 - New records as Home Assistant notifications and a sensor for your dashboards.
 - A built-in manual that explains every number.
 - Ask an [AI assistant](#ai-assistant-mcp) about your training: read-only access through
@@ -185,7 +186,8 @@ The same image runs on any machine with Docker (amd64 or arm64, e.g. a Raspberry
 - **Access:** a login with that password (log out at `/logout`). The compose file does not
   start without it; a plain `docker run` without a password has no login at all, so use that
   only if nobody else can reach the port.
-- Home Assistant notifications and the records sensor are only in the Home Assistant app.
+- [Cards, sensors and records in Home Assistant](#cards-sensors-and-records-in-home-assistant)
+  are only in the Home Assistant app.
 
 ## First steps
 
@@ -199,9 +201,43 @@ The same image runs on any machine with Docker (amd64 or arm64, e.g. a Raspberry
 In Home Assistant the watched folder must be inside a folder the app can see: `/share` (for example
 `/share/trailbook`), `/media` (read only) or the app's own config folder.
 
-## Sensors in Home Assistant
+## Cards, sensors and records in Home Assistant
 
-The Home Assistant app creates sensors for every person by itself, for example
+Only in the Home Assistant app: the house icon in Trailbook's header opens all three.
+
+### Dashboard cards
+
+You make a card in Trailbook and show it on any Home Assistant dashboard.
+
+| Card | Shows |
+|---|---|
+| Map | A heatmap, explorer tiles, squares or the cluster of one, several or all people |
+| Activity | The latest (or 2nd or 3rd latest) activity: the values you pick, its map and a chart |
+| Activity detailed | The whole activity page, laid out as on a phone |
+| Records | The record tables you pick, of all time or a period |
+| Calendar | 1 to 6 weeks of your calendar, with next week and week summaries if you like |
+
+1. Open **Home Assistant › Cards**, click **New card**, set it up with the live preview and
+   click **Create card**.
+2. Copy the card's text:
+
+   ```yaml
+   type: custom:trailbook-card
+   card: <id>
+   ```
+
+3. In your dashboard add a **Manual** card and paste it.
+
+- Later changes made in Trailbook show on the dashboard without editing it.
+- Every card has its own light or dark theme.
+- Cards are shown to Home Assistant **administrators** only.
+- Trailbook adds the card's dashboard resource itself. If it cannot (e.g. dashboards in YAML
+  mode), the **Cards** tab shows the address to add by hand, and says when Home Assistant needs
+  one restart.
+
+### Sensors
+
+Trailbook creates sensors for every person by itself, for example
 `sensor.trailbook_anna_run_distance_28d`: VO2 max (running), running and cycling over the last
 4 weeks, running and cycling this year, and the distance of all activities this year and of all
 time. Their
@@ -209,7 +245,7 @@ history since the first activity goes into Home Assistant's long-term statistics
 with what each one counts, under **Home Assistant › Sensors**, and switch off the ones you do
 not want.
 
-## Records in Home Assistant
+### Records
 
 When a new activity sets a record, Trailbook tells Home Assistant through one sensor,
 `sensor.trailbook_records`. A record is a top-3 place of all time or of this year: the best

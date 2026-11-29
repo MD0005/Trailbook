@@ -1,17 +1,19 @@
-// Wellbeing (docs/SPEC.md › Wellbeing): tabs Movement | Sleep | Recovery | Body in the top right,
-// the Time filter after the title (the last 12 months on every visit) and, on Movement, the
+// Wellbeing (docs/SPEC.md › Wellbeing): tabs Movement | Recovery | Body | Sleep overview | Sleep
+// list in the top right (the sleep tabs: sleep.js), the Time filter after the title (on every
+// visit: Sleep overview the last month, Sleep list all time, else the last 12 months) and, on
+// Movement, the
 // X-axis (Mixed: by day, the columns by week | Weeks | Months). Steps and floors: dots or
 // columns, a switch in the chart's header.
 
 const WB_TABS = [
   ["movement", "Movement", () => metricIcon("steps", 16)],
-  ["sleep", "Sleep", () => dayIc(`<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5Z" ${iconLine()}/>`, "--m-sleep")],
   ["recovery", "Recovery", () => dayIc(`<rect x="3" y="7" width="16" height="10" rx="2" ${iconLine()}/><path d="M21.5 10.5v3" ${iconLine()}/><path d="m11.5 8.5-2.5 4h3l-2 3" ${iconLine(1.7)}/>`, "--m-breath")],
   ["body", "Body", () => dayIc(`<circle cx="12" cy="5" r="2.5" ${iconLine()}/><path d="M5 9.5h14M12 9.5V15m0 0-3.5 6.5M12 15l3.5 6.5" ${iconLine()}/>`, "--m-energy")],
+  ["sleep", "Sleep overview", () => slMoon(16)],
+  ["sleep-list", "Sleep list", () => dayIc(`<path d="M9 6h11M9 12h11M9 18h11" ${iconLine()}/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" ${iconLine(2.8)}/>`, "--m-sleep")],
 ];
 const WB_X = [["mixed", "Mixed"], ["week", "Weeks"], ["month", "Months"]];
 const WB_PLANNED = {
-  sleep: "Sleep length and stages, sleep score, bed and wake times, the night's heart rate, breathing and HRV.",
   recovery: "HRV status against its baseline, resting heart rate, training readiness and Body Battery.",
   body: "Weight and body composition, blood pressure and VO2 max.",
 };
@@ -37,7 +39,11 @@ let WB_GROUPS = []; // the chart groups of the page (destroyed on the next draw)
 
 async function renderWellbeing(tab, params) {
   tab = WB_TABS.some(([k]) => k === tab) ? tab : "movement";
-  if (!timeActive(params)) params = { ...params, last: "1y" }; // fixed default (the last 12 months), every visit
+  const chosen = Object.fromEntries(TIME_KEYS.filter((k) => params[k]).map((k) => [k, params[k]]));
+  const sleepTab = tab === "sleep" || tab === "sleep-list";
+  // fixed defaults, every visit: the last month on Sleep overview, all time on Sleep list, else
+  // the last 12 months
+  if (!timeActive(params)) params = { ...params, last: tab === "sleep" ? "1m" : tab === "sleep-list" ? "all" : "1y" };
   // X-axis and the looks: kept while on the page (Movement and Body each their own X-axis)
   const xList = tab === "body" ? WB_BODY_X : WB_X, xKey = tab === "body" ? "wbBodyX" : "wbX";
   let x = xList.some(([k]) => k === TAB[xKey]) ? TAB[xKey] : xList[0][0];
@@ -57,11 +63,19 @@ async function renderWellbeing(tab, params) {
   const head = view.querySelector(".page-head");
   bindBadges(head);
   bindFilterBadges(head, `#/wellbeing/${tab}`, params, { allTime: "all" });
-  const time = Object.fromEntries(TIME_KEYS.filter((k) => params[k]).map((k) => [k, params[k]]));
-  head.querySelectorAll("[data-switch=wbtab]").forEach((b) => b.onclick = () => {
-    location.hash = `#/wellbeing/${b.dataset.value}` + (Object.keys(time).length ? "?" + new URLSearchParams(time) : "");
+  head.querySelectorAll("[data-switch=wbtab]").forEach((b) => b.onclick = () => { // a chosen period goes along
+    location.hash = `#/wellbeing/${b.dataset.value}` + (Object.keys(chosen).length ? "?" + new URLSearchParams(chosen) : "");
   });
   const box = view.querySelector("[data-wb]");
+  if (sleepTab) {
+    const { types, workouts, ...q } = filterQuery(params);
+    const data = await api("wellbeing/sleep?" + new URLSearchParams({ person: CURRENT, ...q }));
+    WB_GROUPS.forEach((g) => g.destroy());
+    WB_GROUPS = [];
+    if (tab === "sleep") sleepOverview(box, data);
+    else sleepList(box, data, { ...chosen, sort: params.sort, dir: params.dir });
+    return;
+  }
   if (tab !== "movement" && tab !== "body") {
     box.innerHTML = `<div class="card"><div class="card-row">${state("Planned", "warn")}</div>${hint(WB_PLANNED[tab])}</div>`;
     return;

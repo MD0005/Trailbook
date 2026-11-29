@@ -307,6 +307,50 @@ equally); hovering one marks its point. A pinned value shows every series of the
 - Intensity minutes carry the activity icons under the x axis as Fitness does, but one per column (`marksPerX`: the type done most often that week or month, smaller, with the count); hovering one marks its column (the others fade), a click lists its activities. Icons never touch: columns under 22 px drop the count and the icon shrinks (to 10 px); under 14 px they are dots (columns under 9 px apart share one), and hovering a dot opens the list.
 - All charts of the tab are linked by period (a day → its week or month).
 
+## Wellbeing › Sleep
+
+- **Overview**: SVG charts in the card style (`sleep.js`: framed plot, dashed grid, date ticks as
+  many as fit, the pills in a side column of one width, 128 px), all three on one left and right
+  edge and one time scale; heights 140 (score), 420 (stages) and 240 px (bedtime), changed with
+  the grip on a card (130 / 180–640 px).
+- **Columns**: one per night while they fit (a column needs 22 px), else weeks (from Monday),
+  else months; the title names the averaging. The first and the last week or month are whole.
+  X labels: the date of a night (`30 Oct`), the week number (`W44`, counted as on Movement) or
+  the month (`Oct`); weeks and months carry the year under the first label of each year.
+- **Score**: one row of circles, no y axis; the size, the gold and the number are the score (40
+  and under smallest and palest, 100 largest and deep gold; the same gold on the list and the
+  night page, `slGold`). Pointing at a circle - or at a column or night of the charts
+  below - unrolls seven lines out of it (duration, deep,
+  light, REM, awakenings, restlessness, stress): they start under the circle, part
+  up to one level just above the circles and from there run straight up side by side, 10 px
+  apart, beyond the column and kept inside the plot (drawn out in 0,6 s, the middle ones first; at once with reduced motion). A
+  line ends at one of four heights = Poor (right after the bend), Fair,
+  Good, Excellent (the top), in even steps (`slRise`, the same on the night page); they stay while the pointer is over them; the tooltip names the part, the
+  rating and the measurement. Pills: Max score, Avg score, Weakest night.
+- **Stages**: columns stacked deep, light, REM, with the time awake on top; the sleep need a
+  faint dotted stepped line (stronger while its pill is pointed at). Pills: Max length, Avg
+  length, the average of each stage (`Awake avg`…; hover: that stage alone) and `Sleep need
+  avg`, its badge framed by a dashed line.
+- **Bedtime and wake-up**: per night a thin rounded line from falling asleep (blue) to waking
+  (amber), a dot at each end while a day is at least 9 px wide, the evening on top; never
+  averaged. Times on this scale and on the night page's cloud without a leading zero (`5:00`),
+  in small type. Two faint trend lines (the Body weight's fit); the averages draw a dashed line only
+  while their pill is pointed at. Pills, top down: Earliest bedtime, Avg bedtime, Avg wake-up, Latest
+  wake-up.
+- **Linking**: a circle, column or night pointed at marks the same nights on all three (the rest
+  fades, no shading behind); a pill marks its night, stage or line, a click keeps it.
+- **One colour per part** of the score, wherever it shows: duration teal (every length of sleep:
+  pills, list, night tiles), deep dark blue, light blue, REM violet, awake / awakenings amber,
+  restlessness green, stress red.
+- **Night page**: three standard charts (heart rate, HRV columns, Body Battery), each beside its
+  card (250 px), over one clock (`kind: "clock"`, one `xRange`), one side column, the crosshair
+  carried between them. Pills of values on the curve top down by value (`slLevels`), shares last.
+  The Body Battery card's values hover the chart's pills. Body Battery gets a point at the first
+  and last minute of the night, between the readings on both sides.
+- **Night cards**: SVG drawn in the card's own size where it fills it (bedtime cloud, range
+  charts; redrawn by a `ResizeObserver`). Orange marks this night among others (time, stress);
+  linking by `data-part` and `data-night` (`slLinks`).
+
 ## Wellbeing › Body
 
 - **Weight**: the standard chart (date axis, a dot per weigh-in); the trend (orange, solid; the longer

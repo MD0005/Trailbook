@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from . import __version__, analysis, db, homeassistant, importer, streams
+from . import __version__, analysis, db, homeassistant, importer, merge, streams
 
 log = logging.getLogger("trailbook.garmin")
 
@@ -317,6 +317,7 @@ class SyncResult:
     matched: int = 0  # already here (e.g. from a folder): list data and title only
     queued_files: int = 0
     errors: int = 0
+    sleep_days: int = 0  # days asked for sleep and night data
     stopped: str | None = None  # reason the whole run stopped early
     persons: list[str] = field(default_factory=list)
 
@@ -361,15 +362,19 @@ def _match_local(conn: sqlite3.Connection, person_id: str, item: dict) -> int | 
 
 def _refresh_summary(conn: sqlite3.Connection, person_id: str, item: dict) -> None:
     """A Connect activity we already have, seen again in the list: keep its newest list data
-    (no request of its own)."""
-    summary = _summary(item)
+    (no request of its own), merged over the stored one."""
     row = conn.execute(
         """SELECT summary FROM garmin_activities
            WHERE person_id = ? AND activity_id = ?""",
         (person_id, int(item["activityId"])),
     ).fetchone()
-    if row is None or row["summary"] == summary:
+    if row is None:
         return
+    old = json.loads(row["summary"]) if row["summary"] else None
+    best = merge.keep_best(old, json.loads(_summary(item)))
+    if best == old:
+        return
+    summary = json.dumps(best)
     conn.execute(
         "UPDATE garmin_activities SET summary = ? WHERE person_id = ? AND activity_id = ?",
         (summary, person_id, int(item["activityId"])),
@@ -512,6 +517,8 @@ def sync_person(
     **client_kwargs,
 ) -> int:
     """Download new activities of one person, then continue the history. Returns downloads."""
+    from . import garminsleep  # it builds on this module
+
     pid = row["person_id"]
     client = client_for(row, **client_kwargs)
     done = 0
@@ -615,6 +622,14 @@ def sync_person(
         done += _fetch_details(conn, client, pid, budget - done)
         fetch_days(conn, client, pid)
         fetch_weights(conn, client, pid)
+
+        def night_asked(_day: str) -> None:
+            result.sleep_days += 1
+            if progress:
+                progress(person=pid, downloaded=result.downloaded, name="sleep",
+                         sleep_days=result.sleep_days)  # fmt: skip
+
+        garminsleep.fetch(conn, client, pid, progress=night_asked)
     except GarminError as exc:
         _save_token(conn, pid, client)
         _set_status(conn, pid, "error", str(exc))
@@ -704,8 +719,22 @@ def day_contents(summary: dict) -> list[list]:
     return out
 
 
+def history_floor(conn: sqlite3.Connection, pid: str, today: date) -> str:
+    """The oldest day the daily values of a person go back to: the *Download from* date, else
+    their first activity, else a year back."""
+    row = conn.execute(
+        "SELECT history_from FROM garmin_accounts WHERE person_id = ?", (pid,)
+    ).fetchone()
+    first = conn.execute(
+        f"SELECT MIN({analysis.LOCAL_DAY_SQL}) FROM activities WHERE person_id = ?", (pid,)
+    ).fetchone()[0]
+    return row[0] or first or (today - timedelta(days=DAYS_DEFAULT_BACK)).isoformat()
+
+
 def _store_days(conn: sqlite3.Connection, pid: str, body: bytes) -> int:
-    """Store the days of a daily summaries answer that have wellness data; returns how many."""
+    """Store the days of a daily summaries answer that have wellness data, merged over the
+    stored ones (nothing is lost, merge.keep_best); returns how many. A day that did not
+    change is not written: `fetched_at` is when its data last changed."""
     data = json.loads(body or b"{}")
     items = data.get("data") if isinstance(data, dict) else data
     now = importer.now_iso()
@@ -714,13 +743,20 @@ def _store_days(conn: sqlite3.Connection, pid: str, body: bytes) -> int:
         day = item.get("calendarDate") if isinstance(item, dict) else None
         if not day or not item.get("includesWellnessData"):
             continue
+        row = conn.execute(
+            "SELECT summary FROM garmin_days WHERE person_id = ? AND day = ?", (pid, day)
+        ).fetchone()
+        old = json.loads(row[0]) if row else None
+        item = merge.keep_best(old, item)
+        n += 1
+        if item == old:
+            continue
         conn.execute(
             """INSERT INTO garmin_days (person_id, day, summary, fetched_at) VALUES (?, ?, ?, ?)
                ON CONFLICT(person_id, day) DO UPDATE SET
                    summary = excluded.summary, fetched_at = excluded.fetched_at""",
             (pid, day, json.dumps(item, separators=(",", ":")), now),
         )
-        n += 1
     return n
 
 
@@ -731,18 +767,14 @@ def fetch_days(
     the last DAYS_RECENT days again (today is still counting) and for any days since the
     previous run (`days_to`), then fills the history backwards (`days_from`), DAYS_CHUNK days
     a request and DAYS_CHUNKS_PER_RUN requests a run, down to the *Download from* date or the
-    person's first activity (else a year back). A stored day is replaced when asked again. An
-    answer the key is not allowed to get is skipped quietly; refusals and server errors stop
-    the run."""
+    person's first activity (else a year back). A day asked for again is merged over the
+    stored one. An answer the key is not allowed to get is skipped quietly; refusals and
+    server errors stop the run."""
     today = today or date.today()
     row = conn.execute(
-        "SELECT history_from, days_from, days_to FROM garmin_accounts WHERE person_id = ?",
-        (pid,),
+        "SELECT days_from, days_to FROM garmin_accounts WHERE person_id = ?", (pid,)
     ).fetchone()
-    first = conn.execute(
-        f"SELECT MIN({analysis.LOCAL_DAY_SQL}) FROM activities WHERE person_id = ?", (pid,)
-    ).fetchone()[0]
-    floor = row["history_from"] or first or (today - timedelta(days=DAYS_DEFAULT_BACK)).isoformat()
+    floor = history_floor(conn, pid, today)
 
     def ask(start: date, end: date) -> int | None:
         try:
@@ -805,7 +837,9 @@ def fetch_days(
 
 
 def _store_weights(conn: sqlite3.Connection, pid: str, body: bytes) -> int:
-    """Store the weigh-ins of a weight range answer (grams → kg; 0 = not measured)."""
+    """Store the weigh-ins of a weight range answer (grams → kg; 0 = not measured). A value
+    a later answer lacks stays; an unchanged weigh-in is not written (`fetched_at`: when it
+    last changed)."""
     data = json.loads(body or b"{}")
     now = importer.now_iso()
     n = 0
@@ -824,10 +858,21 @@ def _store_weights(conn: sqlite3.Connection, pid: str, body: bytes) -> int:
                                                muscle_kg, bone_kg, bmi, source, fetched_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(person_id, ts) DO UPDATE SET
-                       weight = excluded.weight, fat_pct = excluded.fat_pct,
-                       water_pct = excluded.water_pct, muscle_kg = excluded.muscle_kg,
-                       bone_kg = excluded.bone_kg, bmi = excluded.bmi,
-                       source = excluded.source, fetched_at = excluded.fetched_at""",
+                       weight = excluded.weight,
+                       fat_pct = COALESCE(excluded.fat_pct, fat_pct),
+                       water_pct = COALESCE(excluded.water_pct, water_pct),
+                       muscle_kg = COALESCE(excluded.muscle_kg, muscle_kg),
+                       bone_kg = COALESCE(excluded.bone_kg, bone_kg),
+                       bmi = COALESCE(excluded.bmi, bmi),
+                       source = COALESCE(excluded.source, source),
+                       fetched_at = excluded.fetched_at
+                   WHERE excluded.weight IS NOT weight
+                       OR COALESCE(excluded.fat_pct, fat_pct) IS NOT fat_pct
+                       OR COALESCE(excluded.water_pct, water_pct) IS NOT water_pct
+                       OR COALESCE(excluded.muscle_kg, muscle_kg) IS NOT muscle_kg
+                       OR COALESCE(excluded.bone_kg, bone_kg) IS NOT bone_kg
+                       OR COALESCE(excluded.bmi, bmi) IS NOT bmi
+                       OR COALESCE(excluded.source, source) IS NOT source""",
                 (pid, _iso(datetime.fromtimestamp(ts / 1000, UTC)), round(w / 1000, 3),
                  val("bodyFat"), val("bodyWater"), val("muscleMass", 0.001),
                  val("boneMass", 0.001), val("bmi"), m.get("sourceType"), now),
@@ -845,13 +890,9 @@ def fetch_weights(
     start as the daily summaries. A key not allowed to get them is skipped quietly."""
     today = today or date.today()
     row = conn.execute(
-        "SELECT history_from, weights_from, weights_to FROM garmin_accounts WHERE person_id = ?",
-        (pid,),
+        "SELECT weights_from, weights_to FROM garmin_accounts WHERE person_id = ?", (pid,)
     ).fetchone()
-    first = conn.execute(
-        f"SELECT MIN({analysis.LOCAL_DAY_SQL}) FROM activities WHERE person_id = ?", (pid,)
-    ).fetchone()[0]
-    floor = row["history_from"] or first or (today - timedelta(days=DAYS_DEFAULT_BACK)).isoformat()
+    floor = history_floor(conn, pid, today)
 
     def ask(start: date, end: date) -> bool:
         try:
