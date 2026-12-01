@@ -90,7 +90,11 @@ export, FIT/GPX/TCX files) are there to bring in older history or a second devic
 **Wellbeing**
 - **Movement**: steps, floors and intensity minutes against your goals, with the best and
   worst day of the week.
+- **Stress & recovery**: HRV against its baseline, resting heart rate, Body Battery, the day by
+  hour with your sleep and activities on it, and the time in each level of stress.
 - **Body**: weight and its trend, body composition, BMI and VO2 max.
+- **Sleep**: the score and its parts, the stages, bedtime and wake-up of every night, and a page
+  for each night.
 
 <table><tr><td align="center" valign="top"><a href="docs/screenshots/wellbeing.png"><img src="docs/screenshots/wellbeing.png" alt="Wellbeing › Movement" width="430"></a><br><sub><em>Wellbeing › Movement</em></sub></td></tr></table>
 
@@ -125,7 +129,6 @@ export, FIT/GPX/TCX files) are there to bring in older history or a second devic
 - Older history from a Strava export, a folder or an upload; duplicates are skipped.
 - One-click backup and move to another device.
 - Light on resources: near-zero CPU when idle.
-- 🚧 Sleep and recovery in Wellbeing are coming.
 
 ## Installation
 
@@ -350,8 +353,7 @@ provider.
 
 ## In development
 
-- 🚧 **Wellbeing › Sleep and Recovery** — sleep, HRV, resting heart rate, training readiness
-  and Body Battery.
+- 🚧 **Wellbeing › Training readiness and skin temperature** — not imported yet.
 - 🚧 **More sources** — further services under *Settings › Other sources*.
 - 🚧 **Home Assistant automations** — start an import from an automation.
 

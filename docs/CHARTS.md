@@ -241,6 +241,8 @@ The activity charts of both people, one column each (SPEC §10a), coupled on one
   Hovering the plot: a vertical line with the exact date in a flag on the x axis; hovering a
   bar: its dates, then the device, its serial number, first and last date, activities, time and
   distance (the same without the stretch on a picture).
+  Electronics: on each day with an activity, a stronger line of the bar's colour (9 px to hit);
+  hovering names the day, a click opens the activity (a day with several: the list of that day).
   A joined line (Electronics): one rounded bar per unbroken stretch of its devices, cut where
   one starts or ends; each part in its device's colour, the height shared equally by those in
   use then; the label is the first one's picture and ×n, its tooltip names them with their
@@ -307,7 +309,7 @@ equally); hovering one marks its point. A pinned value shows every series of the
 - Intensity minutes carry the activity icons under the x axis as Fitness does, but one per column (`marksPerX`: the type done most often that week or month, smaller, with the count); hovering one marks its column (the others fade), a click lists its activities. Icons never touch: columns under 22 px drop the count and the icon shrinks (to 10 px); under 14 px they are dots (columns under 9 px apart share one), and hovering a dot opens the list.
 - All charts of the tab are linked by period (a day → its week or month).
 
-## Wellbeing › Sleep
+## Sleep
 
 - **Overview**: SVG charts in the card style (`sleep.js`: framed plot, dashed grid, date ticks as
   many as fit, the pills in a side column of one width, 128 px), all three on one left and right
@@ -346,7 +348,7 @@ equally); hovering one marks its point. A pinned value shows every series of the
 - **Night page**: three standard charts (heart rate, HRV columns, Body Battery), each beside its
   card (250 px), over one clock (`kind: "clock"`, one `xRange`), one side column, the crosshair
   carried between them. Pills of values on the curve top down by value (`slLevels`), shares last.
-  The Body Battery card's values hover the chart's pills. Body Battery gets a point at the first
+  A chart whose curve Garmin no longer has (older nights) is not shown, not even as an empty card: its card moves to one row with the other cards that have no chart, side by side. The Body Battery card's values hover the chart's pills. Body Battery gets a point at the first
   and last minute of the night, between the readings on both sides.
 - **Night card grid** (`slArrange`, 24 columns, no empty place): score 6, time 6, need 4,
   bedtime 8; stages 12, stress, respiration, Pulse Ox 4 each. Without one of the last three the
@@ -355,6 +357,50 @@ equally); hovering one marks its point. A pinned value shows every series of the
 - **Night cards**: SVG drawn in the card's own size where it fills it (bedtime cloud, range
   charts; redrawn by a `ResizeObserver`). Orange marks this night among others (time, stress);
   linking by `data-part` and `data-night` (`slLinks`).
+
+## Wellbeing › Stress & recovery
+
+Built in the frame of Sleep (`recovery.js` on the helpers of `sleep.js`): SVG charts
+in the card style, all on one left and right edge, one time scale and one side column of 128 px.
+With an Additional series on, every chart leaves 64 px on the right (the axis) so the edges still
+agree.
+
+- **Columns**: a day up to 60 days; then weeks (from Monday, numbered as on Movement) up to 52 of
+  them (371 days); then months. The title names the averaging ("weekly average"). Every value is
+  the average of the days in the column that have it.
+- **HRV** (260 px): a dot per night in the colour of its state against Garmin's baseline (blue in
+  the balanced range, amber outside, red when low); a column of weeks or months is judged by its
+  average. The baseline is a pale band, Garmin's 7-day average a line. Pills, top down by value:
+  Highest, 7-day avg, Avg, Lowest, then Out of balance (marks those nights) and Baseline (in the
+  colour of the band, which it shows alone).
+- **Resting heart rate** (220 px): dots and a smoothed trend (the fit of the weight trend); pills
+  Highest, Avg, Lowest, Trend (the line alone).
+- **Additional series** (HRV and resting heart rate, the badge of Body's weight chart): Training
+  load, a faint column per day, week or month (the average daily load, Fitness's) on its own scale
+  with an axis on the right.
+- **Body Battery** (240 px, 0–100): a thin line per day from the highest level (a filled dot) down
+  to the lowest (a ring), fading as it falls, as the bedtime lines of Sleep; charged and drained in
+  the tooltip. Never averaged: a line per day however long the period (thinner, without the dots,
+  when they are close); the pills count the days. Pills: Max, Avg high, Avg low, Min (a dashed line or the
+  day), then Charged avg and Drained avg.
+- **Body Battery by hour / Heart rate by hour** (*Show* badge): a row per column (the newest on
+  top), 24 cells wide (a row 22 px high, 28 px for months; the grip changes it), the colour deeper
+  with the value (Body Battery 0–100 in its blue; heart rate between its 3rd and 97th percentile, in
+  red). **Bars** on the rows, in two lanes so they never touch: activities (the text colour) above, sleep
+  (gold) below. A cell under a bar opens the night or the activity (several: a list to choose from); rows of weeks and months show
+  the average sleep window, a dot in a cell: an activity started in that hour. Pills (awake hours
+  only, where it matters): Body Battery - Fullest hour, Emptiest hour, Biggest drain, Heaviest hours (the cells whose
+  fall from the hour before is in the top quarter of all falls while awake; it marks single cells,
+  not whole hours); heart rate -
+  Peak hour, Calmest hour. Pointing at one marks that hour in every row. Sleep and activities have no legend, only chips (Sleep: the average sleep; Activities: their
+  count; pointing at one shows its bars alone). Under the plot only the colour scale.
+- **Stress** (340 px): the time of an average day in rest, low, medium and high stress (Garmin's
+  bands), stacked from the bottom. Pills: the four parts in the order of the stack, the highest
+  level on top (pointing at one shows it alone), Avg
+  stress, Most stressful day, Calmest day, Stressful weekday, Calmest weekday (the chart shows that
+  weekday alone while pointed at).
+- **Linking**: a column or row pointed at marks the same days on every chart (the rest fades); a
+  pill marks its day, hour or part; a click keeps it. A click on a column opens its night.
 
 ## Wellbeing › Body
 

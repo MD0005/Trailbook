@@ -18,6 +18,7 @@ from . import (
     backup,
     db,
     garmin,
+    garminweb,
     hasensors,
     importer,
     jobs,
@@ -119,6 +120,25 @@ def cmd_scan(conn, args) -> int:
                 f"sleep of {synced.sleep_days} days, {synced.errors} errors"
                 + (f" (stopped: {synced.stopped})" if synced.stopped else "")
             )
+
+        if not args.no_garmin:
+            # the optional Garmin Connect sign-in (extra data); a person is asked for at most
+            # once a day, so most runs do nothing here
+            try:
+                web = garminweb.run_due(
+                    conn,
+                    progress=lambda person, day: jobs.write_progress(
+                        conn,
+                        state="running",
+                        phase="garmin",
+                        started_at=started,
+                        current=f"{person}: extra data {day}",
+                    ),  # fmt: skip
+                )
+                if web:
+                    out(f"Garmin extra data: {web} days")
+            except Exception:  # noqa: BLE001 - never stop the import for it
+                log.exception("Garmin extra data failed")
 
         result = importer.ImportResult()
         if not args.no_import:

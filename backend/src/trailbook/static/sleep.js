@@ -1,5 +1,5 @@
-// Wellbeing › Sleep (docs/SPEC.md › Wellbeing, docs/CHARTS.md): Sleep overview (three linked
-// charts over the nights: score with its parts, stages, bedtime and wake-up), Sleep list (a
+// Sleep (own page; docs/SPEC.md › Sleep, docs/CHARTS.md): Overview (three linked
+// charts over the nights: score with its parts, stages, bedtime and wake-up), List (a
 // table of the nights) and the page of one night. Data: Garmin Connect (/api/wellbeing/sleep).
 
 // The parts of the sleep score, in the order of their bars: Garmin rates each in four steps.
@@ -35,7 +35,32 @@ const slDur = (s) => (s == null ? "–" : s < 3600 ? `${Math.round(s / 60)}min` 
 const slShort = (day) => `${+day.slice(8)} ${WB_MONTHS[+day.slice(5, 7) - 1]}`;
 const slDayIdx = (day, from) => Math.round((wbMs(day) - wbMs(from)) / DAY);
 const slAdd = (day, n) => isoDay(new Date(wbMs(day) + n * DAY));
-const slHref = (day) => `#/wellbeing/night/${day}`;
+const slHref = (day) => `#/sleep/night/${day}`;
+
+// The Sleep page (#/sleep, #/sleep/list): tabs Overview | List in the top right and the Time
+// filter after the title (on every visit: Overview the last month, List all time).
+const SL_TABS = [["overview", "Overview", () => slMoon(16)],
+  ["list", "List", () => dayIc(`<path d="M9 6h11M9 12h11M9 18h11" ${iconLine()}/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" ${iconLine(2.8)}/>`, "--m-sleep")]];
+async function renderSleep(tab, params) {
+  tab = tab === "list" ? "list" : "overview";
+  const chosen = Object.fromEntries(TIME_KEYS.filter((k) => params[k]).map((k) => [k, params[k]]));
+  if (!timeActive(params)) params = { ...params, last: tab === "list" ? "all" : "1m" };
+  const sw = switchHtml("sltab", SL_TABS.map(([k, l, icon]) => [k, `${icon()}<span>${l}</span>`]), tab);
+  view.innerHTML = `${pageHead("Sleep", timeBadge(params), sw)}<div class="charts" data-wb><div class="page-loader">${loaderHtml()}</div></div>`;
+  const head = view.querySelector(".page-head");
+  bindBadges(head);
+  bindFilterBadges(head, tab === "list" ? "#/sleep/list" : "#/sleep", params, { allTime: "all" });
+  head.querySelectorAll("[data-switch=sltab]").forEach((b) => b.onclick = () => { // a chosen period goes along
+    location.hash = (b.dataset.value === "list" ? "#/sleep/list" : "#/sleep") + (Object.keys(chosen).length ? "?" + new URLSearchParams(chosen) : "");
+  });
+  const box = view.querySelector("[data-wb]");
+  const { types, workouts, ...q } = filterQuery(params);
+  const data = await api("wellbeing/sleep?" + new URLSearchParams({ person: CURRENT, ...q }));
+  WB_GROUPS.forEach((g) => g.destroy());
+  WB_GROUPS = [];
+  if (tab === "overview") sleepOverview(box, data);
+  else sleepList(box, data, { ...chosen, sort: params.sort, dir: params.dir });
+}
 
 // The measurement behind a part, as text: "19 % · ideal 16–33 %".
 function slPartValue(key, p) {
@@ -450,14 +475,14 @@ function sleepList(box, data, params) {
     return (x < y ? -1 : x > y ? 1 : 0) * way || b.day.localeCompare(a.day);
   });
   box.innerHTML = `<div class="card">${tableHtml(columns, rows, params, rows.length)}</div>`;
-  bindTable("#/wellbeing/sleep-list", params);
+  bindTable("#/sleep/list", params);
 }
 
 // ---- the page of one night -----------------------------------------------------------------
 
 async function renderSleepNight(day) {
   const { night } = await api(`wellbeing/sleep/${encodeURIComponent(day || "")}?` + new URLSearchParams({ person: CURRENT }));
-  const back = backFrom("night", "#/wellbeing/sleep-list", "Sleep list");
+  const back = backFrom("night", "#/sleep/list", "Sleep list");
   if (!night) {
     view.innerHTML = `${back}<div class="card">${hint("No sleep data of this night.")}</div>`;
     return;
@@ -780,10 +805,12 @@ function slNightCharts(root, n) {
   WB_GROUPS.forEach((g) => g.destroy());
   WB_GROUPS = [];
   const { hr, hrv, battery } = n.curves;
-  const none = !hr.length && !hrv.length && !battery.length;
   const rows = [["hr", slRangeTile(n, "hr"), hr], ["hrv", slHrvTile(n), hrv], ["battery", slBatteryTile(n), battery]].filter(([, card, points]) => card || points.length);
-  root.innerHTML = rows.map(([key, card, points]) => `<div class="night-row${card ? "" : " wide"}">${card}${points.length ? `<div class="night-chart" data-night-${key}></div>`
-    : `<div class="card night-chart">${hint(none ? "No curves of this night: Garmin keeps them only for the last months." : "No curve of this night.")}</div>`}</div>`).join("");
+  // a chart without a curve is not shown (Garmin keeps the curves only for the last months): its
+  // card stands beside the other cards that have none, one row of them; the rest are card and chart
+  const alone = rows.filter(([, card, points]) => card && !points.length).map(([, card]) => card);
+  root.innerHTML = (alone.length ? `<div class="night-row cards">${alone.join("")}</div>` : "")
+    + rows.filter(([, , points]) => points.length).map(([key, card]) => `<div class="night-row${card ? "" : " wide"}">${card}<div class="night-chart" data-night-${key}></div></div>`).join("");
   const shared = {}, groups = [];
   let busy = false;
   // a time pointed at in one chart: the nearest point of the others

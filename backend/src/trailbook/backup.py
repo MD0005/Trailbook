@@ -164,7 +164,15 @@ def _snapshot(db_path: str | Path, target: Path, include_secrets: bool) -> dict:
         c.execute("PRAGMA journal_mode = DELETE")  # one self-contained file
         c.executemany("DELETE FROM settings WHERE key = ?", [(k,) for k in TRANSIENT_SETTINGS])
         c.execute("UPDATE garmin_accounts SET token = NULL, token_expires = NULL")
+        # the optional sign-in: the tokens never go along, the password only when asked for
+        c.execute("UPDATE garmin_web SET token = NULL, refresh_token = NULL, client_id = NULL")
         if not include_secrets:
+            c.execute(
+                "UPDATE garmin_web SET password = NULL, status = 'auth_error',"
+                " last_error = 'The sign-in is not included in the export: sign in again',"
+                " error_since = ?",
+                (importer.now_iso(),),
+            )
             for table in KEY_TABLES:
                 c.execute(
                     f"UPDATE {table} SET api_key = '', key_hint = NULL, status = 'auth_error',"

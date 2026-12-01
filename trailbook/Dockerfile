@@ -5,9 +5,10 @@ FROM ${BUILD_FROM}
 ARG BUILD_ARCH=amd64
 ARG BUILD_VERSION=dev
 
-# Pure-Python dependencies only: nothing is compiled, also on aarch64.
+# Nothing is compiled: the base is pure Python, the optional Garmin sign-in (extra `web`) has
+# prebuilt wheels for aarch64 and musl.
 COPY backend /tmp/backend
-RUN pip install --no-cache-dir /tmp/backend && rm -rf /tmp/backend
+RUN pip install --no-cache-dir "/tmp/backend[web]" && rm -rf /tmp/backend
 
 # /data persists across updates (database, archive); /share, /media and /config are mapped.
 ENV TRAILBOOK_DB=/data/trailbook.db \

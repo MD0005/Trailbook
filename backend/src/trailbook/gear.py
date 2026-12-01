@@ -258,6 +258,7 @@ def _scales(conn, person_id: str, keep) -> list[dict]:
             "last": _moment(counted[-1]), "last_start": counted[-1]["start_time_utc"],
             "first_start": all_of[0]["start_time_utc"],
             "spans": spans([date.fromisoformat(_moment(w)["day"]) for w in counted]),
+            "uses": [],
         })  # fmt: skip
     return sorted(out, key=lambda s: (s["first_start"], s["key"]))
 
@@ -312,6 +313,7 @@ def summary(conn: sqlite3.Connection, person_id: str, where=(), params=()) -> di
             "first": _moment(acts[0]),
             "last": _moment(acts[-1]),
             "spans": spans([date.fromisoformat(_moment(a)["day"]) for a in acts]),
+            "uses": [[m["day"], m["activity_id"]] for m in map(_moment, acts)],
             "last_start": acts[-1]["start_time_utc"],
             "types": [
                 {"type": t, "activities": n}

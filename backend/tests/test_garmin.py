@@ -7,9 +7,10 @@ import json
 import urllib.parse
 import zipfile
 
+import pytest
 from conftest import make_fit
 
-from trailbook import garmin, importer, streams
+from trailbook import db, garmin, importer, streams
 
 
 class FakeGarmin:
@@ -101,6 +102,87 @@ def test_history_is_filled_over_several_runs_without_duplicates(conn, tmp_path):
     r4 = garmin.sync_all(conn, uploads, transport=fake, gap_s=0)
     assert r4.downloaded == 1
     assert sum(c.startswith("GET /download") for c in fake.calls) == downloads_before + 1
+
+
+def _add_new(fake, n, first=9000):
+    """`n` activities newer than everything on the fake server."""
+    fake.activities[:0] = [
+        {"activityId": first + i, "activityName": f"New {i}", "startTimeGMT": None}
+        for i in reversed(range(n))
+    ]
+
+
+def _sync(conn, uploads, fake, **kwargs):
+    return garmin.sync_all(conn, uploads, transport=fake, gap_s=0, **kwargs)
+
+
+def test_more_new_activities_than_one_run_takes(conn, tmp_path):
+    fake = FakeGarmin(55)
+    uploads = _setup(conn, fake, tmp_path)
+    _sync(conn, uploads, fake)
+    assert garmin.accounts(conn)["anna"]["backfill_done"]
+
+    _add_new(fake, 70)
+    assert _sync(conn, uploads, fake).downloaded == 60
+    assert not garmin.accounts(conn)["anna"]["backfill_done"]
+    assert _sync(conn, uploads, fake).downloaded == 10
+    assert _downloads(conn) == 125 and garmin.accounts(conn)["anna"]["backfill_done"]
+
+    # done again: the next run reads the first page only
+    fake.calls.clear()
+    _sync(conn, uploads, fake)
+    assert sum(c.endswith(garmin.SEARCH_PATH) for c in fake.calls) == 1
+
+
+@pytest.mark.parametrize("failing", [9052, 9002])  # on the first list page / on the second
+def test_run_cut_short_leaves_no_gap(conn, tmp_path, failing):
+    fake = FakeGarmin(55)
+    uploads = _setup(conn, fake, tmp_path)
+    _sync(conn, uploads, fake)
+    _add_new(fake, 55)
+    fake.fail_download[failing] = 429
+    assert _sync(conn, uploads, fake).stopped
+    fake.fail_download.clear()
+    _sync(conn, uploads, fake)
+    assert _downloads(conn) == 110
+
+
+def test_interrupted_page_pushed_down_by_newer_activities(conn, tmp_path):
+    fake = FakeGarmin(55)
+    uploads = _setup(conn, fake, tmp_path)
+    _sync(conn, uploads, fake)
+    _add_new(fake, 20)
+    assert _sync(conn, uploads, fake, max_downloads=5).downloaded == 5
+    _add_new(fake, 45, first=9500)  # the 15 left are now partly beyond the first page
+    _sync(conn, uploads, fake)
+    _sync(conn, uploads, fake)
+    assert _downloads(conn) == 120
+
+
+def test_many_new_activities_during_the_first_history_pass(conn, tmp_path):
+    fake = FakeGarmin(150)
+    uploads = _setup(conn, fake, tmp_path)
+    _sync(conn, uploads, fake, max_downloads=100)
+    _add_new(fake, 70)
+    for _ in range(3):
+        _sync(conn, uploads, fake, max_downloads=100)
+    assert _downloads(conn) == 220 and garmin.accounts(conn)["anna"]["backfill_done"]
+
+
+def test_update_reads_the_whole_list_again(tmp_path, monkeypatch):
+    path = tmp_path / "t.db"
+    with monkeypatch.context() as m:
+        m.setattr(db, "MIGRATIONS", db.MIGRATIONS[:51])
+        m.setattr(db, "SCHEMA_VERSION", 51)
+        conn = db.connect(path)
+        fake = FakeGarmin(3)
+        _setup(conn, fake, tmp_path)
+        conn.execute("UPDATE garmin_accounts SET backfill_done = 1, backfill_offset = 3")
+        conn.close()
+    conn = db.connect(path)
+    row = conn.execute("SELECT backfill_done, backfill_offset FROM garmin_accounts").fetchone()
+    assert tuple(row) == (0, 0)
+    conn.close()
 
 
 def test_downloaded_files_import_and_dedupe_by_fit_id(conn, tmp_path):
@@ -234,6 +316,43 @@ def test_single_bad_activity_does_not_block_others(conn, tmp_path):
     fake.fail_download[1002] = 404
     r = garmin.sync_all(conn, uploads, transport=fake, gap_s=0)
     assert r.downloaded == 3 and r.errors == 1
+    assert garmin.accounts(conn)["anna"]["failed"] == 1
+
+
+def _day_passes(conn):
+    conn.execute(
+        "UPDATE garmin_activities SET fetched_at = ? WHERE status = 'error'", (_hours_ago(25),)
+    )
+
+
+def test_failed_download_is_tried_again_after_a_day(conn, tmp_path):
+    fake = FakeGarmin(4)
+    fake.activities[1]["locationName"] = "Park"  # list data of activity 1002
+    uploads = _setup(conn, fake, tmp_path)
+    fake.fail_download[1002] = 404
+    _sync(conn, uploads, fake)
+    del fake.fail_download[1002]
+
+    assert _sync(conn, uploads, fake).downloaded == 0  # not before a day has passed
+    _day_passes(conn)
+    assert _sync(conn, uploads, fake).downloaded == 1
+    acc = garmin.accounts(conn)["anna"]
+    assert acc["failed"] == 0 and acc["downloaded"] == 4
+    row = conn.execute("SELECT summary FROM garmin_activities WHERE activity_id = 1002").fetchone()
+    assert json.loads(row[0])["locationName"] == "Park"
+
+
+def test_bad_zip_is_recorded_and_does_not_block_others(conn, tmp_path):
+    fake = FakeGarmin(4)
+    good = fake.zip_for
+    fake.zip_for = lambda aid: b"PK broken" if aid == 1002 else good(aid)
+    uploads = _setup(conn, fake, tmp_path)
+    r = _sync(conn, uploads, fake)
+    assert r.downloaded == 3 and r.errors == 1
+    assert garmin.accounts(conn)["anna"]["status"] == "ok"
+    _day_passes(conn)
+    r = _sync(conn, uploads, fake)  # still broken: recorded again, the run goes on
+    assert r.downloaded == 0 and r.errors == 0
     assert garmin.accounts(conn)["anna"]["failed"] == 1
 
 

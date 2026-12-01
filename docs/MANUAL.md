@@ -654,7 +654,7 @@ the days that have them; stress as the average of the days' averages.
 - **Floors** and **active calories** (burned by moving, without the resting part): the average day
   of the week or month.
 
-## Wellbeing › Sleep
+## Sleep
 
 Everything comes from Garmin Connect; nothing is computed from the watch's files. A night belongs
 to the day you wake up, and times are the watch's local time.
@@ -688,6 +688,40 @@ to the day you wake up, and times are the watch's local time.
 - Garmin keeps the curves (heart rate, HRV, Body Battery) only for the last months; older nights
   show the tiles without them. Stress, breathing and the sleep stages over the night are not
   available from Garmin Connect.
+
+## Wellbeing › Stress & recovery
+
+Everything comes from Garmin Connect. A night belongs to the day you wake up; days are the watch's
+local days.
+
+- **Averaging**: a column is a day up to 60 days, a week (Monday to Sunday) up to 52 of them, then
+  a month. Every value is the average of the days in it that have it; HRV, the baseline, resting
+  heart rate, Body Battery and stress alike.
+- **HRV**: the night's average (ms), Garmin's 7-day average and its balanced range (baseline) for
+  that night. A night is *balanced* inside the range, *unbalanced* between the low limit and the
+  range or above it, *low* under the low limit (Garmin's own status when it gives one). A column of
+  several nights takes the state of its average.
+- **Resting heart rate**: Garmin's value for the day. The trend is the same fit as the weight's:
+  a line fitted to the days around each one, the near ones counting most.
+- **Body Battery**: the lowest and the highest level of the day, what it charged and drained
+  (Garmin's values). The highest is mostly the level at wake-up.
+- **Stress**: Garmin's time in rest and in low, medium and high stress (levels 0–25, 26–50,
+  51–75, 76–100). A level Garmin leaves out counts as no time. The time it could not tell
+  (activity, off the wrist) is not drawn. *Average level* is Garmin's 0–100 value.
+  *Stressful weekday* is the weekday with the highest average level.
+- **By hour**: the average of the readings in each local hour (heart rate about every 2 minutes,
+  Body Battery every quarter of an hour); a row of weeks or months averages the same hour of
+  its days. Garmin keeps these curves for the last months only, so earlier rows stay blank.
+  *Biggest drain* is the awake hour in which the average Body Battery fell most against the hour
+  before; *Heaviest hours* marks the cells (an hour of a row) whose Body Battery fell, against the hour before, by at
+  least the upper quartile of all falls while awake (at least 8 falls are needed); *Peak hour* and *Calmest hour* count the awake hours only (hours inside a sleep window
+  are left out); an hour needs readings on a quarter of the rows. The sleep frames are Garmin's
+  sleep windows (the evening part on the row before); on weeks and months the average window.
+- **Training load** (Additional series): Fitness's daily load, the average over the days of the
+  column (rest days count as 0). The load of a day is felt in the nights after it, so it may show
+  one column before an HRV dip - a coincidence in time, not proof of a cause.
+- Not available: training readiness and recovery time (not imported), stress and steps by hour
+  (not in Garmin Connect's API).
 
 ## Wellbeing › Body
 

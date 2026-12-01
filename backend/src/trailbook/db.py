@@ -851,6 +851,50 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (person_id, day)
     ) WITHOUT ROWID;
     """,
+    # v52 — a download cut short could leave activities that no later run asked for: the whole
+    # Connect list is read once more (known ones are not downloaded again).
+    """
+    UPDATE garmin_accounts SET backfill_offset = 0, backfill_done = 0;
+    """,
+    # v53 — the optional Garmin Connect sign-in (garminweb.py) for the data the personal API key
+    # does not give (stress through the day, the night in detail, readiness). One row per person:
+    # the e-mail, the password (to sign in again when the tokens are refused) and the tokens it
+    # got; `status`: new | ok | error (a failed run, tried again) | auth_error (the sign-in is
+    # refused) | mfa (Garmin wants a code). `garmin_web_data`: Garmin's answers (zlib-compressed
+    # JSON, merged so nothing is lost) per day and kind, kept when the person signs out.
+    # `garmin_web_days`: the days asked for; `done` = not asked again.
+    """
+    CREATE TABLE garmin_web (
+        person_id     TEXT PRIMARY KEY REFERENCES persons(id) ON DELETE CASCADE,
+        email         TEXT NOT NULL,
+        password      TEXT,
+        is_cn         INTEGER NOT NULL DEFAULT 0,
+        token         TEXT,
+        refresh_token TEXT,
+        client_id     TEXT,
+        status        TEXT NOT NULL DEFAULT 'new',
+        last_error    TEXT,
+        error_since   TEXT,
+        last_run_at   TEXT,
+        last_ok_at    TEXT,
+        created_at    TEXT NOT NULL
+    );
+    CREATE TABLE garmin_web_data (
+        person_id   TEXT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+        day         TEXT NOT NULL,
+        kind        TEXT NOT NULL,
+        data        BLOB NOT NULL,
+        fetched_at  TEXT NOT NULL,
+        PRIMARY KEY (person_id, day, kind)
+    );
+    CREATE TABLE garmin_web_days (
+        person_id   TEXT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+        day         TEXT NOT NULL,
+        asked_at    TEXT NOT NULL,
+        done        INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (person_id, day)
+    ) WITHOUT ROWID;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

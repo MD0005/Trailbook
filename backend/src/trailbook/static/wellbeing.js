@@ -1,22 +1,16 @@
-// Wellbeing (docs/SPEC.md › Wellbeing): tabs Movement | Recovery | Body | Sleep overview | Sleep
-// list in the top right (the sleep tabs: sleep.js), the Time filter after the title (on every
-// visit: Sleep overview the last month, Sleep list all time, else the last 12 months) and, on
-// Movement, the
+// Wellbeing (docs/SPEC.md › Wellbeing): tabs Movement | Stress & recovery | Body in the top
+// right (Stress & recovery: recovery.js; Sleep has its own page: sleep.js), the Time
+// filter after the title (on every visit: Stress & recovery the last month, else the last 12
+// months) and, on Movement, the
 // X-axis (Mixed: by day, the columns by week | Weeks | Months). Steps and floors: dots or
 // columns, a switch in the chart's header.
 
 const WB_TABS = [
   ["movement", "Movement", () => metricIcon("steps", 16)],
-  ["recovery", "Recovery", () => dayIc(`<rect x="3" y="7" width="16" height="10" rx="2" ${iconLine()}/><path d="M21.5 10.5v3" ${iconLine()}/><path d="m11.5 8.5-2.5 4h3l-2 3" ${iconLine(1.7)}/>`, "--m-breath")],
+  ["recovery", "Stress & recovery", () => dayIc(`<rect x="3" y="7" width="16" height="10" rx="2" ${iconLine()}/><path d="M21.5 10.5v3" ${iconLine()}/><path d="m11.5 8.5-2.5 4h3l-2 3" ${iconLine(1.7)}/>`, "--m-breath")],
   ["body", "Body", () => dayIc(`<circle cx="12" cy="5" r="2.5" ${iconLine()}/><path d="M5 9.5h14M12 9.5V15m0 0-3.5 6.5M12 15l3.5 6.5" ${iconLine()}/>`, "--m-energy")],
-  ["sleep", "Sleep overview", () => slMoon(16)],
-  ["sleep-list", "Sleep list", () => dayIc(`<path d="M9 6h11M9 12h11M9 18h11" ${iconLine()}/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" ${iconLine(2.8)}/>`, "--m-sleep")],
 ];
 const WB_X = [["mixed", "Mixed"], ["week", "Weeks"], ["month", "Months"]];
-const WB_PLANNED = {
-  recovery: "HRV status against its baseline, resting heart rate, training readiness and Body Battery.",
-  body: "Weight and body composition, blood pressure and VO2 max.",
-};
 const WB_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WB_RED = "#e5484d"; // an extremely good day (far over the goal) turns towards it
 const WB_AVG_W = 46; // the dots' row averages, right of the plot (in the side column)
@@ -40,10 +34,8 @@ let WB_GROUPS = []; // the chart groups of the page (destroyed on the next draw)
 async function renderWellbeing(tab, params) {
   tab = WB_TABS.some(([k]) => k === tab) ? tab : "movement";
   const chosen = Object.fromEntries(TIME_KEYS.filter((k) => params[k]).map((k) => [k, params[k]]));
-  const sleepTab = tab === "sleep" || tab === "sleep-list";
-  // fixed defaults, every visit: the last month on Sleep overview, all time on Sleep list, else
-  // the last 12 months
-  if (!timeActive(params)) params = { ...params, last: tab === "sleep" ? "1m" : tab === "sleep-list" ? "all" : "1y" };
+  // fixed defaults, every visit: the last month on Stress & recovery, else the last 12 months
+  if (!timeActive(params)) params = { ...params, last: tab === "recovery" ? "1m" : "1y" };
   // X-axis and the looks: kept while on the page (Movement and Body each their own X-axis)
   const xList = tab === "body" ? WB_BODY_X : WB_X, xKey = tab === "body" ? "wbBodyX" : "wbX";
   let x = xList.some(([k]) => k === TAB[xKey]) ? TAB[xKey] : xList[0][0];
@@ -67,20 +59,19 @@ async function renderWellbeing(tab, params) {
     location.hash = `#/wellbeing/${b.dataset.value}` + (Object.keys(chosen).length ? "?" + new URLSearchParams(chosen) : "");
   });
   const box = view.querySelector("[data-wb]");
-  if (sleepTab) {
-    const { types, workouts, ...q } = filterQuery(params);
-    const data = await api("wellbeing/sleep?" + new URLSearchParams({ person: CURRENT, ...q }));
+  const { types, workouts, ...q } = filterQuery(params);
+  if (tab === "recovery") {
+    const data = await api("wellbeing/recovery?" + new URLSearchParams({ person: CURRENT, ...q }));
     WB_GROUPS.forEach((g) => g.destroy());
     WB_GROUPS = [];
-    if (tab === "sleep") sleepOverview(box, data);
-    else sleepList(box, data, { ...chosen, sort: params.sort, dir: params.dir });
+    // Fitness's daily load: the Additional series of the HRV and the resting heart rate
+    const f = await api("fitness?" + new URLSearchParams({ person: CURRENT })).catch(() => null);
+    data.fitness = f?.series || [];
+    data.loads = Object.fromEntries(data.fitness.map((d) => [d.date, d.load || 0]));
+    const draw = () => recoveryPage(box, data, draw);
+    draw();
     return;
   }
-  if (tab !== "movement" && tab !== "body") {
-    box.innerHTML = `<div class="card"><div class="card-row">${state("Planned", "warn")}</div>${hint(WB_PLANNED[tab])}</div>`;
-    return;
-  }
-  const { types, workouts, ...q } = filterQuery(params);
   let draw;
   if (tab === "body") {
     const data = await api("wellbeing/body?" + new URLSearchParams({ person: CURRENT, ...q }));

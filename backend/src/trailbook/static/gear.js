@@ -296,6 +296,17 @@ function gearSpans(rows, days, tips) {
       return `<span class="gear-bar gear-join" style="${place(at(b.from), at(b.to))}">${slices}</span>`;
     }).join("");
   };
+  // a stronger line of the bar's colour on the day of each activity; a click opens it (a day
+  // with several: the list of that day)
+  const uses = (d) => {
+    const byDay = new Map();
+    for (const [day, id] of d.uses || []) byDay.set(day, [...(byDay.get(day) || []), id]);
+    return [...byDay].map(([day, ids]) => {
+      const href = ids.length === 1 ? `#/activity/${ids[0]}` : "#/activities?" + new URLSearchParams({ from: day, to: day, device: d.key });
+      const tip = `${gearDate(day)}\n${ids.length === 1 ? "Open the activity" : `${gearCount(ids.length)}: show them`}`;
+      return `<a class="gear-use" data-key="${esc(d.key)}" href="${esc(href)}" style="left:${at(dayMs(day) + 43200000)}%;--c:${d.color}" data-tip="${esc(tip)}"></a>`;
+    }).join("");
+  };
   const sorted = [...rows].sort((a, b) => a.start.localeCompare(b.start) || a.order - b.order);
   const keys = (r) => `data-key="${esc(r.members[0].key)}" data-keys="${esc(r.members.map((d) => d.key).join(" "))}"`;
   const label = (r) => {
@@ -306,7 +317,7 @@ function gearSpans(rows, days, tips) {
   };
   return `<div class="gear-span">
     <div class="gear-yaxis">${sorted.map(label).join("")}</div>
-    <div class="gear-plot">${sorted.map((r) => `<div class="gear-row" ${keys(r)}>${r.members.length === 1 ? single(r.members[0]) : joined(r.members)}</div>`).join("")}<i class="gear-cursor" hidden></i></div>
+    <div class="gear-plot">${sorted.map((r) => `<div class="gear-row" ${keys(r)}>${r.members.length === 1 ? single(r.members[0]) : joined(r.members)}${r.members.map(uses).join("")}</div>`).join("")}<i class="gear-cursor" hidden></i></div>
     <span></span><div class="gear-xaxis"><div data-ticks></div><span class="gear-flag" hidden></span></div></div>`;
 }
 

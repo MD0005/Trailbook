@@ -258,6 +258,7 @@ const NAV = [
   { key: "heatmap", label: "Map" },
   { key: "segments", label: "Segments" },
   { key: "fitness", label: "Fitness", single: true },
+  { key: "sleep", label: "Sleep", single: true },
   { key: "wellbeing", label: "Wellbeing", single: true },
   { key: "gear", label: "Gear", single: true },
   { key: "stats", label: "Statistics", single: true },
@@ -2810,10 +2811,10 @@ function noteTrail(hash) {
   const i = TRAIL.lastIndexOf(hash);
   if (i < 0) TRAIL.push(hash); else TRAIL.length = i + 1;
 }
-// the page of one night is a level of its own below the Wellbeing tabs
-const pageKind = (hash) => (hash.startsWith("#/wellbeing/night/") ? "night" : hash.replace(/^#\//, "").split(/[/?]/)[0]);
+// the page of one night is a level of its own below the Sleep tabs
+const pageKind = (hash) => (hash.startsWith("#/sleep/night/") ? "night" : hash.replace(/^#\//, "").split(/[/?]/)[0]);
 const PAGE_NAMES = { segment: "Segment", settings: "Settings", manual: "Manual", ha: "Home Assistant" };
-const TAB_NAMES = [["#/wellbeing/sleep-list", "Sleep list"], ["#/wellbeing/sleep", "Sleep overview"]];
+const TAB_NAMES = [["#/sleep/list", "Sleep list"], ["#/sleep", "Sleep overview"], ["#/wellbeing/recovery", "Stress & recovery"]];
 // A back link to where the person came from: the latest page of the trail of another kind than
 // `own` (Previous / Next stay on one level); none (a direct link, a reload): `href`.
 function backFrom(own, href, label) {
@@ -3469,8 +3470,9 @@ async function showStorage(card) {
 }
 
 async function settingsGeneral(el, tab = "general") {
-  const [s, devices, garminState, icuFiles] = await Promise.all([api("settings"), api("devices"), api("garmin"),
-    tab === "data" ? api("icu-files").catch(() => ({ persons: {} })) : { persons: {} }]);
+  const [s, devices, garminState, icuFiles, webState] = await Promise.all([api("settings"), api("devices"), api("garmin"),
+    tab === "data" ? api("icu-files").catch(() => ({ persons: {} })) : { persons: {} },
+    tab === "data" ? api("garmin-web").catch(() => ({ available: false, accounts: {} })) : { available: false, accounts: {} }]);
   PERSONS = await api("persons");
   const people = realPeople();
   const accounts = garminState.accounts || {};
@@ -3596,6 +3598,49 @@ async function settingsGeneral(el, tab = "general") {
       </div>
     </div>`;
   };
+  // Garmin Connect: extra data - the optional sign-in with e-mail and password (garminweb.py)
+  const WSTATE = { new: ["waiting for the first download", "warn"], ok: ["signed in", "ok"], error: ["will try again", "warn"], auth_error: ["sign in again", "bad"], mfa: ["Garmin wants a code", "bad"] };
+  const webAccounts = webState.accounts || {};
+  const webRow = (p) => {
+    const a = webAccounts[p.id];
+    const st = a ? WSTATE[a.status] || [a.status, ""] : ["not signed in", "muted"];
+    return `<div class="garmin-person" data-wperson="${esc(p.id)}">
+      <div class="garmin-head">
+        <span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span>
+        ${state(st[0], st[1])}
+        ${a ? `<span class="hint">${num(a.days)} days stored${a.last_run_at ? ` · last download ${browserTime(a.last_run_at)}` : ""}${a.next_run_at ? ` · next ${browserTime(a.next_run_at)}` : ""}</span>` : ""}
+      </div>
+      ${a && a.last_error ? `<div class="hint garmin-err">${esc(a.last_error)}</div>` : ""}
+      <div class="garmin-form">
+        <label><span class="opt-label">E-mail</span>
+          <input type="email" name="wmail" autocomplete="off" spellcheck="false" value="${esc(a?.email || "")}" placeholder="Garmin Connect e-mail"></label>
+        <label data-wpassbox><span class="opt-label">Password</span>
+          <input type="password" name="wpass" autocomplete="off" placeholder="${a ? "Stored — type to replace it" : "Garmin Connect password"}"></label>
+        <label data-wcode hidden><span class="opt-label">Code from Garmin</span>
+          <input type="text" name="wcode" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" placeholder="Code from the e-mail or app"></label>
+        <div class="garmin-actions">
+          <button class="primary small" data-wsave>${a ? "Sign in again" : "Sign in"}</button>
+          <button class="primary small" data-wconfirm hidden>Confirm</button>
+          ${a ? `<button class="small" data-wremove>Sign out</button>` : ""}
+          <span data-wmsg></span>
+        </div>
+      </div>
+    </div>`;
+  };
+  const garminWebCard = `
+    <div class="card">
+      <h3>Garmin Connect: extra data <span class="title-note">(optional)</span></h3>
+      <div class="hint">Sign in with your Garmin Connect e-mail and password to also get what the API key does not give:</div>
+      <ul class="plain">
+        <li>stress through the day,</li>
+        <li>the night in detail: sleep stages in time and breathing,</li>
+        <li>training readiness.</li>
+      </ul>
+      <div class="hint">Downloaded once a day (the last days, the history over several days) and kept in Trailbook even when Garmin deletes it. The password stays on this device so Trailbook can sign in again by itself; Garmin asks for a code (MFA) only when you sign in yourself. If the sign-in stops working you get a notification, and the rest keeps working as before. Without signing in nothing changes. The charts for this data follow.</div>
+      ${webState.available ? `<div class="garmin-people">${people.map(webRow).join("") || hint("Add people first (Settings › People).")}</div>`
+        : state("Not installed in this Trailbook", "bad")}
+    </div>`;
+
   const connected = Object.keys(accounts).length;
   const garminCard = `
     <div class="card">
@@ -3630,6 +3675,7 @@ async function settingsGeneral(el, tab = "general") {
       <span data-source-msg></span>
     </div>
     ${source === "folder" ? folderCards : source === "upload" ? uploadCard : garminCard}
+    ${source === "garmin" ? garminWebCard : ""}
     ${otherSourcesCard}
     ${icuCard}` : `
     ${updateCardHtml(s.desktop ? UPDATE || await api("update").catch(() => null) : null)}
@@ -3719,6 +3765,46 @@ async function settingsGeneral(el, tab = "general") {
       await api("settings", { method: "PUT", body: JSON.stringify({ [key]: value }) });
       out.innerHTML = state("Saved", "ok");
     } catch (e) { out.innerHTML = state(esc(e.message), "bad"); }
+  });
+  el.querySelectorAll("[data-wperson]").forEach((box) => {
+    const pid = box.dataset.wperson, out = box.querySelector("[data-wmsg]"), code = box.querySelector("[data-wcode]");
+    const url = (x) => `garmin-web/${encodeURIComponent(pid)}/${x}`;
+    const after = (r, button) => {
+      if (r.ok && r.status === "mfa") { // the code takes the place of the password, Confirm of Sign in
+        box.querySelector("[data-wpassbox]").hidden = true;
+        code.hidden = false;
+        box.querySelector("[data-wsave]").hidden = true;
+        box.querySelector("[data-wconfirm]").hidden = false;
+        out.innerHTML = state("Garmin sent a code (e-mail or app)", "warn");
+        code.querySelector("input").focus();
+      }
+      else if (r.ok) { api("garmin/alerts").then((a) => { renderAlerts(a); setHeaderHeight(); }).catch(() => {}); reload(); return; }
+      else out.innerHTML = state(esc(r.error || "Failed"), "bad");
+      button.disabled = false;
+    };
+    box.querySelector("[data-wsave]").onclick = async (e) => {
+      const mail = box.querySelector("[name=wmail]").value.trim(), pass = box.querySelector("[name=wpass]").value;
+      if (!mail || !pass) { out.innerHTML = state("Enter the e-mail and the password", "bad"); return; }
+      e.target.disabled = true;
+      out.innerHTML = state("Signing in to Garmin…");
+      try { after(await api(url("login"), { method: "POST", body: JSON.stringify({ email: mail, password: pass }) }), e.target); }
+      catch (err) { out.innerHTML = state(esc(err.message), "bad"); e.target.disabled = false; }
+    };
+    box.querySelector("[data-wconfirm]").onclick = async (e) => {
+      const c = box.querySelector("[name=wcode]").value.trim();
+      if (!c) { out.innerHTML = state("Enter the code", "bad"); return; }
+      e.target.disabled = true;
+      out.innerHTML = state("Checking the code…");
+      try { after(await api(url("mfa"), { method: "POST", body: JSON.stringify({ code: c }) }), e.target); }
+      catch (err) { out.innerHTML = state(esc(err.message), "bad"); e.target.disabled = false; }
+    };
+    const rm = box.querySelector("[data-wremove]");
+    if (rm) rm.onclick = async () => {
+      if (!confirm("Sign out of Garmin Connect? The e-mail and password are deleted; the data already downloaded stays.")) return;
+      await api(`garmin-web/${encodeURIComponent(pid)}`, { method: "DELETE" });
+      api("garmin/alerts").then((a) => { renderAlerts(a); setHeaderHeight(); }).catch(() => {});
+      reload();
+    };
   });
   el.querySelectorAll("[data-gperson]").forEach((box) => {
     const pid = box.dataset.gperson, out = box.querySelector("[data-gmsg]");
@@ -4150,8 +4236,10 @@ function renderAlerts(alerts) {
   LAST_ALERTS = alerts;
   const el = document.getElementById("alerts");
   const keys = alerts?.keys || [];
+  const web = alerts?.web || [];
   const lines = [];
   if (keys.length) lines.push(`Garmin stopped accepting the key of ${keys.map((k) => `<b>${esc(k.label)}</b>`).join(", ")}, new activities are not downloaded. <a href="#/settings/data">Paste a new key in Settings › Data sources</a>`);
+  if (web.length) lines.push(`Garmin ${web.some((w) => w.status === "mfa") ? "wants a code" : "refused the sign-in"} for ${web.map((w) => `<b>${esc(w.label)}</b>`).join(", ")}, the extra data is not downloaded. <a href="#/settings/data">Sign in again in Settings › Data sources</a>`);
   if (UPDATE?.available && !location.hash.startsWith("#/settings/general") && location.hash !== "#/settings") lines.push(`Trailbook ${esc(UPDATE.latest)} is available. <a href="#/settings/general">Update in Settings › General</a>`);
   el.hidden = !lines.length;
   el.innerHTML = lines.join("<br>");
@@ -4307,7 +4395,7 @@ async function route() {
       UI.person = CURRENT;
     }
     // Pages a pair does not have, and those that only make sense for one person.
-    const single = section === "fitness" || section === "stats" || section === "wellbeing" || section === "gear";
+    const single = section === "fitness" || section === "stats" || section === "wellbeing" || section === "sleep" || section === "gear";
     if (section === "compare" || (section === "ha" && !APP.ha) || (PAIR && !PAIR_PAGES.includes(section)) || (CURRENT === "all" && single)) { location.hash = "#/activities"; return; }
     const chosen = PAIR ? PAIR.join(",") : CURRENT !== "all" ? CURRENT : "";
     const who = chosen ? "?" + new URLSearchParams({ person: chosen }) : "";
@@ -4328,8 +4416,11 @@ async function route() {
     else if (section === "calendar") await renderCalendar(params);
     else if (section === "fitness") await renderFitness(params);
     else if (section === "stats") await renderStats(params);
-    else if (section === "wellbeing" && parts[1] === "night") await renderSleepNight(parts[2]);
-    else if (section === "wellbeing") await renderWellbeing(parts[1], params);
+    else if (section === "sleep" && parts[1] === "night") await renderSleepNight(parts[2]);
+    else if (section === "sleep") await renderSleep(parts[1], params);
+    else if (section === "wellbeing" && ["sleep", "sleep-list", "night"].includes(parts[1])) { // the old addresses of Sleep
+      location.replace("#/sleep" + (parts[1] === "night" ? `/night/${parts[2] || ""}` : parts[1] === "sleep-list" ? "/list" : "") + location.hash.replace(/^[^?]*/, ""));
+    } else if (section === "wellbeing") await renderWellbeing(parts[1], params);
     else if (section === "gear") await renderGearPage(parts[1], params);
     else if (PLANNED[section]) renderPlanned(section);
     else await renderActivities(params);
@@ -4349,7 +4440,7 @@ window.addEventListener("hashchange", route);
 // → the right one (Previous, older). Not while typing or with a modifier key.
 document.addEventListener("keydown", (e) => {
   if (!["ArrowLeft", "ArrowRight"].includes(e.key) || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-  if (!/^#\/(activity|together|wellbeing\/night)\//.test(location.hash) || e.target.closest?.("input, textarea, select, [contenteditable=true], .maplibregl-map")) return;
+  if (!/^#\/(activity|together|sleep\/night)\//.test(location.hash) || e.target.closest?.("input, textarea, select, [contenteditable=true], .maplibregl-map")) return;
   const label = e.key === "ArrowLeft" ? "Next" : "Previous";
   const b = [...view.querySelectorAll(".page-head .switch button[data-go]")].find((x) => x.textContent.trim() === label);
   if (b) { e.preventDefault(); location.hash = b.dataset.go; }

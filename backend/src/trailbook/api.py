@@ -47,6 +47,7 @@ from . import (
     fixes,
     garmin,
     garminsleep,
+    garminweb,
     gear,
     hacards,
     hasensors,
@@ -58,6 +59,7 @@ from . import (
     nights,
     planner,
     records,
+    recovery,
     scheduler,
     segments,
     sports,
@@ -1866,7 +1868,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         return JSONResponse({"from": start, "to": end, "first": first, "days": days})
 
     async def wellbeing_sleep(request: Request):
-        """Wellbeing › Sleep overview and Sleep tiles: the nights of the time filter."""
+        """Sleep overview and Sleep tiles: the nights of the time filter."""
         qp = request.query_params
         with closing(conn()) as c:
             pid = _single_person(c, request)
@@ -1878,6 +1880,24 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         if years:
             rows = [r for r in rows if r["day"][:4] in years]
         return JSONResponse({"from": start, "to": end, "first": first, "nights": rows})
+
+    async def wellbeing_recovery(request: Request):
+        """Wellbeing › Stress and recovery: the days, hours, nights and activities of the time
+        filter (recovery.page)."""
+        qp = request.query_params
+        with closing(conn()) as c:
+            pid = _single_person(c, request)
+            years = years_of(qp)
+            first = recovery.first_day(c, pid)
+            since = max(filter(None, [qp.get("from"), last_since(qp.get("last"))]), default=None)
+            start, end = wellbeing.span(first, since, qp.get("to"), years)
+            found = recovery.page(c, pid, start, end) if start <= end else recovery.empty()
+        if years:
+            found["days"] = [d for d in found["days"] if d["day"][:4] in years]
+            found["hours"] = {k: v for k, v in found["hours"].items() if k[:4] in years}
+            found["nights"] = [n for n in found["nights"] if n["day"][:4] in years]
+            found["activities"] = [a for a in found["activities"] if a["day"][:4] in years]
+        return JSONResponse({"from": start, "to": end, "first": first, **found})
 
     async def wellbeing_night(request: Request):
         """The page of one night (nights.detail); `night` is null when there is none."""
@@ -2956,9 +2976,64 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         return JSONResponse({"deleted": True})
 
     async def garmin_alerts(request: Request):
-        """Keys refused for a while: the banner on every page."""
+        """Keys refused for a while and sign-ins that need the person: the banner."""
         with closing(conn()) as c:
-            return JSONResponse({"keys": garmin.key_alerts(c)})
+            return JSONResponse({"keys": garmin.key_alerts(c), "web": garminweb.alerts(c)})
+
+    # ---- Garmin Connect sign-in (extra data) ---------------------------------------------
+
+    def _web_state(pid: str | None = None) -> dict:
+        with closing(conn()) as c:
+            accounts = garminweb.accounts(c)
+        return {"available": garminweb.available(), "accounts": accounts}
+
+    async def garmin_web_state(request: Request):
+        return JSONResponse(_web_state())
+
+    async def garmin_web_login(request: Request):
+        """Sign in with e-mail and password: 'ok', or 'mfa' when Garmin sent a code."""
+        pid = request.path_params["id"]
+        body = await request.json()
+        email, password = str(body.get("email") or "").strip(), str(body.get("password") or "")
+        if not email or not password:
+            raise HTTPException(400, "enter the e-mail and the password of Garmin Connect")
+        with closing(conn()) as c:
+            _person_or_400(c, pid)
+            try:
+                status = await garminweb.start_login(
+                    c, pid, email, password, bool(body.get("is_cn"))
+                )
+            except garminweb.WebError as exc:
+                return JSONResponse({"ok": False, "error": str(exc), "kind": exc.kind})
+        if status == "ok":
+            job.start(trigger="garmin-web")  # the first run at once (not when one is running)
+        sched.settings_changed()
+        return JSONResponse({"ok": True, "status": status, **_web_state()})
+
+    async def garmin_web_mfa(request: Request):
+        pid = request.path_params["id"]
+        code = str((await request.json()).get("code") or "").strip()
+        if not code:
+            raise HTTPException(400, "enter the code Garmin sent")
+        with closing(conn()) as c:
+            _person_or_400(c, pid)
+            try:
+                await garminweb.finish_mfa(c, pid, code)
+            except garminweb.WebError as exc:
+                return JSONResponse({"ok": False, "error": str(exc), "kind": exc.kind})
+        job.start(trigger="garmin-web")
+        sched.settings_changed()
+        return JSONResponse({"ok": True, "status": "ok", **_web_state()})
+
+    async def garmin_web_delete(request: Request):
+        pid = request.path_params["id"]
+
+        def run() -> None:
+            with closing(conn()) as c:
+                garminweb.disconnect(c, pid)
+
+        await run_in_threadpool(run)
+        return JSONResponse({"deleted": True, **_web_state()})
 
     # ---- export / restore --------------------------------------------------------------
 
@@ -3206,6 +3281,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         Route("/api/calendar", calendar),
         Route("/api/wellbeing/movement", wellbeing_movement),
         Route("/api/wellbeing/body", wellbeing_body),
+        Route("/api/wellbeing/recovery", wellbeing_recovery),
         Route("/api/wellbeing/sleep", wellbeing_sleep),
         Route("/api/wellbeing/sleep/{day}", wellbeing_night),
         Route("/api/forecast", forecast),
@@ -3245,6 +3321,10 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         Route("/api/icu-files/{id}/{aid}", icu_file_download),
         Route("/api/garmin", garmin_accounts),
         Route("/api/garmin/alerts", garmin_alerts),
+        Route("/api/garmin-web", garmin_web_state),
+        Route("/api/garmin-web/{id}/login", garmin_web_login, methods=["POST"]),
+        Route("/api/garmin-web/{id}/mfa", garmin_web_mfa, methods=["POST"]),
+        Route("/api/garmin-web/{id}", garmin_web_delete, methods=["DELETE"]),
         Route("/api/garmin/{id}", garmin_account_set, methods=["PUT"]),
         Route("/api/garmin/{id}", garmin_account_delete, methods=["DELETE"]),
         Route("/api/garmin/{id}/test", garmin_account_test, methods=["POST"]),

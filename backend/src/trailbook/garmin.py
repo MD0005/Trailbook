@@ -61,6 +61,8 @@ PAGE_SIZE = 50
 REQUEST_GAP_S = 3.0  # pause between two requests to Garmin
 MAX_DOWNLOADS_PER_RUN = 60  # the history is completed over several runs
 BACKFILL_OVERLAP = 10  # re-read a few rows when resuming the history, nothing is missed
+RETRY_FAILED_H = 24  # a failed download is tried again this often
+RETRY_FAILED_PER_RUN = 10
 TOKEN_FALLBACK_S = 23 * 3600
 
 # (method, url, headers, timeout) -> (status, headers, body)
@@ -498,13 +500,46 @@ def _mark_failed(conn: sqlite3.Connection, person_id: str, item: dict, error: st
     )  # fmt: skip
     conn.execute(
         """INSERT OR REPLACE INTO garmin_activities
-               (person_id, activity_id, start_gmt, name, type_key, status, error, fetched_at)
-           VALUES (?, ?, ?, ?, ?, 'error', ?, ?)""",
+               (person_id, activity_id, start_gmt, name, type_key, status, error, fetched_at,
+                summary)
+           VALUES (?, ?, ?, ?, ?, 'error', ?, ?, ?)""",
         (
             person_id, int(item["activityId"]), item.get("startTimeGMT"), item.get("activityName"),
             (item.get("activityType") or {}).get("typeKey"), error, importer.now_iso(),
+            _summary(item),
         ),
     )  # fmt: skip
+
+
+def _failed_due(conn: sqlite3.Connection, person_id: str, history_from: str | None) -> list[dict]:
+    """Failed downloads to try again (as list entries): not tried for RETRY_FAILED_H hours,
+    the longest waiting first, a few a run."""
+    before = _iso(datetime.now(UTC) - timedelta(hours=RETRY_FAILED_H))
+    rows = conn.execute(
+        """SELECT activity_id, start_gmt, name, type_key, summary FROM garmin_activities
+           WHERE person_id = ? AND status = 'error' AND fetched_at <= ?
+             AND COALESCE(start_gmt >= ?, 1)
+           ORDER BY fetched_at, activity_id LIMIT ?""",
+        (person_id, before, history_from, RETRY_FAILED_PER_RUN),
+    )
+    return [
+        {
+            **json.loads(r["summary"] or "{}"),
+            "activityId": r["activity_id"],
+            "startTimeGMT": r["start_gmt"],
+            "activityName": r["name"],
+            "activityType": {"typeKey": r["type_key"]},
+        }
+        for r in rows
+    ]
+
+
+def _set_history(conn: sqlite3.Connection, person_id: str, offset: int, done: bool) -> None:
+    """Where the history pass of the activity list stands."""
+    conn.execute(
+        "UPDATE garmin_accounts SET backfill_offset = ?, backfill_done = ? WHERE person_id = ?",
+        (offset, int(done), person_id),
+    )
 
 
 def sync_person(
@@ -522,6 +557,7 @@ def sync_person(
     pid = row["person_id"]
     client = client_for(row, **client_kwargs)
     done = 0
+    offset, history_done = row["backfill_offset"], bool(row["backfill_done"])
     if row["status"] == "auth_error":
         # A refused key is tried again with one token request; it stays refused until that works.
         try:
@@ -541,9 +577,29 @@ def sync_person(
             result.errors += 1
             return 0
 
+    def download(item: dict) -> bool:
+        """Download one activity. A failure of this one alone is recorded (tried again later,
+        see _failed_due) and gives False; one that stops the run is raised."""
+        nonlocal done
+        try:
+            data = client.download(int(item["activityId"]))
+            queued = _store_download(conn, uploads_dir, pid, item, data)
+        except AuthError:
+            raise
+        except GarminError as exc:
+            if exc.stop_run:
+                raise
+            _mark_failed(conn, pid, item, str(exc))
+            return False
+        result.queued_files += queued
+        done += 1
+        result.downloaded += 1
+        if progress:
+            progress(person=pid, downloaded=result.downloaded, name=item.get("activityName"))
+        return True
+
     def fetch(items: list[dict]) -> bool:
         """Download unknown items; False once the budget is used up."""
-        nonlocal done
         unknown = [i for i in items if i.get("activityId") is not None]
         known = _known(conn, pid, [int(i["activityId"]) for i in unknown])
         for item in unknown:
@@ -557,55 +613,50 @@ def sync_person(
                 continue
             if done >= budget:
                 return False
-            try:
-                data = client.download(int(item["activityId"]))
-            except AuthError:
-                raise
-            except GarminError as exc:
-                if exc.stop_run:
-                    raise
-                _mark_failed(conn, pid, item, str(exc))
+            if not download(item):
                 result.errors += 1
-                continue
-            result.queued_files += _store_download(conn, uploads_dir, pid, item, data)
-            done += 1
-            result.downloaded += 1
-            if progress:
-                progress(person=pid, downloaded=result.downloaded, name=item.get("activityName"))
         return True
 
     try:
-        # 1) newest first until we reach activities we already have
-        start = 0
-        while True:
-            page = client.search(start, PAGE_SIZE, row["history_from"])
-            ids = [int(i["activityId"]) for i in page if i.get("activityId") is not None]
-            had_known = bool(_known(conn, pid, ids))
-            if not fetch(page):
-                break
-            if not page or len(page) < PAGE_SIZE or had_known or not row["backfill_done"]:
-                # During the first history pass the backfill below continues from its offset.
-                break
-            start += len(page)
+        # 1) the newest page. A run cut short anywhere must leave no gap: with something new
+        #    on it, the history pass is open from the top until the page is in and nothing
+        #    new can lie further down (the page reaches activities we know, or ends the list).
+        page = client.search(0, PAGE_SIZE, row["history_from"])
+        ids = {int(i["activityId"]) for i in page if i.get("activityId") is not None}
+        known = _known(conn, pid, list(ids))
+        if ids <= known:
+            fetch(page)  # nothing new: their newest list data only
+        else:
+            _set_history(conn, pid, 0, False)
+            if fetch(page) and (known or len(page) < PAGE_SIZE):
+                _set_history(conn, pid, offset, history_done)
+            else:
+                offset, history_done = 0, False
 
         # 2) the history, resumed where the last run stopped
-        if not row["backfill_done"] and done < budget:
-            offset = max(0, row["backfill_offset"] - BACKFILL_OVERLAP)
+        if not history_done and done < budget:
+            offset = max(0, offset - BACKFILL_OVERLAP)
             while done < budget:
                 page = client.search(offset, PAGE_SIZE, row["history_from"])
                 complete = fetch(page)
                 if not complete:
                     break
                 offset += len(page)
-                conn.execute(
-                    "UPDATE garmin_accounts SET backfill_offset = ? WHERE person_id = ?",
-                    (offset, pid),
-                )
-                if len(page) < PAGE_SIZE:
-                    conn.execute(
-                        "UPDATE garmin_accounts SET backfill_done = 1 WHERE person_id = ?", (pid,)
-                    )
+                end = len(page) < PAGE_SIZE
+                _set_history(conn, pid, offset, end)
+                if end:
                     break
+
+        # 3) downloads that failed earlier
+        for item in _failed_due(conn, pid, row["history_from"]):
+            if done >= budget:
+                break
+            local = _match_local(conn, pid, item)
+            if local is not None:  # here by now from somewhere else
+                _store_matched(conn, pid, item, local)
+                result.matched += 1
+            else:
+                download(item)
     except AuthError as exc:
         _save_token(conn, pid, client)
         _set_status(conn, pid, "auth_error", str(exc))

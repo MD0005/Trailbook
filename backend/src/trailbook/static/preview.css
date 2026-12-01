@@ -652,6 +652,7 @@ tr.filters-row .tpick { min-width: 150px; }
 .garmin-form label { display: flex; flex-direction: column; gap: 4px; }
 .garmin-form input { height: 30px; }
 .garmin-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.garmin-actions[hidden], .garmin-form [hidden] { display: none; }
 @media (max-width: 760px) { .garmin-form { grid-template-columns: 1fr; } }
 
 .tpick-n { margin-left: auto; padding-left: 12px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -2469,6 +2470,11 @@ tr.gear-retired td:not(:last-child), .gear-ylab.gear-retired, .gear-row.gear-ret
 .gear-row + .gear-row { border-top: 1px dashed var(--chart-grid); }
 .gear-bar { position: absolute; top: 50%; height: 20px; min-width: 4px; transform: translateY(-50%); border-radius: 6px; box-shadow: 0 1px 4px rgba(0, 0, 0, .16); }
 .gear-bar:hover { filter: brightness(.92); }
+/* the day of an activity: a stronger line of the bar's colour, wider to hit */
+.gear-use { position: absolute; top: 50%; height: 20px; width: 9px; margin-left: -4px; transform: translateY(-50%); cursor: pointer; }
+.gear-use::before { content: ""; position: absolute; left: 3px; right: 3px; top: 0; bottom: 0; background: color-mix(in srgb, var(--c) 55%, #000); border-radius: 1px; }
+.gear-use:hover::before { left: 2px; right: 2px; background: color-mix(in srgb, var(--c) 40%, #000); }
+.gear-row.gear-retired .gear-use { opacity: .25; }
 /* a line of several devices: one rounded bar, each in its colour */
 .gear-join { overflow: hidden; background: var(--surface-2); }
 .gear-join b { position: absolute; min-width: 1px; }
@@ -2537,6 +2543,29 @@ tr.gear-retired td:not(:last-child), .gear-ylab.gear-retired, .gear-row.gear-ret
 table.data th.center, table.data td.center { text-align: center; }
 .sl-list-score { display: inline-flex; align-items: center; justify-content: center; width: var(--d); height: var(--d); border-radius: 50%; background: var(--m-sleep); color: #fff; font-weight: 700; font-size: calc(var(--d) * .42); vertical-align: middle; font-variant-numeric: tabular-nums; }
 .sl-list-score:hover { text-decoration: none; filter: brightness(1.08); }
+/* ---- Wellbeing › Stress & recovery (recovery.js): the frame of the sleep charts, columns marked by their days ---- */
+.sl-svg [data-from] { cursor: pointer; }
+.sl-svg [data-from].rc-none { cursor: default; }
+.sl-svg [data-from] > :not(.sl-hit) { transition: opacity .12s; }
+.sl-svg.marking [data-from]:not(.mark) > :not(.sl-hit) { opacity: .28; }
+.rc-band { fill: #7aa7e8; fill-opacity: .2; pointer-events: none; }
+.chart-ribbon.rc-tint { background: color-mix(in srgb, var(--c) 20%, var(--surface)); color: var(--fg); box-shadow: none; } /* the baseline chip: the colour of its band */
+.rc-line { fill: none; stroke: var(--fg); stroke-width: 1.8; opacity: .7; stroke-linejoin: round; pointer-events: none; transition: opacity .12s, stroke-width .12s; }
+.sl-svg.only-part .rc-line.on { stroke-width: 3; opacity: 1; }
+.rc-load { fill: #7c5cd6; fill-opacity: .28; pointer-events: none; }
+.rc-cell { cursor: default; transition: opacity .12s; }
+.rc-cell.go { cursor: pointer; }
+.rc-cell:hover { stroke: var(--fg); stroke-width: 1; }
+.rc-hm.hour-marking .rc-cell:not(.hmark) { opacity: .2; }
+.rc-event { stroke: var(--surface); stroke-width: .8; pointer-events: none; }
+.rc-event.sleep { fill: var(--m-sleep); }
+.rc-event.act { fill: var(--fg); }
+.rc-dot { fill: var(--fg); pointer-events: none; }
+.rc-legend { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding-left: 62px; font-size: 11px; color: var(--muted); }
+.rc-legend > i { width: 120px; height: 8px; border-radius: 4px; }
+.chart-ribbon.rc-ink { background: var(--fg); color: var(--surface); box-shadow: none; } /* the Activities chip: the colour of the bars */
+.rc-hm.lane-sleep .rc-event.act, .rc-hm.lane-sleep .rc-dot, .rc-hm.lane-act .rc-event.sleep { opacity: .12; }
+.rc-hint { margin-left: auto; }
 .night-tiles { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; font-family: Roboto, system-ui, sans-serif; }
 .night-tiles > .card, .night-row > .card { margin: 0; padding: 12px 14px; display: flex; flex-direction: column; min-width: 0; }
 .night-tiles > .card { grid-column: span var(--span, 4); grid-row: span var(--rows, 1); } /* slArrange */
@@ -2656,6 +2685,7 @@ table.data th.center, table.data td.center { text-align: center; }
 .night-rows { gap: 12px; }
 .night-row { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 12px; align-items: stretch; font-family: Roboto, system-ui, sans-serif; }
 .night-row.wide { grid-template-columns: minmax(0, 1fr); }
+.night-row.cards { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); } /* cards whose chart has no curve: side by side */
 .night-chart { min-width: 0; display: flex; flex-direction: column; }
 .night-chart > .card { flex: 1; margin: 0; }
 /* the title of a card level with the title of its chart */

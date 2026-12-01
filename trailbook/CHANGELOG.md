@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.34
+
+### Added
+- Wellbeing › Stress & recovery: HRV against your baseline, resting heart rate, Body Battery, the
+  time in each level of stress and a map of the day by hour (Body Battery or heart rate) with
+  your sleep and activities on it, each one a click away.
+- Settings › Data sources: an optional sign-in to Garmin Connect (e-mail, password and the code
+  when Garmin asks) for extra data: stress through the day, the night in detail and training
+  readiness. It is downloaded once a day and kept, also after Garmin deletes it. The charts for
+  it follow.
+- Gear: a mark on every day a device was used; a click opens the activity.
+
+### Changed
+- Sleep has its own place in the menu.
+- Garmin downloads that failed are tried again, and a run that was cut short leaves no gap in
+  the history.
+- On the page of a night a chart whose curve Garmin no longer has is left out, and its card
+  stands beside the other cards.
+
 ## 0.1.33
 
 ### Added
