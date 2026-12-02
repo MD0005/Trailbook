@@ -277,7 +277,8 @@ function gearAxis([first, last]) {
 function gearSpans(rows, days, tips) {
   const { at } = gearAxis(days);
   const when = ([first, last]) => (first === last ? gearDate(first) : `${gearDate(first)} – ${gearDate(last)}`);
-  const place = (from, to) => `left:min(${from}%, 100% - 4px);width:${to - from}%`;
+  // a few px wider on both sides, so the rounded ends fit around a mark on the edge
+  const place = (from, to) => `left:min(calc(${from}% - 3px), calc(100% - 7px));width:calc(${to - from}% + 6px)`;
   const edges = ([first, last]) => [dayMs(first), dayMs(last) + 86400000];
   const single = (d) => d.spans.map((x) => `<i class="gear-bar" style="${place(...edges(x).map(at))};background:${d.color}" data-tip="${esc(tips.bar(d, when(x)))}"></i>`).join("");
   const joined = (members) => {
@@ -303,9 +304,10 @@ function gearSpans(rows, days, tips) {
     const byDay = new Map();
     for (const [day, id] of d.use_marks || []) byDay.set(day, [...(byDay.get(day) || []), id]);
     return [...byDay].map(([day, ids]) => {
-      const href = ids.length === 1 ? `#/activity/${ids[0]}` : "#/activities?" + new URLSearchParams({ from: day, to: day, device: d.key });
-      const tip = `${gearDate(day)}\n${ids.length === 1 ? "Open the activity" : `${gearCount(ids.length)}: show them`}`;
-      return `<a class="gear-use" data-key="${esc(d.key)}" href="${esc(href)}" style="left:${at(dayMs(day) + 43200000)}%;--c:${d.color}" data-tip="${esc(tip)}"></a>`;
+      const real = ids.filter(Boolean); // a weigh-in has no activity to open
+      const href = !real.length ? "" : real.length === 1 ? `#/activity/${real[0]}` : "#/activities?" + new URLSearchParams({ from: day, to: day, device: d.key });
+      const tip = `${gearDate(day)}${real.length ? `\n${real.length === 1 ? "Open the activity" : `${gearCount(real.length)}: show them`}` : ""}`;
+      return `<a class="gear-use" data-key="${esc(d.key)}" ${href ? `href="${esc(href)}"` : ""}style="left:${at(dayMs(day) + 43200000)}%;--c:${d.color}" data-tip="${esc(tip)}"></a>`;
     }).join("");
   };
   const sorted = [...rows].sort((a, b) => a.start.localeCompare(b.start) || a.order - b.order);

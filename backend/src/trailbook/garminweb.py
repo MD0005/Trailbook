@@ -29,7 +29,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from . import analysis, db, homeassistant, importer, merge
 
-log = logging.getLogger("trailbook.garmin")
+log = logging.getLogger("trailbook.garmin-extended")
 
 RUN_EVERY_H = 24  # a person's data is asked for no more often than this ...
 BACKLOG_EVERY_H = 3  # ... or this often while older days are still to be fetched
@@ -124,17 +124,22 @@ async def start_login(
             "auth": auth, "email": email, "password": password, "is_cn": is_cn,
             "at": time.monotonic(),
         }  # fmt: skip
+        log.info("Sign-in of %s: Garmin sent a code (MFA), waiting for it", person_id)
         return "mfa"
     except lib.GarminRateLimitError:
+        log.warning("Sign-in of %s failed: Garmin is limiting sign-ins", person_id)
         raise WebError(
             "Garmin is limiting sign-ins from this network right now. Try again in an hour.",
             "rate",
         ) from None
     except lib.GarminAuthError:
+        log.warning("Sign-in of %s failed: Garmin refused the e-mail or password", person_id)
         raise WebError("Garmin refused the e-mail or password.", "auth") from None
     except lib.GarminConnectError as exc:
+        log.warning("Sign-in of %s failed: %s", person_id, _text(exc))
         raise WebError(f"Could not sign in to Garmin: {exc}", "connection") from None
     _save_login(conn, person_id, email, password, is_cn, auth)
+    log.info("Sign-in of %s saved: the first download follows", person_id)
     return "ok"
 
 
@@ -152,6 +157,7 @@ async def finish_mfa(conn: sqlite3.Connection, person_id: str, code: str, lib=No
             "Garmin is limiting sign-ins right now. Try again in an hour.", "rate"
         ) from None
     except lib.GarminAuthError:
+        log.warning("Sign-in of %s: Garmin refused the code", person_id)
         raise WebError("Garmin refused the code.", "code") from None
     except lib.GarminConnectError as exc:
         await _drop(person_id)
@@ -160,12 +166,16 @@ async def finish_mfa(conn: sqlite3.Connection, person_id: str, code: str, lib=No
     _save_login(
         conn, person_id, pending["email"], pending["password"], pending["is_cn"], pending["auth"]
     )
+    log.info("Sign-in of %s saved (code accepted): the first download follows", person_id)
 
 
 def disconnect(conn: sqlite3.Connection, person_id: str) -> None:
     """Forget the sign-in (e-mail, password, tokens); what was downloaded stays."""
     conn.execute("DELETE FROM garmin_web WHERE person_id = ?", (person_id,))
     update_ha_notifications(conn)
+    log.info(
+        "Sign-in of %s removed (e-mail, password and tokens forgotten; the data stays)", person_id
+    )
 
 
 # ---- what is stored -----------------------------------------------------------------------
@@ -575,6 +585,15 @@ async def _fetch_gear_use(conn, client, lib, person_id, names, gap) -> None:
         )
 
 
+EXTRA_CONTENT = ("sleep", "stress", "readiness", "steps", "training_status", "endurance", "gear",
+                 "race", "ftp", "lactate_speed", "lactate_hr")  # fmt: skip
+
+
+def contents(kinds: list[str]) -> list[str]:
+    """The kinds one day of the extra data holds, in a fixed order (Settings › Imported)."""
+    return [k for k in EXTRA_CONTENT if k in kinds]
+
+
 def gear_use(conn: sqlite3.Connection, person_id: str) -> dict[str, dict]:
     """{uuid: {distance (m), activities, ids}} as of the latest day it was kept."""
     row = conn.execute(
@@ -702,6 +721,7 @@ async def _run_person(conn, row, lib, today, progress, gap, now) -> int:
     floor = _floor(conn, pid, today)
     days = _todo(conn, pid, floor, today)
     got = 0
+    log.info("Extra data of %s: started, %s days to ask for (back to %s)", pid, len(days), floor)
     try:
         for attempt in (1, 2):
             try:
@@ -718,12 +738,22 @@ async def _run_person(conn, row, lib, today, progress, gap, now) -> int:
                 if attempt == 2 or not row["password"]:
                     raise
                 # the tokens are refused: sign in again with the password
+                log.info(
+                    "Extra data of %s: tokens refused, signing in again with the password", pid
+                )
                 await client.close()
                 auth = lib.GarminAuth(is_cn=is_cn)
                 await auth.login(row["email"], row["password"])
                 _save_tokens(conn, pid, auth)
                 client = lib.GarminClient(auth, is_cn=is_cn)
         _set_status(conn, pid, "ok", None)
+        left = _remaining(conn, pid, today)
+        log.info(
+            "Extra data of %s: done, %s of %s days had data; %s",
+            pid, got, len(days),
+            f"{left} older days to go, the next run in {BACKLOG_EVERY_H} h" if left
+            else "up to date, the next run in a day",
+        )  # fmt: skip
     except lib.GarminMFARequired:
         _set_status(conn, pid, "mfa", "Garmin wants a code to sign in again. Sign in in Settings.")
     except lib.GarminAuthError as exc:
@@ -740,17 +770,22 @@ async def _run_person(conn, row, lib, today, progress, gap, now) -> int:
     return got
 
 
-def _backlog(conn: sqlite3.Connection, person_id: str, today: date) -> bool:
-    """Are older days (before the recent ones, back to the floor) still to be fetched?"""
+def _remaining(conn: sqlite3.Connection, person_id: str, today: date) -> int:
+    """How many older days (before the recent ones, back to the floor) are still to be fetched."""
     floor, last = _floor(conn, person_id, today), today - timedelta(days=RECENT)
     if last < floor:
-        return False
+        return 0
     settled = conn.execute(
         """SELECT COUNT(*) FROM garmin_web_days
            WHERE person_id = ? AND done = 1 AND extra = 1 AND day BETWEEN ? AND ?""",
         (person_id, floor.isoformat(), last.isoformat()),
     ).fetchone()[0]
-    return settled < (last - floor).days + 1
+    return max(0, (last - floor).days + 1 - settled)
+
+
+def _backlog(conn: sqlite3.Connection, person_id: str, today: date) -> bool:
+    """Are older days still to be fetched?"""
+    return _remaining(conn, person_id, today) > 0
 
 
 def has_backlog(conn: sqlite3.Connection, today: date | None = None) -> bool:
@@ -823,7 +858,18 @@ def accounts(conn: sqlite3.Connection) -> dict[str, dict]:
             last = datetime.strptime(r["last_run_at"], "%Y-%m-%dT%H:%M:%SZ")
             hours = _every_h(conn, r, date.today())
             due = (last + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        out[r["person_id"]] = {**row, "is_cn": bool(r["is_cn"]), "next_run_at": due}
+        kinds = [
+            k[0]
+            for k in conn.execute(
+                "SELECT DISTINCT kind FROM garmin_web_data WHERE person_id = ?", (r["person_id"],)
+            )
+        ]
+        out[r["person_id"]] = {
+            **row,
+            "is_cn": bool(r["is_cn"]),
+            "next_run_at": due,
+            "kinds": contents(kinds),
+        }
     return out
 
 

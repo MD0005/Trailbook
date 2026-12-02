@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.1.37
+
+### Added
+- The AI assistant (MCP) can read Garmin's training status, fitness markers (FTP, lactate
+  threshold, race predictions) and recovery, from the optional Garmin Connect sign-in.
+
+### Changed
+- Home Assistant: Trailbook answers only through its Home Assistant panel, not to other add-ons
+  that try to open its port.
+- Plain Docker: every login has its own session (30 days, ended by logout); wrong passwords are
+  tried one at a time and a run of them locks the login for a minute. Everyone logs in once more
+  after this update.
+- The map tile cache keeps at most 256 MB and drops the tiles not used for the longest time.
+- Uploads are limited to 4 GB and must leave some disk space free; a huge packed file is refused
+  instead of filling the memory.
+
+### Fixed
+- A Garmin Connect sign-in without a watched folder or Garmin key now keeps downloading on
+  schedule.
+- Matching Garmin activities and weigh-ins to stored ones is faster on a long history.
+
+### Docs
+- The manual says that the FTP chart is Garmin's value, while the training load uses the
+  threshold of the watch, the one in Settings or the activity's own.
+
 ## 0.1.36
 
 ### Added

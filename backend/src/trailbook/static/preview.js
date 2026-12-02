@@ -3590,7 +3590,7 @@ async function settingsGeneral(el, tab = "general") {
       <div class="garmin-head">
         <span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span>
         ${state(st[0], st[1])}
-        ${a ? `<span class="hint">${num(a.downloaded)} downloaded${a.failed ? ` · ${num(a.failed)} failed` : ""}${!a.backfill_done && est.persons?.[p.id] ? ` · ≈ ${num(est.persons[p.id].remaining)} left` : ""}</span>` : ""}
+        ${a ? `<span class="hint">${num(a.downloaded)} downloaded${a.failed ? ` · ${num(a.failed)} failed` : ""}${!a.backfill_done && est.persons?.[p.id] ? ` · ≈ ${num(est.persons[p.id].remaining)} left` : ""}</span>${apiKinds(a.kinds)}` : ""}
       </div>
       ${a && a.last_error ? `<div class="hint garmin-err">${esc(a.last_error)}</div>` : ""}
       <div class="garmin-form">
@@ -3616,7 +3616,7 @@ async function settingsGeneral(el, tab = "general") {
       <div class="garmin-head">
         <span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span>
         ${state(st[0], st[1])}
-        ${a ? `<span class="hint">${num(a.days)} days stored${a.last_run_at ? ` · last download ${browserTime(a.last_run_at)}` : ""}${a.next_run_at ? ` · next ${browserTime(a.next_run_at)}` : ""}</span>` : ""}
+        ${a ? `<span class="hint">${num(a.days)} days stored</span>${webKinds(a.kinds)}` : ""}
       </div>
       ${a && a.last_error ? `<div class="hint garmin-err">${esc(a.last_error)}</div>` : ""}
       <div class="garmin-form">
@@ -3639,14 +3639,22 @@ async function settingsGeneral(el, tab = "general") {
     <div class="card gen-card">
       <h3>Garmin Connect: extra data</h3>
       <div class="hint">Optional. Sign in with your Garmin Connect e-mail and password to also get what the API key does not give: stress through the day, the night in detail (sleep stages in time and breathing) and training readiness. Downloaded slowly. After you sign in the older days are fetched in batches, a few hours apart; once they are all in, it asks once a day. Everything is kept in Trailbook even when Garmin deletes it. The password stays on this device so Trailbook can sign in again by itself; Garmin asks for a code (MFA) only when you sign in yourself. If the sign-in stops working you get a notification, and the rest keeps working as before. Without signing in nothing changes. It feeds the stress map, the night in detail, training readiness and the gear in Gear › Equipment.</div>
-      ${webState.available ? `<div class="garmin-people half">${people.map(webRow).join("") || hint("Add people first (Settings › People).")}</div>`
+      ${webState.available ? `<div class="garmin-people half">${people.map(webRow).join("") || hint("Add people first (Settings › People).")}</div>
+        ${people.some((p) => webAccounts[p.id]) ? `<div class="garmin-auto">
+          <div class="panel-title">Automatic download</div>
+          ${people.filter((p) => webAccounts[p.id]).map((p) => {
+            const a = webAccounts[p.id];
+            return `<div class="web-times"><span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span>
+              <span class="hint">${a.last_run_at ? `last download ${browserTime(a.last_run_at)}` : "no download yet"}${a.next_run_at ? ` · next ${browserTime(a.next_run_at)}` : ""}</span></div>`;
+          }).join("")}
+        </div>` : ""}`
         : state("Not installed in this Trailbook", "bad")}
     </div>`;
 
   const connected = Object.keys(accounts).length;
   const garminCard = `
     <div class="card gen-card">
-      <h3>Garmin Connect</h3>
+      <h3>Garmin Connect: API</h3>
       <div class="hint">The preferred data source: the most complete data.</div>
       <div>Instructions:</div>
       <ol class="plain steps">
@@ -4091,9 +4099,53 @@ function sleepContent(f) {
   return `<span class="tb-metric-name">${metricIcon("sleep", 16)}<span>Sleep</span></span><span class="day-parts">${icons}</span>`;
 }
 
+// The extra data of the Garmin Connect sign-in of one day, the same way. Keys from garminweb.EXTRA_CONTENT.
+const EXT_CONTENT = {
+  sleep: ["Sleep stages and breathing", () => metricIcon("sleep", 16)],
+  stress: ["Stress through the day", () => DAY_CONTENT.stress[2]()],
+  readiness: ["Training readiness", () => DAY_CONTENT.intensity[2]()],
+  steps: ["Steps by quarter of an hour", () => metricIcon("steps", 16)],
+  training_status: ["Training status and VO2 max", () => ICON_FITNESS],
+  endurance: ["Endurance score", () => ICON_FITNESS],
+  gear: ["Gear list", () => metricIcon("distance_total", 16)],
+  race: ["Race predictions", () => ICON_RACE],
+  ftp: ["Cycling FTP", () => ICON_FTP],
+  lactate_speed: ["Lactate threshold pace", () => ICON_LT],
+  lactate_hr: ["Lactate threshold heart rate", () => ICON_LT],
+};
+function extendedContent(f) {
+  const icons = (f.extended_contents || []).filter((k) => EXT_CONTENT[k]).map((k) =>
+    `<span class="day-part" title="${esc(EXT_CONTENT[k][0])}">${EXT_CONTENT[k][1]()}</span>`).join("");
+  return `<span class="tb-metric-name">${dayIc(`<circle cx="12" cy="12" r="9" ${iconLine()}/><path d="M12 7v5l3 2" ${iconLine(1.9)}/>`, "--m-sleep")}<span>Garmin extended</span></span><span class="day-parts">${icons}</span>`;
+}
+
+// Settings › Data sources: the icons of everything this source delivered at least once, the same
+// icons as in Imported (hover = what it is), so it is clear what comes from where.
+function kindIcons(parts) {
+  const seen = new Set();
+  const icons = parts.filter(([, , html]) => !seen.has(html) && seen.add(html))
+    .map(([, title, html]) => `<span class="day-part" title="${esc(title)}">${html}</span>`).join("");
+  return icons ? `<span class="day-parts">${icons}</span>` : "";
+}
+function apiKinds(k) {
+  if (!k) return "";
+  return kindIcons([
+    ...(k.types || []).map((t) => [t, typeLabel(t), typeIcon(t)]),
+    ...(k.day || []).filter((x) => DAY_CONTENT[x]).map((x) => [x, DAY_CONTENT[x][0], DAY_CONTENT[x][2]()]),
+    ...(k.sleep || []).filter((x) => SLEEP_CONTENT[x]).map((x) => [x, SLEEP_CONTENT[x][0], SLEEP_CONTENT[x][2]()]),
+    ...(k.weight ? [["weight", "Weigh-in", metricIcon("weight", 16)]] : []),
+  ]);
+}
+function webKinds(k) {
+  return kindIcons((k || []).filter((x) => EXT_CONTENT[x]).map((x) => [x, EXT_CONTENT[x][0], EXT_CONTENT[x][1]()]));
+}
+
+// Where an item came from (the Source column)
+const IMPORT_SOURCES = ["Garmin API", "Garmin extended", "Watched folder", "Upload"];
+
 // File column: only the file name; the full path (and the ZIP member) on hover.
 function fileShort(f) {
-  if (f.kind !== "file") return `<span class="file-short">Garmin Connect</span>`;
+  if (f.kind !== "file") return `<span class="file-short">${f.kind === "extended" ? "Garmin Connect sign-in" : "Garmin Connect"}</span>`;
   const full = f.rel_path + (f.zip_member ? " › " + f.zip_member : "");
   const name = f.zip_member || f.rel_path.split("/").pop();
   return `<span class="file-short" title="${esc(full)}">${name !== full ? "…" : ""}${esc(name)}</span>`;
@@ -4102,6 +4154,7 @@ function fileShort(f) {
 function fileContent(f) {
   if (f.kind === "day") return dayContent(f);
   if (f.kind === "sleep") return sleepContent(f);
+  if (f.kind === "extended") return extendedContent(f);
   if (f.kind === "weight") {
     const { weight, fat_pct } = f.weigh_in;
     return `<span class="tb-metric-name">${metricIcon("weight", 16)}<span>Weigh-in</span></span> <span class="hint">${num(weight, 1)} kg${fat_pct == null ? "" : ` · body fat ${num(fat_pct, 1)} %`}</span>`;
@@ -4167,7 +4220,7 @@ function scanCard(st) {
 async function settingsImport(el, params) {
   params = { sort: "processed", dir: "desc", ...params };
   const q = { limit: PAGE_SIZE, sort: params.sort, dir: params.dir };
-  for (const k of ["status", "person", "file", "content", "recorded", "fit", "processed"]) if (params[k]) q[k] = params[k];
+  for (const k of ["status", "source", "person", "file", "content", "recorded", "fit", "processed"]) if (params[k]) q[k] = params[k];
   const fetchPage = (offset) => api("import/files?" + new URLSearchParams({ ...q, offset }));
   const [st, files] = await Promise.all([api("import/status"), fetchPage(0)]);
   const columns = [
@@ -4175,6 +4228,7 @@ async function settingsImport(el, params) {
       filter: { type: "select", options: STATUSES.map((x) => [x, `${x} (${num(st.files[x] ?? 0)})`]) },
       render: (f) => state(f.status, STATUS_KIND[f.status] || "") +
         (f.status === "missing" && f.prev_status ? ` <span class="hint">was ${f.prev_status}</span>` : "") },
+    { key: "source", label: "Source", sort: true, filter: { type: "select", options: IMPORT_SOURCES.map((x) => [x, x]) }, render: (f) => esc(f.source || "") },
     { key: "file", label: "File", sort: true, filter: { type: "text" }, render: fileShort },
     { key: "person", label: "Person", sort: true, filter: { type: "select", options: personOptions() },
       render: (f) => f.person_id ? `${avatar(person(f.person_id), 18)} ${esc(personLabel(f.person_id))}` : "" },

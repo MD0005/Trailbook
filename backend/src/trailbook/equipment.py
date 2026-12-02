@@ -493,6 +493,7 @@ def _item(
         "retired": attrs.get("gear_status_name") == "retired",
         "data_from": history[0][0].isoformat() if history else None,
         "spans": gear.spans([day for day, _ in events]) if events else [],
+        "use_marks": [[use(i)["day"], use(i)["activity_id"]] for i in range(len(events))],
         "first": use(0) if events else None,
         "last": use(len(events) - 1) if events else None,
         "uses": len(events),
@@ -556,6 +557,9 @@ def _from_garmin(item: dict, g: dict, about: dict) -> dict:
         "retired_on": g["retired_on"] if g["retired"] else None,
         "data_from": order[0].isoformat() if order else item.get("data_from"),
         "spans": gear.spans(order) if order else item.get("spans", []),
+        "use_marks": (
+            [[d.isoformat(), days[d]] for d in order] if order else item.get("use_marks", [])
+        ),
         "first": use(order[0]) if order else item.get("first"),
         "last": use(order[-1]) if order else item.get("last"),
         "uses": len(order) if order else item.get("uses", 0),

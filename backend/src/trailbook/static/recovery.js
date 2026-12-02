@@ -34,18 +34,21 @@ const rcClock = (s) => slTick(s);
 
 // ---- columns ----------------------------------------------------------------------------
 
-function rcBuckets(from, to) {
+// `slow`: the periods grow this many times later (the HRV dots)
+function rcBuckets(from, to, slow = 1) {
   const n = slDayIdx(to, from) + 1;
-  if (n <= RC_DAYS) return slBuckets(from, to, n);
-  return slBuckets(from, to, n <= RC_YEAR_DAYS ? n - 1 : 0); // weeks, else months
+  if (n <= RC_DAYS * slow) return slBuckets(from, to, n);
+  return slBuckets(from, to, n <= RC_YEAR_DAYS * slow ? n - 1 : 0); // weeks, else months
 }
 
 // The columns with their days' averages: { from, to, days, label, rows (days with data), nights,
 // hrv … stress, rest_s …, state (HRV against the baseline), load (training load a day) }.
-function rcColumns(data) {
-  const { step, title, list } = rcBuckets(data.from, data.to);
+// `slow` / `within`: columns that group later than the page's, cut to the page's days.
+function rcColumns(data, slow = 1, within = null) {
+  const { step, title, list } = rcBuckets(data.from, data.to, slow);
   const loads = data.fitness?.length ? data.loads : null;
-  const cols = list.map((b) => {
+  const cols = list.map((b0) => {
+    const b = within ? { ...b0, from: b0.from < within.from ? within.from : b0.from, to: b0.to > within.to ? within.to : b0.to } : b0;
     const rows = data.days.filter((d) => d.day >= b.from && d.day <= b.to);
     const col = {
       ...b, rows, days: slDayIdx(b.to, b.from) + 1, nights: data.nights.filter((n) => n.day >= b.from && n.day <= b.to),
@@ -143,7 +146,12 @@ const rcLow = (rows, key) => rows.reduce((b, r) => (r[key] != null && (!b || r[k
 // Garmin's 7-day average.
 
 function rcHrvChart(card, ctx) {
-  const { page, geo, data } = ctx, H = ctx.heights.hrv, T = 8, B = 34, ph = H - T - B, cols = page.cols;
+  // the dots group into weeks and months 3 times later (4×) than the other charts (the title and the
+  // rest of the page follow the page's own grouping)
+  const { geo, data } = ctx, H = ctx.heights.hrv, T = 8, B = 34, ph = H - T - B;
+  const page = rcColumns(data, 4, ctx.page), cols = page.cols;
+  ctx = { ...ctx, page };
+  const by = rcBy(ctx); // the title follows the dots' own grouping
   const values = cols.flatMap((c) => [c.hrv, c.hrv_week, c.hrv_from, c.hrv_to]).filter((v) => v != null);
   const s = rcScale(values, T, ph), body = [rcGrid(ctx, s)];
   const load = ctx.extra.hrv ? rcLoad(ctx, T, ph) : null;
@@ -162,7 +170,7 @@ function rcHrvChart(card, ctx) {
   const line = cols.filter((c) => c.hrv_week != null).map((c) => `${rcMid(ctx, c).toFixed(1)},${s.Y(c.hrv_week).toFixed(1)}`);
   if (line.length > 1) body.push(`<polyline class="rc-line" data-part="week" points="${line.join(" ")}"/>`);
   card.querySelector(".sl-plot").innerHTML = rcSvg(ctx, H, T, ph, "HRV (ms)", body);
-  rcTitle(card, metricIcon("hrv", 18), `HRV${rcBy(ctx)}`,
+  rcTitle(card, metricIcon("hrv", 18), `HRV${by}`,
     "Heart rate variability of the night (ms), a dot a night: blue in Garmin's balanced range, amber outside it, red when low. The line: Garmin's 7-day average; the band: your balanced range (baseline). Higher is better recovered. Weeks and months: the average of their nights.");
   const rows = data.days.filter((d) => d.hrv != null), hi = rcHigh(rows, "hrv"), lo = rcLow(rows, "hrv"), avg = wbAvg(rows, (d) => d.hrv);
   const last = rows.findLast((d) => d.hrv_week != null), based = rows.findLast((d) => d.hrv_from != null && d.hrv_to != null);
@@ -332,12 +340,12 @@ function rcHeatmapChart(card, ctx) {
   const { data, page, geo, layer } = ctx;
   const word = RC_LAYERS.find(([k]) => k === layer)[1], unit = layer === "hr" ? " bpm" : "";
   const color = { st: cssVar("--m-stress") || "#ea7a0c", bb: BB_COLOR, hr: RC_HEART }[layer];
-  const cols = [...page.cols].reverse(), n = cols.length, T = 4, B = 34;
+  const cols = [...page.cols].reverse(), n = cols.length, T = 4, B = 34, AVG = 24; // AVG: the strip of the average day under the rows
   const stored = TAB.rcHm?.rows === n && TAB.rcHm?.layer === layer ? TAB.rcHm.h : null;
-  const min = T + B + n * 6, max = T + B + n * 44;
-  const H = Math.max(min, Math.min(max, stored ?? T + B + n * (page.step === 30 ? 28 : 22)));
+  const min = T + B + AVG + n * 6, max = T + B + AVG + n * 44;
+  const H = Math.max(min, Math.min(max, stored ?? T + B + AVG + n * (page.step === 30 ? 28 : 22)));
   ctx.hm = { rows: n, h: H, min, max };
-  const rowH = (H - T - B) / n, cw = geo.pw / 24;
+  const rowH = (H - T - B - AVG) / n, cw = geo.pw / 24;
   // the average of each hour of each row
   const cell = cols.map((c) => {
     const sums = Array(24).fill(0), counts = Array(24).fill(0);
@@ -398,7 +406,18 @@ function rcHeatmapChart(card, ctx) {
     for (let h = 0; h < 24; h++) if (startsIn(c, h).length) rect.push(`<circle class="rc-dot" cx="${(SL_L + (h + 0.5) * cw).toFixed(1)}" cy="${(y + rowH - lane / 2 - gap).toFixed(1)}" r="${(lane * 0.62).toFixed(1)}"/>`);
     body.push(`<g class="sl-col rc-row" data-from="${c.from}" data-to="${c.to}">${rect.join("")}${r % every === 0 ? `<text class="wb-lab" x="${SL_L - 6}" y="${(y + rowH / 2).toFixed(1)}" text-anchor="end" dominant-baseline="central">${label(c)}</text>` : ""}</g>`);
   });
-  body.push(`<rect class="wb-frame" x="${SL_L}" y="${T}" width="${geo.pw}" height="${H - T - B}"/>`);
+  body.push(`<rect class="wb-frame" x="${SL_L}" y="${T}" width="${geo.pw}" height="${H - T - B - AVG}"/>`);
+  // under the rows: the average of all of them by hour, in the same colours (it follows the layer)
+  const sy = H - B - AVG + 10, sh = AVG - 10;
+  const avgs = Array.from({ length: 24 }, (_, h) => {
+    const vs = cell.map((row) => row[h]).filter((v) => v != null);
+    return vs.length ? { v: vs.reduce((a, b) => a + b, 0) / vs.length, n: vs.length } : null;
+  });
+  avgs.forEach((a, h) => {
+    if (!a) return;
+    body.push(`<rect class="rc-avg" x="${(SL_L + h * cw).toFixed(1)}" y="${sy}" width="${(cw - 0.6).toFixed(1)}" height="${sh}" rx="1.5" fill="${muteDark(color)}" fill-opacity="${shade(a.v)}" data-tip="${esc(`${rcHour(h)} – ${rcHour(h + 1)}\nAverage ${word} ${num(a.v)}${unit} of ${num(a.n)} ${page.step === 1 ? "days" : page.step === 7 ? "weeks" : "months"}`)}"/>`);
+  });
+  body.push(`<text class="wb-lab" x="${SL_L - 6}" y="${sy + sh / 2}" text-anchor="end" dominant-baseline="central">Avg</text><rect class="wb-frame" x="${SL_L}" y="${sy}" width="${geo.pw}" height="${sh}"/>`);
   for (let h = 0; h < 24; h += 3) body.push(`<line class="wb-frame" x1="${SL_L + h * cw}" x2="${SL_L + h * cw}" y1="${H - B}" y2="${H - B + 3}"/><text class="wb-tick sl-time" x="${SL_L + h * cw}" y="${H - B + 14}" text-anchor="middle">${rcHour(h)}</text>`);
   body.push(`<text class="wb-xtitle" x="${SL_L + geo.pw / 2}" y="${H - 4}" text-anchor="middle">Time of day</text>`);
   card.querySelector(".sl-plot").innerHTML = `<svg class="wb-svg sl-svg rc-hm" width="${geo.width}" height="${H}" viewBox="0 0 ${geo.width} ${H}">${body.join("")}</svg>`;

@@ -18,10 +18,7 @@ download. The MCP lists metrics not imported at all as unavailable (`mcp.metrics
       monitoring files; the unused fields of Garmin Connect's daily summary (Body Battery
       charged / drained, stress durations, hydration goal). Reference: `GARMIN-DATA.md`.
 - [ ] Sleep and HRV from FIT files, for installs without a Garmin Connect key.
-- [ ] Training readiness, skin temperature. (The optional Garmin Connect sign-in stores the
-      answers, see SPEC §3a; what remains is to show them: stress by hour, the night's stages in
-      time and breathing, readiness. Check first what Garmin really returns, and whether the
-      sleep score parts come as numbers.)
+- [ ] Skin temperature (not imported; readiness, stress and night stages are, see SPEC §3a).
 - [ ] Monitoring files: resting heart rate, heart rate and intensity minutes for installs
       without a Garmin Connect key (today only from the daily summary).
 - [ ] Name the source device per daily value (a change of watch visible per metric, not only

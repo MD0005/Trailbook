@@ -37,10 +37,14 @@ def next_scan_at(conn) -> datetime | None:
     minutes = interval_min(conn)
     if minutes == 0:
         return None
-    # Nothing to run on a schedule without a watched folder or a connected Garmin account.
+    # Nothing to run on a schedule without a watched folder, a Garmin Personal API entry or a
+    # Garmin Connect sign-in (one that still needs the person's action does not count).
     if (
         not importer.folder_root(conn)
         and not conn.execute("SELECT 1 FROM garmin_accounts").fetchone()
+        and not conn.execute(
+            "SELECT 1 FROM garmin_web WHERE status IN ('new', 'ok', 'error')"
+        ).fetchone()
     ):
         return None
     row = conn.execute(

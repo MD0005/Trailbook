@@ -4,8 +4,11 @@ In the add-on, Home Assistant Ingress already requires a Home Assistant login, s
 is active: the middleware is only installed when `TRAILBOOK_PASSWORD` is set. Then every
 request needs a session cookie from the login page; the API answers 401 without it.
 
-The cookie is an HMAC of the password under a random key kept next to the database
-(`session.key`): it does not reveal the password, and changing the password logs everyone out.
+Every login gets its own random session token. The server keeps only the SHA-256 of each token
+and its expiry in `sessions.json` next to the database, so a session survives a restart, a
+logout ends it on the server too, and changing the password ends all of them (the file records
+an HMAC of the password under a random key kept in `session.key`; it does not reveal the
+password). Wrong passwords are tried one at a time, and a run of them locks the login for a while.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ import html
 import json
 import os
 import secrets
+import time
 from http.cookies import SimpleCookie
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -25,9 +29,14 @@ from .mcp.web import is_public_path
 
 ENV = "TRAILBOOK_PASSWORD"
 COOKIE = "trailbook_session"
-COOKIE_MAX_AGE_S = 400 * 86400  # the longest browsers keep a cookie
+SESSION_DAYS = 30  # a session ends this long after its last use
+COOKIE_MAX_AGE_S = SESSION_DAYS * 86400
 KEY_FILE = "session.key"
+SESSIONS_FILE = "sessions.json"
 FAIL_DELAY_S = 1.0  # slows down guessing
+LOCK_AFTER_FAILS = 5  # this many wrong passwords in a row lock the login …
+LOCK_S = 60  # … for this long, and for LONG_LOCK_S from the 10th on
+LONG_LOCK_S = 300
 MAX_FORM_BYTES = 4096
 HTML = "text/html; charset=utf-8"
 
@@ -52,8 +61,67 @@ def _key(data_dir: Path) -> bytes:
     return key
 
 
-def session_token(pw: str, data_dir: Path) -> str:
+def password_mark(pw: str, data_dir: Path) -> str:
+    """Tells the stored sessions which password they were opened with."""
     return hmac.new(_key(data_dir), pw.encode(), hashlib.sha256).hexdigest()
+
+
+def _digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+class Sessions:
+    """Open sessions: token hash -> expiry (epoch seconds), kept in `sessions.json`."""
+
+    def __init__(self, data_dir: Path, mark: str):
+        self.path = data_dir / SESSIONS_FILE
+        self.mark = mark
+        self.items: dict[str, float] = {}
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            if data.get("mark") == mark:
+                self.items = {str(k): float(v) for k, v in data.get("sessions", {}).items()}
+            else:  # another password: everyone is logged out, for good
+                self._save()
+        except (OSError, ValueError, AttributeError, TypeError):
+            pass
+        self._prune()
+
+    def _prune(self) -> None:
+        now = time.time()
+        self.items = {k: v for k, v in self.items.items() if v > now}
+
+    def _save(self) -> None:
+        self._prune()
+        tmp = self.path.with_suffix(".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"mark": self.mark, "sessions": self.items}, f)
+        os.replace(tmp, self.path)
+
+    def start(self) -> str:
+        token = secrets.token_urlsafe(32)
+        self.items[_digest(token)] = time.time() + COOKIE_MAX_AGE_S
+        self._save()
+        return token
+
+    def valid(self, token: str) -> bool:
+        """True for an open session; one used after a day is extended (and saved)."""
+        if not token:
+            return False
+        key = _digest(token)
+        expires = self.items.get(key)
+        now = time.time()
+        if expires is None or expires <= now:
+            return False
+        if expires - now < COOKIE_MAX_AGE_S - 86400:
+            self.items[key] = now + COOKIE_MAX_AGE_S
+            self._save()
+        return True
+
+    def end(self, token: str) -> None:
+        if self.items.pop(_digest(token), None) is not None:
+            self._save()
 
 
 LOGIN_PAGE = """<!doctype html>
@@ -158,7 +226,10 @@ class PasswordMiddleware:
     def __init__(self, app, pw: str, data_dir: Path):
         self.app = app
         self.password = pw
-        self.token = session_token(pw, data_dir)
+        self.sessions = Sessions(data_dir, password_mark(pw, data_dir))
+        self._guess = asyncio.Lock()  # wrong passwords are tried one at a time
+        self._fails = 0  # in a row
+        self._locked_until = 0.0  # time.monotonic()
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
@@ -173,21 +244,33 @@ class PasswordMiddleware:
         if scope["type"] == "http" and path == "/login" and method == "POST":
             form = await _read_form(receive)
             given = form.get("password", "")
-            if hmac.compare_digest(given.encode(), self.password.encode()):
-                location = _redirect_target(form.get("next", ""))
-                headers = [
-                    (b"location", location.encode()),
-                    _set_cookie(self.token, COOKIE_MAX_AGE_S, secure),
-                ]
-                return await _send(send, 303, b"", "text/plain", headers)
-            await asyncio.sleep(FAIL_DELAY_S)
+            async with self._guess:
+                wait = self._locked_until - time.monotonic()
+                if wait > 0:
+                    page = _login_page("Too many wrong passwords. Try again later.")
+                    retry = (b"retry-after", str(int(wait) + 1).encode())
+                    return await _send(send, 429, page, HTML, [retry])
+                if hmac.compare_digest(given.encode(), self.password.encode()):
+                    self._fails = 0
+                    location = _redirect_target(form.get("next", ""))
+                    headers = [
+                        (b"location", location.encode()),
+                        _set_cookie(self.sessions.start(), COOKIE_MAX_AGE_S, secure),
+                    ]
+                    return await _send(send, 303, b"", "text/plain", headers)
+                self._fails += 1
+                if self._fails >= LOCK_AFTER_FAILS:
+                    long = self._fails >= 2 * LOCK_AFTER_FAILS
+                    self._locked_until = time.monotonic() + (LONG_LOCK_S if long else LOCK_S)
+                await asyncio.sleep(FAIL_DELAY_S)
             return await _send(send, 401, _login_page("Wrong password."), HTML)
 
         if scope["type"] == "http" and path == "/logout":
+            self.sessions.end(_cookie(scope))
             headers = [(b"location", b"./"), _set_cookie("", 0, secure)]
             return await _send(send, 303, b"", "text/plain", headers)
 
-        if hmac.compare_digest(_cookie(scope).encode(), self.token.encode()):
+        if self.sessions.valid(_cookie(scope)):
             return await self.app(scope, receive, send)
 
         if scope["type"] != "http":

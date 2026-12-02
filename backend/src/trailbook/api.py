@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
 import zipfile
 from calendar import monthrange
@@ -55,6 +56,7 @@ from . import (
     icu,
     icufiles,
     importer,
+    ingress,
     jobs,
     nights,
     planner,
@@ -179,7 +181,9 @@ def _sort_shared(items: list, q) -> list:
 
 # Settings › Imported lists the files and what Garmin Connect gives without a file: a row per
 # daily summary (garmin_days), per weigh-in (garmin_weights) and per day of sleep and night
-# data (garmin_sleep). All come from this union (`x`), so sorting, filters and paging cover them.
+# data (garmin_sleep), and per day of the extra data of the Garmin Connect sign-in
+# (garmin_web_data). `source`: where it came from (Garmin API, Garmin extended, Watched folder,
+# Upload). All come from this union (`x`), so sorting, filters and paging cover them.
 IMPORT_ITEMS_SQL = """
     SELECT 'file' AS kind, f.id, f.person_id, COALESCE(f.source_rel, f.rel_path) AS rel_path,
            f.rel_path LIKE '@uploads/%' AS archived, f.zip_member, f.size, f.status,
@@ -192,7 +196,12 @@ IMPORT_ITEMS_SQL = """
            COALESCE(a.name, '') || ' ' || COALESCE(a.activity_type, '') || ' ' ||
                COALESCE(f.skip_reason, '') || ' ' || COALESCE(f.fit_type, '') || ' ' ||
                COALESCE(f.error, '') AS content_text,
-           COALESCE(a.start_time_utc, f.fit_created) AS recorded_key
+           COALESCE(a.start_time_utc, f.fit_created) AS recorded_key,
+           CASE WHEN EXISTS (SELECT 1 FROM garmin_activities g
+                             WHERE g.person_id = f.person_id AND g.file_rel = f.rel_path)
+                THEN 'Garmin API'
+                WHEN f.rel_path LIKE '@uploads/%' THEN 'Upload'
+                ELSE 'Watched folder' END AS source
     FROM files f LEFT JOIN activities a ON a.id = f.activity_id
     UNION ALL
     SELECT 'day', NULL, g.person_id, 'Garmin Connect', 0, NULL, NULL, 'imported',
@@ -204,7 +213,8 @@ IMPORT_ITEMS_SQL = """
            'daily summary',
            'daily summary wellness steps floors heart rate stress body battery respiration '
                || 'pulse ox spo2 calories intensity',
-           g.day
+           g.day,
+           'Garmin API'
     FROM garmin_days g
     UNION ALL
     SELECT 'weight', NULL, w.person_id, 'Garmin Connect', 0, NULL, NULL, 'imported',
@@ -215,7 +225,8 @@ IMPORT_ITEMS_SQL = """
            'Garmin Connect weigh-in ' || w.ts,
            'weigh-in',
            'weigh-in weight body fat',
-           w.ts
+           w.ts,
+           'Garmin API'
     FROM garmin_weights w
     UNION ALL
     SELECT 'sleep', NULL, s.person_id, 'Garmin Connect', 0, NULL, NULL, 'imported',
@@ -226,10 +237,26 @@ IMPORT_ITEMS_SQL = """
            'Garmin Connect sleep ' || s.day,
            'sleep',
            'sleep night stages score heart rate hrv body battery pulse ox spo2',
-           s.day
+           s.day,
+           'Garmin API'
     FROM garmin_sleep s
     GROUP BY s.person_id, s.day
     HAVING SUM(s.kind != 'day') > 0
+    UNION ALL
+    SELECT 'extended', NULL, e.person_id, 'Garmin Connect sign-in', 0, NULL, NULL, 'imported',
+           NULL, NULL, NULL, NULL, MIN(e.fetched_at), NULL,
+           0, MAX(e.fetched_at), NULL, NULL, NULL, NULL,
+           NULL, NULL, NULL, NULL,
+           e.day, json_group_array(e.kind),
+           'Garmin extended ' || e.day,
+           'extended',
+           'extended stress sleep stages breathing readiness steps training status endurance '
+               || 'gear ftp lactate threshold race predictions',
+           e.day,
+           'Garmin extended'
+    FROM garmin_web_data e
+    WHERE e.kind NOT IN ('profile', 'gear_use')
+    GROUP BY e.person_id, e.day
 """
 # Columns of IMPORT_ITEMS_SQL only used to sort and filter (not sent).
 INTERNAL_ITEM_KEYS = {"summary", "file_key", "content_key", "content_text", "recorded_key"}
@@ -237,6 +264,7 @@ INTERNAL_ITEM_KEYS = {"summary", "file_key", "content_key", "content_text", "rec
 FILE_SORTS = {
     "status": "x.status",
     "file": "x.file_key",
+    "source": "x.source",
     "person": "x.person_id",
     "content": "x.content_key",
     "recorded": "x.recorded_key",
@@ -433,6 +461,10 @@ STREAM_CHANNELS = (
 )
 
 
+_UPLOAD_MAX = 4 * 1024**3  # one uploaded file (or all its parts), in bytes
+_UPLOAD_FREE_MARGIN = 256 * 1024**2  # disk space an upload must leave free
+
+
 def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
     """`mcp_port`: a second port the server listens on, which serves only the MCP."""
     db_path = str(db_path)
@@ -450,6 +482,17 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
     parts_dir = Path(db_path).resolve().parent / "upload-parts"
     PART_ID = re.compile(r"[0-9a-f]{16,64}")
     PART_MAX_AGE_S = 24 * 3600  # unfinished uploads are dropped after a day
+
+    def _upload_room(folder: Path, have: int, incoming: int | None) -> None:
+        """413 when an upload would be over the size limit or leave the disk almost full."""
+        if have + (incoming or 0) > _UPLOAD_MAX:
+            raise HTTPException(413, "the file is too big (4 GB at most)")
+        probe = folder
+        while not probe.exists() and probe != probe.parent:
+            probe = probe.parent
+        if incoming and shutil.disk_usage(probe).free < incoming + _UPLOAD_FREE_MARGIN:
+            raise HTTPException(507, "not enough free space on the disk")
+
     icu_files_dir = Path(db_path).resolve().parent / "icu-files"
     # Own device photos: <data>/device-images/<product>.png|jpg|webp (e.g. edge_850.png).
     device_images = Path(db_path).resolve().parent / "device-images"
@@ -1616,9 +1659,18 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         have = path.stat().st_size if path.exists() else 0
         if offset != have:
             raise HTTPException(409, f"expected offset {have}")
-        with path.open("ab" if offset else "wb") as fh:
-            async for chunk in request.stream():
-                fh.write(chunk)
+        declared = int(request.headers.get("content-length") or 0) or None
+        _upload_room(parts_dir, have, declared)
+        try:
+            with path.open("ab" if offset else "wb") as fh:
+                async for chunk in request.stream():
+                    have += len(chunk)
+                    if have > _UPLOAD_MAX:
+                        raise HTTPException(413, "the file is too big (4 GB at most)")
+                    fh.write(chunk)
+        except HTTPException:
+            path.unlink(missing_ok=True)
+            raise
         return JSONResponse({"size": path.stat().st_size})
 
     async def upload(request: Request):
@@ -1658,10 +1710,17 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             os.replace(part, target)
             size = target.stat().st_size
         else:
-            with target.open("wb") as fh:
-                async for chunk in request.stream():
-                    size += len(chunk)
-                    fh.write(chunk)
+            _upload_room(uploads_dir, 0, int(request.headers.get("content-length") or 0) or None)
+            try:
+                with target.open("wb") as fh:
+                    async for chunk in request.stream():
+                        size += len(chunk)
+                        if size > _UPLOAD_MAX:
+                            raise HTTPException(413, "the file is too big (4 GB at most)")
+                        fh.write(chunk)
+            except HTTPException:
+                target.unlink(missing_ok=True)
+                raise
         if size == 0:
             target.unlink(missing_ok=True)
             raise HTTPException(400, "empty file")
@@ -3199,6 +3258,9 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         if q.get("person"):
             where.append("x.person_id = ?")
             params.append(q["person"])
+        if q.get("source"):
+            where.append("x.source = ?")
+            params.append(q["source"])
         for key, expr in FILE_TEXT_FILTERS.items():
             if q.get(key):
                 where.append(f"{expr} LIKE ?")
@@ -3225,6 +3287,8 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                 item["weigh_in"] = json.loads(r["summary"])
             elif r["kind"] == "sleep":
                 item["sleep_contents"] = garminsleep.day_contents(json.loads(r["summary"]))
+            elif r["kind"] == "extended":
+                item["extended_contents"] = garminweb.contents(json.loads(r["summary"]))
             items.append(item)
         return JSONResponse({"total": total, "items": items})
 
@@ -3572,6 +3636,9 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
     if pw := auth.password():
         data_dir = Path(db_path).resolve().parent
         middleware.insert(0, Middleware(auth.PasswordMiddleware, pw=pw, data_dir=data_dir))
+    # In the add-on (no own login) only Ingress may connect to the app's port.
+    elif homeassistant.available():
+        middleware.insert(0, Middleware(ingress.IngressGuard, mcp_port=mcp_port))
     # The extra port of the MCP (Settings > MCP) serves nothing else.
     if mcp_port:
         middleware.insert(0, Middleware(mcp_web.PortGuard, port=mcp_port))

@@ -258,7 +258,7 @@ def _scales(conn, person_id: str, keep) -> list[dict]:
             "last": _moment(counted[-1]), "last_start": counted[-1]["start_time_utc"],
             "first_start": all_of[0]["start_time_utc"],
             "spans": spans([date.fromisoformat(_moment(w)["day"]) for w in counted]),
-            "use_marks": [],
+            "use_marks": [[day, None] for day in dict.fromkeys(_moment(w)["day"] for w in counted)],
         })  # fmt: skip
     return sorted(out, key=lambda s: (s["first_start"], s["key"]))
 

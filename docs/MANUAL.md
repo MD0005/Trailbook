@@ -755,7 +755,9 @@ local days.
 With the Garmin Connect sign-in, from what Garmin keeps itself (the history is read back to the
 *Download from* date, then a day at a time). Each value stands until the next one Garmin gives.
 
-- **FTP**: Garmin's cycling functional threshold power.
+- **FTP**: Garmin's cycling functional threshold power. This is the value Garmin keeps; the training load is
+  computed from the threshold of the watch, the one entered in Settings or the activity's own
+  corrected FTP, so the two can differ.
 - **Lactate threshold**: Garmin's running threshold, shown as pace (min/km) with the heart rate at
   the threshold. Garmin keeps the speed tenfold (0,4 for 4,0 m/s); it was checked against the
   pace of the runs.
@@ -1018,6 +1020,13 @@ planned estimates); these are worked out only here. Nothing is saved.
 - **Night values:** Garmin Connect's, hours for lengths. Sleep balance = time asleep − sleep
   need. Bedtime and wake-up = hours from the midnight of the waking day (−0,5 = 23:30,
   7,5 = 07:30), so their average works across midnight.
+- **Garmin Connect sign-in values** (readiness, hourly stress, training status, endurance
+  score, FTP, lactate threshold, race predictions): Garmin's own estimates, taken as they
+  are. Minutes in stress = Garmin's seconds ÷ 60. Endurance level = the band of Garmin's
+  limits the score falls in (recreational, intermediate, trained, well trained, expert,
+  superior, elite). Lactate threshold pace = 1000 ÷ speed (Garmin keeps the speed tenfold;
+  corrected). Training status rows and VO2 max are snapshots of the day Garmin was asked: the
+  history starts with the first fetch. Series are the last value of each day, week or month.
 - **Buckets:** week = from Monday. Value = total (training), last day (fitness, fatigue,
   form) or mean of the measured days. A daily or weekly series over 400 rows becomes coarser.
 - **Trend:** least squares slope per week; needs ≥ 8 values over ≥ 14 days.

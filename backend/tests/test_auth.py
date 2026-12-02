@@ -45,10 +45,52 @@ def test_password_login_logout(tmp_path, monkeypatch):
     assert c.get("/api/info").status_code == 200
     assert c.get("/").status_code == 200
 
+    kept = c.cookies[auth.COOKIE]
     r = c.get("/logout")
     assert r.status_code == 303 and "Max-Age=0" in r.headers["set-cookie"]
     c.cookies.clear()
     assert c.get("/api/info").status_code == 401
+    # the server forgot the session too: a copied cookie is worth nothing
+    c.cookies.set(auth.COOKIE, kept)
+    assert c.get("/api/info").status_code == 401
+
+
+def test_every_login_has_its_own_session(tmp_path, monkeypatch):
+    monkeypatch.setenv(auth.ENV, "secret")
+    a, b = client(tmp_path), client(tmp_path)
+    a.post("/login", data={"password": "secret"})
+    b.post("/login", data={"password": "secret"})
+    assert a.cookies[auth.COOKIE] != b.cookies[auth.COOKIE]
+    assert "secret" not in (tmp_path / auth.SESSIONS_FILE).read_text()
+    a.get("/logout")
+    assert b.get("/api/info").status_code == 200  # the other one stays
+    # a made-up cookie is no session
+    b.cookies.clear()
+    b.cookies.set(auth.COOKIE, "x" * 43)
+    assert b.get("/api/info").status_code == 401
+
+
+def test_session_expires(tmp_path, monkeypatch):
+    monkeypatch.setenv(auth.ENV, "secret")
+    c = client(tmp_path)
+    c.post("/login", data={"password": "secret"})
+    assert c.get("/api/info").status_code == 200
+    real = auth.time.time
+    monkeypatch.setattr(auth.time, "time", lambda: real() + (auth.SESSION_DAYS + 1) * 86400)
+    assert c.get("/api/info").status_code == 401
+
+
+def test_wrong_passwords_lock_the_login(tmp_path, monkeypatch):
+    monkeypatch.setenv(auth.ENV, "secret")
+    c = client(tmp_path)
+    for _ in range(auth.LOCK_AFTER_FAILS):
+        assert c.post("/login", data={"password": "no"}).status_code == 401
+    r = c.post("/login", data={"password": "secret"})  # even the right one waits
+    assert r.status_code == 429 and int(r.headers["retry-after"]) > 0
+    assert auth.COOKIE not in c.cookies
+    real = auth.time.monotonic
+    monkeypatch.setattr(auth.time, "monotonic", lambda: real() + auth.LOCK_S + 1)
+    assert c.post("/login", data={"password": "secret"}).status_code == 303
 
 
 def test_redirect_only_to_app_routes(tmp_path, monkeypatch):
@@ -76,8 +118,17 @@ def test_new_password_ends_sessions(tmp_path, monkeypatch):
     c2 = client(tmp_path)
     c2.cookies.set(auth.COOKIE, old)
     assert c2.get("/api/info").status_code == 401
-    # The key survives a restart, so the same password keeps its sessions.
+    # going back to the old password does not bring the old sessions back
     monkeypatch.setenv(auth.ENV, "one")
     c3 = client(tmp_path)
     c3.cookies.set(auth.COOKIE, old)
-    assert c3.get("/api/info").status_code == 200
+    assert c3.get("/api/info").status_code == 401
+
+
+def test_session_survives_restart(tmp_path, monkeypatch):
+    monkeypatch.setenv(auth.ENV, "one")
+    c = client(tmp_path)
+    c.post("/login", data={"password": "one"})
+    again = client(tmp_path)  # a new process reads sessions.json
+    again.cookies.set(auth.COOKIE, c.cookies[auth.COOKIE])
+    assert again.get("/api/info").status_code == 200

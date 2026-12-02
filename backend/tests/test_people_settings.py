@@ -79,6 +79,18 @@ def test_next_scan_time(conn, tmp_path):
     assert scheduler.next_scan_at(conn) is None
 
 
+def test_next_scan_with_only_garmin_connect(conn):
+    assert scheduler.next_scan_at(conn) is None
+    conn.execute("INSERT INTO persons (id, label) VALUES ('alice', 'Alice')")
+    conn.execute(
+        "INSERT INTO garmin_web (person_id, email, status, created_at) "
+        "VALUES ('alice', 'a@example.com', 'auth_error', '2026-01-01T00:00:00Z')"
+    )
+    assert scheduler.next_scan_at(conn) is None  # sign-in refused: nothing to run
+    conn.execute("UPDATE garmin_web SET status = 'ok'")
+    assert scheduler.next_scan_at(conn) <= datetime.now(UTC)
+
+
 @pytest.fixture
 def client(tmp_path):
     root = tmp_path / "root"

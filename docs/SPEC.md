@@ -210,7 +210,12 @@ with the Wellbeing stage, the full set of lifestyle data (steps, sleep, stress, 
      [`GARMIN-DATA.md`](GARMIN-DATA.md).
 2. **Upload a ZIP** — one-time import of a Garmin export / ZIP of FIT files / single .fit for a
    chosen person (`POST /api/uploads`). Uploads are kept in `uploads/` next to the database,
-   tracked as `@uploads/<person>/<file>` and never touched by folder scans.
+   tracked as `@uploads/<person>/<file>` and never touched by folder scans. Limits: one upload
+   4 GB at most (413) and it must leave 256 MB of the disk free (507); a file is read into memory
+   only up to 512 MB unpacked (`trackfile.MAX_UNPACKED_BYTES`: bigger FIT/GPX/TCX, ZIP members and
+   `.gz` are refused with an error); a file reached through a link that leads out of the watched
+   folder (or `uploads/`) is not read; a restore stops writing a file that is bigger than its
+   manifest entry says.
 3. **Watch a folder** — watched folder, assigning files to people (with the watch table when
    "assign by watch" is chosen), automatic folder scan. Scheduled runs happen in folder and
    Garmin mode (never for uploads).
@@ -845,6 +850,10 @@ The visual design is defined by the project owner; the technical preview follows
   when there are missing files. The button appears only when running it can change something:
   *Scan now* with a folder set, *Download now* with a connected Garmin account (or queued
   files), *Import N queued files* for uploads with files waiting.
+- Imported file table: a **Source** column (filter and sort): *Garmin API* (activity files of the
+  key, daily summaries, weigh-ins, sleep), *Garmin extended* (a row per day of what the Garmin
+  Connect sign-in kept: sleep stages and breathing, stress, readiness, steps, and the fitness and
+  gear snapshots and histories on their days, as icons), *Watched folder*, *Upload*.
 - Imported file table: one line per row. *File* shows only the file name (`…name.fit`, the ZIP
   member for a file inside a ZIP), the full path on hover. Besides files it lists Garmin
   Connect's daily summaries, one row per day (`garmin_days`, File *Garmin Connect*, Recorded =
@@ -1033,8 +1042,13 @@ segment* and no segment cards (a pair has no segment pages).
 - Library: MapLibre GL JS 4.7.1 (BSD), shipped in `static/vendor/` and loaded only on map
   pages — the browser never calls a CDN.
 - Base map: OpenStreetMap raster tiles fetched by the add-on (`/api/basemap/{z}/{x}/{y}.png`)
-  with a proper User-Agent and a permanent disk cache next to the database, as the OSMF tile
-  policy requires; each tile is downloaded once. Source configurable (setting `basemap_url`).
+  with a proper User-Agent and a disk cache next to the database, as the OSMF tile policy
+  requires; a tile is downloaded once while it stays in the cache. The cache is limited to
+  256 MB (`TRAILBOOK_TILE_CACHE_MB`, 0 = no limit): after every 8 MB of new tiles the least
+  recently used ones are deleted down to 80 % of the limit (a tile read again counts as used,
+  marked at most once a day). Backups and exports (made on request) and the originals of
+  deleted activities in the archive have their own lifetime, not touched by this.
+  Source configurable (setting `basemap_url`).
   Dark theme: desaturated and darkened tiles. Vector tiles (as in HA 2026.10) are a later
   option.
 - The Heatmap page is full screen: the map fills the page and the header row (title, badges
@@ -1327,9 +1341,20 @@ workouts* on. Code: `planner.py` (workouts, estimates, text), `icu.py` (key, syn
   `TRAILBOOK_PASSWORD` turns on Trailbook's own login (`auth.py`, middleware installed only when
   the variable is set — never in the add-on): login page on any unauthenticated page, `401
   {"error", "login": true}` from the API (the UI reloads to the login page), `POST /login`,
-  `GET /logout`. Session cookie = HMAC-SHA256 of the password under a random key in
-  `<data>/session.key` (HttpOnly, SameSite=Lax, Secure behind HTTPS, 400 days); a new password
-  ends all sessions; a wrong one waits 1 s. Notifications to HA are off (no `SUPERVISOR_TOKEN`).
+  `GET /logout`. Every login gets its own random session token (cookie: HttpOnly,
+  SameSite=Lax, Secure behind an HTTPS proxy); the server keeps only the token's SHA-256 and
+  expiry in `<data>/sessions.json` (30 days after last use, survives a restart); logout ends the
+  session on the server; a new password ends all sessions (the file holds an HMAC of the
+  password under the random key in `<data>/session.key`). Wrong passwords are checked one at a
+  time, each waits 1 s; 5 in a row lock the login for 60 s (300 s from the 10th), counted
+  globally, answer 429. Outside the home network put it behind an HTTPS reverse proxy.
+  In the add-on (`SUPERVISOR_TOKEN`, no password) `ingress.IngressGuard` lets only the
+  Supervisor (172.30.32.2, or wherever the name `supervisor` resolves to, asked again at most
+  every 30 s for a stranger's address; `TRAILBOOK_INGRESS_IPS` to change; the TCP address,
+  never a header) and the container itself reach the app's port; others get 403, so another
+  add-on cannot open `http://<add-on>:8099`. The MCP paths (own token) and the MCP port are not
+  affected, nor are the sensors (Trailbook calls Home Assistant, not the other way round).
+  Notifications to HA are off (no `SUPERVISOR_TOKEN`).
 - **Windows app (no Docker, no HA):** `windows/build.py` freezes the backend with PyInstaller
   (one folder, `windows/trailbook.spec`, entry `trailbook.desktop`) and wraps it in an Inno
   Setup installer (`windows/trailbook.iss`): per user, no admin rights, installed in
@@ -1615,9 +1640,14 @@ interprets. No model is called by Trailbook, no new dependency, nothing runs whe
 - **Claude Desktop extension** (`GET /api/mcp/extension?url=`): `trailbook.mcpb`, a manifest
   and `bridge.js` (Node's standard library, Node ships with Claude Desktop) that passes the
   stdio messages to the server. It asks for the address and the token; the token is not inside.
-- **Tools** (21): `list_people`, `get_health_trends`, `get_daily_context`, `get_sleep` (the
-  nights of a period as on Sleep list; one night with its score parts, HRV, Body Battery and
-  curves), `get_data_coverage`, `get_training_summary`, `search_activities`, `get_activity`,
+- **Tools** (24): `list_people`, `get_health_trends`, `get_daily_context`, `get_sleep` (the
+  nights of a period as on Sleep list; one night with its score parts, HRV, Body Battery,
+  curves and, from the Garmin Connect sign-in, the stages in time and the respiration and stress
+  curves), `get_data_coverage`, `get_recovery` (readiness, HRV, Body Battery, stress per day; one
+  day with the parts of readiness, hour by hour curves, steps by quarter of an hour and the
+  day's activities), `get_training_status` (Garmin's status, acute / chronic load, load
+  balance), `get_fitness_markers` (Garmin's VO2 max, endurance score and level, FTP, lactate
+  threshold, race predictions), `get_training_summary`, `search_activities`, `get_activity`,
   `compare_activity_sets`, `get_records`, `get_equipment_usage`, `get_training_calendar`,
   `suggest_training`, `get_plan_adherence`, `evaluate_goals`, `correlate_metrics`,
   `analyze_event_response`, `compare_people`, `list_source_files`, `inspect_fit`,
@@ -1626,6 +1656,15 @@ interprets. No model is called by Trailbook, no new dependency, nothing runs whe
   score, stages, awakenings, bedtime and wake-up (hours from midnight), naps, stress, heart
   rate, respiration and SpO2 of the sleep, HRV, Body Battery at wake-up and charged; usable in
   every tool that takes daily metrics.
+- **Extended metrics** (`mcp/garminext.py`, from the Garmin Connect sign-in `garmin_web_data`
+  and the daily summary; usable in every tool that takes daily metrics; no sign-in = not
+  measured): `training_readiness`, `recovery_h`, `stress_rest_min` / `_low_` / `_medium_` /
+  `_high_min`, `stress_max`, `garmin_vo2max_run` / `_ride`, `acute_load`, `chronic_load`,
+  `load_ratio`, `load_aerobic_low` / `_high`, `load_anaerobic`, `endurance_score`, `ftp_w`,
+  `lt_speed_ms`, `lt_hr`, `race_5k_s` / `_10k_` / `_half_` / `_marathon_s`. They count on the
+  day Garmin was asked (a snapshot); the thresholds and race predictions on the day Garmin
+  gives for them. Source `garmin_connect_extended`. Skin temperature is the only metric still
+  listed as unavailable.
 - **Common contract:** answers carry the period used, the day rule, units, sources and
   coverage; null = not measured; estimates and forecasts are named; aggregates and rankings
   use every matching record (activities excluded from statistics are left out of them), lists

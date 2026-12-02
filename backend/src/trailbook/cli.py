@@ -101,6 +101,10 @@ def cmd_scan(conn, args) -> int:
 
         if not args.no_garmin and conn.execute("SELECT 1 FROM garmin_accounts").fetchone():
             jobs.write_progress(conn, state="running", phase="garmin", started_at=started, done=0)
+            logging.getLogger("trailbook.garmin-api").info(
+                "Download started for %s account(s)",
+                conn.execute("SELECT COUNT(*) FROM garmin_accounts").fetchone()[0],
+            )
 
             def garmin_progress(person, downloaded, name, sleep_days=0):
                 jobs.write_progress(
@@ -109,7 +113,8 @@ def cmd_scan(conn, args) -> int:
                 )  # fmt: skip
 
             synced = garmin.sync_all(conn, uploads_dir, progress=garmin_progress)
-            (log.warning if synced.errors or synced.stopped else log.info)(
+            api_log = logging.getLogger("trailbook.garmin-api")
+            (api_log.warning if synced.errors or synced.stopped else api_log.info)(
                 "Garmin: %s activities downloaded, sleep of %s days, %s errors%s",
                 synced.downloaded, synced.sleep_days, synced.errors,
                 f" (stopped: {synced.stopped})" if synced.stopped else "",

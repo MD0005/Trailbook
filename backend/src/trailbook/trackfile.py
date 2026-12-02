@@ -6,7 +6,6 @@ zone and often no sport, so the importer fills in what is missing (see `importer
 
 from __future__ import annotations
 
-import gzip
 import math
 import zlib
 from datetime import UTC, datetime
@@ -62,14 +61,27 @@ class TrackFileError(Exception):
     pass
 
 
+MAX_UNPACKED_BYTES = 512 * 1024 * 1024  # a bigger file (unpacked) is refused, not read into RAM
+
+
 def gunzip(data: bytes) -> bytes:
-    """Unpack gzip data (`.fit.gz`, `.gpx.gz`…); anything else is returned as it is."""
+    """Unpack gzip data (`.fit.gz`, `.gpx.gz`…); anything else is returned as it is. Stops at
+    MAX_UNPACKED_BYTES, so a tiny archive cannot fill the memory."""
     if data[:2] != b"\x1f\x8b":
         return data
+    out = bytearray()
     try:
-        return gzip.decompress(data)
+        while data:
+            d = zlib.decompressobj(31)  # gzip header; a file may hold several members
+            out += d.decompress(data, MAX_UNPACKED_BYTES + 1 - len(out))
+            if len(out) > MAX_UNPACKED_BYTES:
+                raise TrackFileError("file too large once unpacked")
+            if not d.eof:
+                raise EOFError("compressed file ended before the end-of-stream marker")
+            data = d.unused_data
     except (OSError, EOFError, zlib.error) as exc:
         raise TrackFileError(f"damaged .gz file: {exc}") from exc
+    return bytes(out)
 
 
 def kind(data: bytes) -> str | None:

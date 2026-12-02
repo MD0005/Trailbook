@@ -495,3 +495,33 @@ def test_gear_is_asked_in_small_parts(conn, person):
     )
     assert len([u for u in asked() if u.endswith("/gear")]) == 1
     assert garminweb.gear_use(conn, "alice")["g1"]["ids"] == [10, 11, 12]
+
+
+def test_the_run_and_the_sign_in_are_logged_apart(conn, person, caplog):
+    script = Script()
+    script.numbers = True
+    lib = make_lib(script)
+    with caplog.at_level("INFO", logger="trailbook.garmin-extended"):
+        sign_in(conn, lib)
+        garminweb.run_due(conn, now=NOW, today=TODAY, lib=lib, gap=0)
+    lines = [(r.name, r.getMessage()) for r in caplog.records]
+    assert all(name == "trailbook.garmin-extended" for name, _ in lines)
+    text = "\n".join(m for _, m in lines)
+    assert "Sign-in of alice saved" in text
+    assert "Extra data of alice: started" in text
+    assert "Extra data of alice: done" in text and "older days to go" in text
+    assert "a@b.c" not in text and "pw" not in text.replace("password", "")  # no secrets
+
+
+def test_imported_lists_the_extra_data_with_its_source(tmp_path, monkeypatch):
+    with db.connect(tmp_path / "test.db") as c:
+        c.execute("INSERT INTO persons (id, label) VALUES ('alice', 'Alice')")
+        for kind in ("sleep", "stress", "gear_use"):
+            garminweb._store(c, "alice", "2026-07-05", kind, {"x": 1})
+    cl = TestClient(create_app(tmp_path / "test.db"))
+    items = cl.get("/api/import/files?source=Garmin extended").json()["items"]
+    assert len(items) == 1
+    row = items[0]
+    assert (row["kind"], row["source"], row["day"]) == ("extended", "Garmin extended", "2026-07-05")
+    assert row["extended_contents"] == ["sleep", "stress"]  # gear_use is internal
+    assert cl.get("/api/import/files?source=Upload").json()["total"] == 0

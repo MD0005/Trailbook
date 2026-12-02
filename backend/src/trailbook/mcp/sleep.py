@@ -26,6 +26,7 @@ NIGHT_RULE = (
     "Clock times are the watch's local time."
 )
 RATINGS = {1: "poor", 2: "fair", 3: "good", 4: "excellent"}
+STAGES = {0: "deep", 1: "light", 2: "rem", 3: "awake"}
 
 # column -> its value of a night (nights.night)
 COLUMNS = {
@@ -99,6 +100,10 @@ def _detail(ctx: Ctx, pid: str, wanted: str) -> dict:
             "balanced_range": [hrv["from"], hrv["to"]],
         },
         "body_battery": {"at_wake_up": battery["wake"], "charged_in_sleep": battery["gained"]},
+        "stage_columns": ["from", "to", "stage"],
+        "stages": [
+            [_clock(a), _clock(b), STAGES[level]] for a, b, level in found["curves"]["stages"]
+        ],
         "curve_columns": ["time", "value"],
         "curves": {
             name: [[_clock(t), v] for t, v in found["curves"][key]]
@@ -106,13 +111,16 @@ def _detail(ctx: Ctx, pid: str, wanted: str) -> dict:
                 ("heart_rate_bpm", "hr"),
                 ("hrv_ms", "hrv"),
                 ("body_battery", "battery"),
+                ("respiration_brpm", "resp"),
+                ("stress", "stress"),
             )
         },
         "previous_night": found["prev"],
         "next_night": found["next"],
         "notes": [
-            "Score and ratings are Garmin's. Garmin gives no timeline of the sleep stages and "
-            "no curve of stress or respiration over the night.",
+            "Score and ratings are Garmin's. The stage timeline and the respiration and "
+            "stress curves exist only for nights fetched through the optional Garmin Connect "
+            "sign-in (Settings › Data sources); otherwise they are empty.",
             "Garmin keeps the curves only for the last months: older nights have empty curves.",
         ],
     }
@@ -123,7 +131,9 @@ def _detail(ctx: Ctx, pid: str, wanted: str) -> dict:
     "Sleep from Garmin Connect. A period gives one row per night (bedtime, wake-up, sleep and "
     "its stages, need, score, awakenings, stress, heart rate, respiration, SpO2); day= gives "
     "one night in detail: the parts of the score, HRV against its baseline, Body Battery and "
-    "the heart rate, HRV and Body Battery curves. For trends use get_health_trends.",
+    "the sleep stages in time and the heart rate, HRV, Body Battery, respiration and stress "
+    "curves (stages, respiration and stress need the Garmin Connect sign-in). For trends use "
+    "get_health_trends.",
     {
         "person_id": PERSON,
         **PERIOD,

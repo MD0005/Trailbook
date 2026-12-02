@@ -68,7 +68,15 @@ async function renderWellbeing(tab, params) {
     const f = await api("fitness?" + new URLSearchParams({ person: CURRENT })).catch(() => null);
     data.fitness = f?.series || [];
     data.loads = Object.fromEntries(data.fitness.map((d) => [d.date, d.load || 0]));
-    const draw = () => recoveryPage(box, data, draw);
+    // a redraw (Show, Additional series) empties the page for a moment: keep its height and the
+    // scroll position, so the view stays where it was
+    const draw = () => {
+      const y = scrollY;
+      box.style.minHeight = `${box.offsetHeight}px`;
+      recoveryPage(box, data, draw);
+      scrollTo(0, y);
+      requestAnimationFrame(() => requestAnimationFrame(() => { scrollTo(0, y); box.style.minHeight = ""; }));
+    };
     draw();
     return;
   }

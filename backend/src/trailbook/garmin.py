@@ -38,7 +38,7 @@ from pathlib import Path
 
 from . import __version__, analysis, db, homeassistant, importer, merge, streams
 
-log = logging.getLogger("trailbook.garmin")
+log = logging.getLogger("trailbook.garmin-api")
 
 BASE_URL = "https://personal.connectapi.garmin.com"
 TOKEN_PATH = "/personalapitoken-service/personal-api/personal-api-key/token"
@@ -360,13 +360,20 @@ def _match_local(conn: sqlite3.Connection, person_id: str, item: dict) -> int | 
     start = item.get("startTimeGMT")
     if not start:
         return None
+    try:
+        t = datetime.fromisoformat(start)
+    except ValueError:
+        return None
+    t = t.replace(tzinfo=UTC) if t.tzinfo is None else t.astimezone(UTC)
+    # a range on the stored text (always YYYY-MM-DDTHH:MM:SSZ) uses the (person, start) index
+    lo = _iso(t - timedelta(seconds=MATCH_S))
+    hi = _iso(t + timedelta(seconds=MATCH_S))
     row = conn.execute(
         f"""SELECT id FROM activities WHERE person_id = ? AND NOT {importer.COPY_UID_SQL}
-               AND ABS(CAST(strftime('%s', start_time_utc) AS INTEGER)
-                       - CAST(strftime('%s', ?) AS INTEGER)) <= ?
+               AND start_time_utc BETWEEN ? AND ?
            ORDER BY ABS(CAST(strftime('%s', start_time_utc) AS INTEGER)
                         - CAST(strftime('%s', ?) AS INTEGER)) LIMIT 1""",
-        (person_id, start, MATCH_S, start),
+        (person_id, lo, hi, _iso(t)),
     ).fetchone()
     return row[0] if row else None
 
@@ -1183,6 +1190,47 @@ def history_estimate(conn: sqlite3.Connection, interval_min: int) -> dict:
     }
 
 
+def downloaded_kinds(conn: sqlite3.Connection, pid: str) -> dict:
+    """What was downloaded at least once, for the icons in Settings › Data sources:
+    {"types": [activity types], "day": [keys], "sleep": [keys], "weight": bool}."""
+    from . import garminsleep  # it builds on this module
+
+    types = [
+        r[0]
+        for r in conn.execute(
+            """SELECT DISTINCT a.activity_type FROM garmin_activities g
+               JOIN files f ON f.rel_path = g.file_rel AND f.person_id = g.person_id
+               JOIN activities a ON a.id = f.activity_id
+               WHERE g.person_id = ? AND g.status = 'downloaded' AND a.activity_type IS NOT NULL
+               ORDER BY 1""",
+            (pid,),
+        )
+    ]
+    day: set[str] = set()
+    for (summary,) in conn.execute("SELECT summary FROM garmin_days WHERE person_id = ?", (pid,)):
+        try:
+            day.update(k for k, _ in day_contents(json.loads(summary or "{}")))
+        except ValueError:
+            continue
+    sleep: set[str] = set()
+    for (contents,) in conn.execute(
+        "SELECT contents FROM garmin_sleep WHERE person_id = ?", (pid,)
+    ):
+        try:
+            sleep.update(json.loads(contents))
+        except ValueError:
+            continue
+    weight = conn.execute(
+        "SELECT 1 FROM garmin_weights WHERE person_id = ? LIMIT 1", (pid,)
+    ).fetchone()
+    return {
+        "types": types,
+        "day": [k for k, _ in DAY_CONTENTS if k in day],
+        "sleep": [k for k in garminsleep.CONTENT_KEYS if k in sleep],
+        "weight": bool(weight),
+    }
+
+
 def accounts(conn: sqlite3.Connection) -> dict[str, dict]:
     """Public account state per person (never the key or the token)."""
     out = {}
@@ -1195,5 +1243,9 @@ def accounts(conn: sqlite3.Connection) -> dict[str, dict]:
                     WHERE a.person_id = g.person_id AND a.status = 'error') AS failed
            FROM garmin_accounts g"""
     ):
-        out[r["person_id"]] = {**dict(r), "backfill_done": bool(r["backfill_done"])}
+        out[r["person_id"]] = {
+            **dict(r),
+            "backfill_done": bool(r["backfill_done"]),
+            "kinds": downloaded_kinds(conn, r["person_id"]),
+        }
     return out

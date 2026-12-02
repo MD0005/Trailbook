@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from . import metrics
+from . import garminext, metrics
 from .common import (
     BUCKETS,
     CURSOR,
@@ -106,7 +106,7 @@ def _available(ctx: Ctx, pid: str) -> dict:
                 AND time_s >= ? AND {extra}""",
             (pid, category, metrics.PERFORMANCE_MIN_S),
         ).fetchone())  # fmt: skip
-    nightly = metrics.load(ctx, pid, list(metrics.NIGHTLY), date.min, ctx.today)
+    nightly = metrics.load(ctx, pid, [*metrics.NIGHTLY, *garminext.KEYS], date.min, ctx.today)
     for name, values in nightly.items():
         if values:
             keep(name, (min(values), max(values), len(values)))

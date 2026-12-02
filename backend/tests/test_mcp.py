@@ -107,6 +107,65 @@ def _night(c, pid, back):
         )
 
 
+def _web(c, pid, back, kind, item):
+    """What the optional Garmin Connect sign-in kept for a day."""
+    c.execute(
+        "INSERT INTO garmin_web_data VALUES (?, ?, ?, ?, '2026-01-01T00:00:00Z')",
+        (pid, _day(back), kind, zlib.compress(json.dumps(item).encode())),
+    )
+
+
+def _extended(c, pid):
+    """Readiness, the night's stages, training status, endurance, FTP, lactate threshold and race
+    predictions of a person who signed in to Garmin Connect."""
+    for back in range(14, 0, -1):
+        _web(c, pid, back, "readiness", {"list": [{
+            "inputContext": "AFTER_WAKEUP_RESET", "score": 50 + back, "level": "MODERATE",
+            "recoveryTime": 600, "timestamp": "2026-01-01T06:00:00", "hrvFactorPercent": 80,
+        }]})  # fmt: skip
+        _web(c, pid, back, "training_status", {
+            "mostRecentVO2Max": {"generic": {"vo2MaxPreciseValue": 50 + back / 10}},
+            "mostRecentTrainingStatus": {"latestTrainingStatusData": {"1": {
+                "primaryTrainingDevice": True, "sinceDate": _day(5),
+                "trainingStatusFeedbackPhrase": "PRODUCTIVE_2",
+                "acuteTrainingLoadDTO": {
+                    "dailyTrainingLoadAcute": 300 + back, "dailyTrainingLoadChronic": 600,
+                    "minTrainingLoadChronic": 500.5, "maxTrainingLoadChronic": 900,
+                    "dailyAcuteChronicWorkloadRatio": 0.5, "acwrStatus": "LOW",
+                },
+            }}},
+            "mostRecentTrainingLoadBalance": {"metricsTrainingLoadBalanceDTOMap": {"1": {
+                "primaryTrainingDevice": True, "monthlyLoadAerobicLow": 1200.4,
+                "monthlyLoadAerobicLowTargetMin": 700, "monthlyLoadAerobicLowTargetMax": 1500,
+                "trainingBalanceFeedbackPhrase": "BALANCED",
+            }}},
+        })  # fmt: skip
+        _web(c, pid, back, "endurance", {
+            "overallScore": 7000 + back, "classificationLowerLimitIntermediate": 5100,
+            "classificationLowerLimitTrained": 5800, "classificationLowerLimitWellTrained": 6600,
+            "classificationLowerLimitExpert": 7300, "classificationLowerLimitSuperior": 8100,
+            "classificationLowerLimitElite": 8800,
+            "contributors": [{"group": 1, "activityTypeId": None, "contribution": 40.5}],
+        })  # fmt: skip
+    _web(c, pid, 10, "ftp", {"value": 250.0})
+    _web(c, pid, 10, "lactate_speed", {"value": 0.4})
+    _web(c, pid, 10, "lactate_hr", {"value": 170.0})
+    _web(c, pid, 3, "race", {"time5K": 1200, "time10K": 2500, "timeHalfMarathon": 5600,
+                             "timeMarathon": 12000})  # fmt: skip
+    zero = datetime.fromisoformat(_day(2)).replace(tzinfo=UTC).timestamp() * 1000
+    _web(c, pid, 2, "sleep", {
+        "dailySleepDTO": {"sleepStartTimestampLocal": zero - 1800_000,
+                          "sleepStartTimestampGMT": zero - 1800_000},
+        "sleepLevels": [
+            {"activityLevel": 1, "startGMT": _day(3) + "T23:30:00.0",
+             "endGMT": _day(2) + "T00:30:00.0"},
+            {"activityLevel": 0, "startGMT": _day(2) + "T00:30:00.0",
+             "endGMT": _day(2) + "T01:30:00.0"},
+        ],
+        "sleepStress": [{"startGMT": zero + 3600_000, "value": 17}],
+    })  # fmt: skip
+
+
 def _build(tmp_path):
     path = tmp_path / "t.db"
     with closing(db.connect(path)) as c:
@@ -136,6 +195,7 @@ def _build(tmp_path):
             )
         for back in range(20, 0, -1):
             _night(c, "p", back)
+        _extended(c, "p")
         c.execute(
             """INSERT INTO segments (id, name, polyline, point_count, distance_m, start_lat,
                    start_lon, end_lat, end_lon, bbox_min_lat, bbox_min_lon, bbox_max_lat,
@@ -231,7 +291,7 @@ def test_protocol(path):
     assert r["protocolVersion"] == protocol.VERSIONS[0]
     assert _rpc(c, token, "notifications/initialized", rid=None).status_code == 202
     tools = _rpc(c, token, "tools/list").json()["result"]["tools"]
-    assert [t["name"] for t in tools] == list(protocol.ORDER) and len(tools) == 21
+    assert [t["name"] for t in tools] == list(protocol.ORDER) and len(tools) == 24
     assert all(t["annotations"]["readOnlyHint"] for t in tools)
     assert _rpc(c, token, "resources/list").json()["error"]["code"] == -32601
     # a client of the stateless revision falls back on an empty 400
@@ -295,6 +355,10 @@ CALLS = [
         "split_value": 7000, "metrics": ["resting_hr", "hrv"]}),
     ("get_sleep", {"last": "30d", "limit": 5}),
     ("get_sleep", {"day": _day(2)}),
+    ("get_recovery", {"last": "30d", "limit": 5}),
+    ("get_recovery", {"day": _day(2)}),
+    ("get_training_status", {}),
+    ("get_fitness_markers", {"bucket": "month"}),
     ("get_data_coverage", {}),
     ("get_training_summary", {"last": "6m", "detect_periods": True,
         "reference": {"preset": "previous"}}),
@@ -420,6 +484,51 @@ def test_sleep(path):
     mine = {p["person_id"]: p["available_metrics"] for p in people["people"]}
     assert mine["p"]["hrv"] == [_day(20), _day(1), 20] and "sleep_h" not in mine["q"]
     assert "sleep_spo2" not in mine["p"]  # never measured
+
+
+def test_garmin_extended_data(path):
+    c = _client(path)
+    token = _enable(c, ["p", "q"])
+    night, _ = _call(c, token, "get_sleep", person_id="p", day=_day(2))
+    assert night["stages"] == [["23:30", "00:30", "light"], ["00:30", "01:30", "deep"]]
+    assert night["curves"]["stress"] == [["01:00", 17]]
+    rec, _ = _call(c, token, "get_recovery", person_id="p", last="30d")
+    assert rec["days_with_data"] >= 14 and rec["readiness_days"] == 14
+    row = dict(zip(rec["columns"], rec["rows"][-1], strict=True))
+    assert (row["day"], row["readiness"], row["readiness_level"], row["recovery_h"]) == (
+        _day(1),
+        51,
+        "moderate",
+        10,
+    )
+    detail, _ = _call(c, token, "get_recovery", person_id="p", day=_day(2))
+    assert detail["readiness_parts_pct"]["hrv"] == 80
+    none, failed = _call(c, token, "get_recovery", person_id="q", day=_day(2))
+    assert failed and "no recovery data" in none
+    status, _ = _call(c, token, "get_training_status", person_id="p")
+    last = dict(zip(status["columns"], status["rows"][-1], strict=True))
+    assert (last["status"], last["acute_load"], last["load_ratio_status"]) == (
+        "productive",
+        301,
+        "low",
+    )
+    assert (last["chronic_range_low"], last["balance"]) == (500.5, "balanced")
+    assert status["latest"]["balance_target_ranges"]["aerobic_low"] == [700, 1500]
+    marks, _ = _call(c, token, "get_fitness_markers", person_id="p", bucket="day")
+    assert marks["vo2max"]["rows"][-1] == [_day(1), 50.1, None]
+    assert marks["endurance_score"]["latest"]["level"] == "well_trained"
+    assert marks["ftp_w"] == [[_day(10), 250]]
+    assert marks["lactate_threshold"]["rows"] == [[_day(10), 4, 250, 170]]
+    assert marks["race_predictions_s"]["rows"] == [[_day(3), 1200, 2500, 5600, 12000]]
+    health, _ = _call(c, token, "get_health_trends", person_id="p", last="30d", bucket="day",
+                      metrics=["training_readiness", "endurance_score", "ftp_w", "acute_load",
+                               "race_5k_s"])  # fmt: skip
+    assert health["metrics"]["training_readiness"]["coverage"]["days_with_value"] == 14
+    assert health["metrics"]["race_5k_s"]["coverage"]["days_with_value"] == 1
+    people, _ = _call(c, token, "list_people")
+    mine = {p["person_id"]: p["available_metrics"] for p in people["people"]}
+    assert mine["p"]["endurance_score"] == [_day(14), _day(1), 14]
+    assert "endurance_score" not in mine["q"]
 
 
 def test_excluded_activities_stay_out_of_totals(path):

@@ -9,7 +9,8 @@ services:
     ports:
       - "8099:8099"
     environment:
-      # Login page. Without it anyone who can reach the port sees everything.
+      # Login page. Without it anyone who can reach the port sees everything. Plain HTTP is fine
+      # at home; from outside put an HTTPS reverse proxy in front (it should send X-Forwarded-Proto).
       TRAILBOOK_PASSWORD: ${TRAILBOOK_PASSWORD:?set TRAILBOOK_PASSWORD in .env}
     volumes:
       - ./data:/data    # database, uploads, map tile cache

@@ -21,7 +21,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from . import garmin, importer, merge
 
-log = logging.getLogger("trailbook.garmin")
+log = logging.getLogger("trailbook.garmin-api")
 
 SLEEP_PATH = "/sleep-service/sleep/dailySleepSummariesByDate"
 BATTERY_PATH = "/wellness-service/wellness/bodyBattery/reports/daily"

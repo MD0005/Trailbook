@@ -338,6 +338,8 @@ def _extract(zf: zipfile.ZipFile, arcname: str, entry: dict, target: Path) -> No
             while chunk := src.read(CHUNK):
                 h.update(chunk)
                 size += len(chunk)
+                if size > entry.get("size", 0):  # more than the manifest says: stop writing
+                    raise BackupError(f"checksum mismatch in {arcname}: the archive is damaged")
                 out.write(chunk)
         if size != entry.get("size") or h.hexdigest() != entry.get("sha256"):
             raise BackupError(f"checksum mismatch in {arcname}: the archive is damaged")

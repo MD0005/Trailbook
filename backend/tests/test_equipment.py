@@ -363,7 +363,7 @@ def test_api_and_activities_of_an_equipment(tmp_path, ha):
     c = _conn(tmp_path)
     c.commit()
     c.close()
-    client = TestClient(create_app(tmp_path / "t.db"))
+    client = TestClient(create_app(tmp_path / "t.db"), client=("172.30.32.2", 50000))  # via Ingress
     assert client.get("/api/info").json()["ha"] is True
     assert client.get("/api/equipment").status_code == 400
     assert len(client.get("/api/equipment?person=ann").json()["items"]) == 2
@@ -387,7 +387,7 @@ def test_equipment_of_an_activity(tmp_path, ha):
     ids = {r["fit_uid"]: r["id"] for r in c.execute("SELECT id, fit_uid FROM activities")}
     c.commit()
     c.close()
-    client = TestClient(create_app(tmp_path / "t.db"))
+    client = TestClient(create_app(tmp_path / "t.db"), client=("172.30.32.2", 50000))  # via Ingress
     ride = client.get(f"/api/activities/{ids['2026-05-01-road_ride']}/equipment").json()
     assert ride == {"items": [{"key": "sensor.bike", "label": "My bike", "kind": "bike"}]}
     run = client.get(f"/api/activities/{ids['2026-06-02-run']}/equipment").json()

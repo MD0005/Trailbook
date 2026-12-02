@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from .. import analysis, nights, wellbeing
+from . import garminext
 from .common import DAY, Ctx, ToolError, bucket_of, days_of, marks, rounded
 
 
@@ -96,10 +97,11 @@ METRICS: dict[str, Metric] = {
            digits=2),
     )
 }  # fmt: skip
+# what the optional Garmin Connect sign-in gives (garminext.py)
+METRICS.update({k: Metric(k, *v[:2], v[2], v[3], v[4]) for k, v in garminext.METRICS.items()})
 
 # Asked for by name, not imported yet (docs/TODO.md).
 UNAVAILABLE = {
-    "training_readiness": "not imported yet",
     "skin_temperature": "not imported yet",
 }
 
@@ -246,6 +248,8 @@ def load(
                     vig = _value(s, ("intensityMinutes", "vigorous"))
                     if mod is not None or vig is not None:
                         out[k][d] = ((mod or 0) + 2 * (vig or 0), "garmin_connect")
+    if extra := [k for k in keys if k in garminext.METRICS]:
+        garminext.load(c, pid, extra, a, b, out)
     wanted = [k for k in keys if k in NIGHT]
     if wanted:
         for night in nights.nights(c, pid, a, b):

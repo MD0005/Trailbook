@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import os
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -22,6 +23,14 @@ from . import __version__
 DEFAULT_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 USER_AGENT = f"Trailbook/{__version__} (self-hosted training log; tile cache)"
 TIMEOUT_S = 10
+
+# The cache keeps at most this much on disk (TRAILBOOK_TILE_CACHE_MB, default 256 MB): when it
+# is over, the tiles not used for the longest time go, down to TRIM_TO of the limit. The folder
+# is looked at after every TRIM_EVERY_BYTES of new tiles, not after each one.
+DEFAULT_LIMIT_MB = 256
+TRIM_TO = 0.8
+TRIM_EVERY_BYTES = 8 * 1024 * 1024
+TOUCH_AFTER_S = 24 * 3600  # a tile read again counts as used, marked at most once a day
 
 # Base maps the user can choose from. Only these URLs are fetched (no open proxy).
 # key: (url template, max zoom, attribution, label)
@@ -75,9 +84,49 @@ class TileError(Exception):
 
 
 class TileCache:
-    def __init__(self, directory: str | Path):
+    def __init__(self, directory: str | Path, limit_bytes: int | None = None):
         self.dir = Path(directory)
         self._lock = threading.Lock()
+        if limit_bytes is None:
+            try:
+                mb = float(os.environ.get("TRAILBOOK_TILE_CACHE_MB", DEFAULT_LIMIT_MB))
+            except ValueError:
+                mb = DEFAULT_LIMIT_MB
+            limit_bytes = int(mb * 1024 * 1024)
+        self.limit = limit_bytes  # 0 or less: no limit
+        self._new_bytes = TRIM_EVERY_BYTES  # the first tile written after a start looks at it
+
+    def trim(self) -> int:
+        """Delete the least recently used tiles while the cache is over its limit; returns
+        the number of tiles deleted."""
+        if self.limit <= 0:
+            return 0
+        tiles, total = [], 0
+        for folder, _, names in os.walk(self.dir):
+            for name in names:
+                if not name.endswith(".png"):
+                    continue
+                path = os.path.join(folder, name)
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    continue
+                tiles.append((st.st_mtime, st.st_size, path))
+                total += st.st_size
+        if total <= self.limit:
+            return 0
+        tiles.sort()
+        goal, gone = self.limit * TRIM_TO, 0
+        for _, size, path in tiles:
+            if total <= goal:
+                break
+            try:
+                os.unlink(path)
+            except OSError:
+                continue
+            total -= size
+            gone += 1
+        return gone
 
     def path(self, template: str, z: int, x: int, y: int) -> Path:
         # Separate cache per tile source, so changing the source never mixes tiles.
@@ -90,7 +139,13 @@ class TileCache:
     def get(self, template: str, z: int, x: int, y: int) -> tuple[bytes, str]:
         path = self.path(template, z, x, y)
         if path.is_file():
-            return path.read_bytes(), "image/png"
+            data = path.read_bytes()
+            try:
+                if time.time() - path.stat().st_mtime > TOUCH_AFTER_S:
+                    os.utime(path)  # used again: not among the first to go
+            except OSError:
+                pass
+            return data, "image/png"
         url = template.format(z=z, x=x, y=y)
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         try:
@@ -104,4 +159,8 @@ class TileCache:
         tmp.write_bytes(data)
         with self._lock:
             os.replace(tmp, path)
+            self._new_bytes += len(data)
+            if self._new_bytes >= TRIM_EVERY_BYTES:
+                self._new_bytes = 0
+                self.trim()
         return data, media_type

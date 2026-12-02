@@ -421,15 +421,23 @@ def read_file_bytes(
     if rel_path.startswith(UPLOADS_PREFIX):
         if uploads_dir is None:
             raise OSError("uploads folder unknown")
-        path = uploads_dir / rel_path[len(UPLOADS_PREFIX) :]
+        base, path = uploads_dir, uploads_dir / rel_path[len(UPLOADS_PREFIX) :]
     elif root is None:
         raise OSError("no watched folder configured")
     else:
-        path = root / rel_path
+        base, path = root, root / rel_path
+    # a link inside the folder must not lead out of it
+    if not path.resolve().is_relative_to(base.resolve()):
+        raise OSError("the file is outside the watched folder")
+    limit = trackfile.MAX_UNPACKED_BYTES
     if zip_member:
         with zipfile.ZipFile(path) as zf:
+            if zf.getinfo(zip_member).file_size > limit:
+                raise trackfile.TrackFileError("file too large once unpacked")
             data = zf.read(zip_member)
     else:
+        if path.stat().st_size > limit:
+            raise trackfile.TrackFileError("file too large")
         data = path.read_bytes()
     return trackfile.gunzip(data)
 

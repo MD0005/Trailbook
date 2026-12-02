@@ -66,16 +66,19 @@ def body_rows(conn: sqlite3.Connection, person_id: str, start: str, end: str) ->
     """Weigh-ins of the days start … end (UTC days), oldest first: ts, day, weight, fat_pct,
     water_pct, muscle_kg, bone_kg, bmi; the same moment from two files once."""
     keys = ("weight", "fat_pct", "water_pct", "muscle_kg", "bone_kg", "bmi")
+    # ts is ISO text, so the days are a text range (usable by an index), not substr(ts, 1, 10);
+    # `after` sorts after every timestamp of the day `end`
+    after = end + "\U0010ffff"
     files = conn.execute(
         """SELECT b.ts, b.weight, b.fat_pct, b.water_pct, b.muscle_kg, b.bone_kg, b.bmi
            FROM body_parts b JOIN files f ON f.id = b.file_id
-           WHERE f.person_id = ? AND substr(b.ts, 1, 10) BETWEEN ? AND ?""",
-        (person_id, start, end),
+           WHERE f.person_id = ? AND b.ts >= ? AND b.ts < ?""",
+        (person_id, start, after),
     ).fetchall()
     api = conn.execute(
         """SELECT ts, weight, fat_pct, water_pct, muscle_kg, bone_kg, bmi FROM garmin_weights
-           WHERE person_id = ? AND substr(ts, 1, 10) BETWEEN ? AND ?""",
-        (person_id, start, end),
+           WHERE person_id = ? AND ts >= ? AND ts < ?""",
+        (person_id, start, after),
     ).fetchall()
     # one weigh-in from a scale file and from Garmin Connect (the same minute) counts once:
     # the file's values, Garmin's where the file has none
