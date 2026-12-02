@@ -43,6 +43,8 @@ class Script:
         self.bad_login = False
         self.stale_tokens = False  # the stored tokens are refused
         self.limit = False
+        self.gear_ids = [11, 12]  # the activities given to the gear g1 ...
+        self.gear_m = 5000.0  # ... and its distance
         self.numbers = False  # the profile, race predictions, gear ... are answered
         self.logins = 0
         self.requests: list[str] = []
@@ -99,6 +101,10 @@ def make_lib(script: Script):
                     "trainingstatus": {"mostRecentVO2Max": {}},
                     "endurancescore": {"overallScore": 60},
                     "filterGear": [{"uuid": "g1"}],
+                    "gear/stats/g1": {
+                        "totalDistance": script.gear_m, "totalActivities": len(script.gear_ids)
+                    },
+                    "activities/g1/gear": [{"activityId": i} for i in script.gear_ids],
                     "dailySummaryChart": [
                         {"startGMT": "2026-07-10T08:00:00.0", "steps": 120},
                     ],
@@ -198,7 +204,27 @@ def test_a_run_stores_the_answers_once_a_day(conn, person):
     # the recent days are asked again; a day that gave data is done once it is older
     done = {r[0] for r in conn.execute("SELECT day FROM garmin_web_days WHERE done = 1")}
     assert "2026-07-10" not in done and "2026-07-07" in done
-    # not again the same day, again after a day
+    # older days are still to come: the next run is some hours later, not at once
+    before = len(script.requests)
+    assert garminweb.run_due(conn, now=NOW + timedelta(hours=2), today=TODAY, lib=lib, gap=0) == 0
+    assert len(script.requests) == before
+    garminweb.run_due(conn, now=NOW + timedelta(hours=4), today=TODAY, lib=lib, gap=0)
+    assert len(script.requests) > before
+
+
+def test_caught_up_is_asked_once_a_day_only(conn, person):
+    script = Script()
+    lib = make_lib(script)
+    sign_in(conn, lib)
+    garminweb.run_due(conn, now=NOW, today=TODAY, lib=lib, gap=0)
+    floor = garminweb._floor(conn, "alice", TODAY)
+    for k in range(garminweb.RECENT, (TODAY - floor).days + 1):  # everything older is settled
+        conn.execute(
+            "INSERT OR REPLACE INTO garmin_web_days (person_id, day, asked_at, done, extra)"
+            " VALUES ('alice', ?, '2026-07-01T00:00:00Z', 1, 1)",
+            ((TODAY - timedelta(days=k)).isoformat(),),
+        )
+    assert not garminweb.has_backlog(conn, TODAY)
     before = len(script.requests)
     assert garminweb.run_due(conn, now=NOW + timedelta(hours=23), today=TODAY, lib=lib, gap=0) == 0
     assert len(script.requests) == before
@@ -347,6 +373,11 @@ def test_the_persons_own_numbers_are_kept_once_a_run(conn, person):
         "profileId": 7, "displayName": "abc",
     }  # fmt: skip
     assert garminweb.record(conn, "alice", "gear", "2026-07-10") == {"list": [{"uuid": "g1"}]}
+    # Garmin's own numbers of the gear and the activities given to it
+    assert garminweb.gear_use(conn, "alice") == {
+        "g1": {"distance": 5000.0, "activities": 2, "ids": [11, 12], "listed": "2026-07-10"}
+    }
+    assert [g["uuid"] for g in garminweb.gear_list(conn, "alice")] == ["g1"]
     # the histories Garmin keeps: a record a day, an empty prediction is left out
     assert garminweb.record(conn, "alice", "race", "2026-07-09") == {
         "time5K": 1200, "time10K": 2500, "timeHalfMarathon": 5600, "timeMarathon": 12000,
@@ -417,3 +448,50 @@ def test_what_the_pages_read(conn, person):
     )
     days = ["2026-06-30", "2026-07-01", "2026-07-09", "2026-07-10", "2026-07-11"]
     assert garminweb.fill_forward(days, found["ftp"]) == [None, 250.0, 250.0, 260.0, 260.0]
+
+
+def test_an_activity_moved_to_other_gear_follows(conn, person):
+    script = Script()
+    script.numbers = True
+    lib = make_lib(script)
+    sign_in(conn, lib)
+    garminweb.run_due(conn, now=NOW, today=TODAY, lib=lib, gap=0)
+    assert garminweb.gear_use(conn, "alice")["g1"]["ids"] == [11, 12]
+    # one is given to another gear, one of the same distance comes: the count is the same, the
+    # distance too, so it is the weekly listing that finds it
+    script.gear_ids = [11, 13]
+    later = NOW + timedelta(hours=4)
+    garminweb.run_due(conn, now=later, today=TODAY, lib=lib, gap=0)
+    assert garminweb.gear_use(conn, "alice")["g1"]["ids"] == [11, 12]
+    week = TODAY + timedelta(days=8)
+    garminweb.run_due(conn, now=NOW + timedelta(days=8), today=week, lib=lib, gap=0)
+    assert garminweb.gear_use(conn, "alice")["g1"]["ids"] == [11, 13]
+    # a changed distance is found at once
+    script.gear_ids, script.gear_m = [11], 3000.0
+    next_day = week + timedelta(days=1)
+    garminweb.run_due(conn, now=NOW + timedelta(days=9), today=next_day, lib=lib, gap=0)
+    assert garminweb.gear_use(conn, "alice")["g1"]["ids"] == [11]
+
+
+def test_gear_is_asked_in_small_parts(conn, person):
+    script = Script()
+    script.numbers = True
+    lib = make_lib(script)
+    sign_in(conn, lib)
+    garminweb.run_due(conn, now=NOW, today=TODAY, lib=lib, gap=0)
+    asked = lambda: [u for u in script.urls if "/gear" in u or "gear/stats" in u]  # noqa: E731
+    # the next day nothing changed: the numbers are asked for, no activity list
+    script.urls.clear()
+    garminweb.run_due(
+        conn, now=NOW + timedelta(days=1), today=TODAY + timedelta(days=1), lib=lib, gap=0
+    )
+    assert [u for u in asked() if "gear/stats/g1" in u]  # its numbers, nothing more
+    assert not [u for u in asked() if u.endswith("/gear")]
+    # one activity came: only the newest page is read and the rest stays
+    script.gear_ids = [10, 11, 12]
+    script.urls.clear()
+    garminweb.run_due(
+        conn, now=NOW + timedelta(days=2), today=TODAY + timedelta(days=2), lib=lib, gap=0
+    )
+    assert len([u for u in asked() if u.endswith("/gear")]) == 1
+    assert garminweb.gear_use(conn, "alice")["g1"]["ids"] == [10, 11, 12]

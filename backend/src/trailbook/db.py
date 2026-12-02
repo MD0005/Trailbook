@@ -900,6 +900,11 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE garmin_web_days ADD COLUMN extra INTEGER NOT NULL DEFAULT 0;
     """,
+    # v55 — `failed` = how many runs Garmin answered a server error for a day of the sleep and
+    # night data (a day Garmin cannot serve is given up after a few runs, not asked for ever)
+    """
+    ALTER TABLE garmin_sleep_days ADD COLUMN failed INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

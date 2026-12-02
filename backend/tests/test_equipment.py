@@ -420,3 +420,71 @@ def test_no_answer_is_not_waited_for_again_at_once(tmp_path, ha, clock, monkeypa
     clock[0] += equipment.RETRY_S + 1
     equipment.summary(c, "ann")
     assert sorted(asked) == ["history", "history", "states", "states"]
+
+
+def _garmin_gear(c, mapped=True):
+    """The sign-in's gear: Garmin's list and numbers; its activities 901, 902 (rides, 1 and 3)
+    for the bike `a` and 903 (a run, 2) for the shoes `z`."""
+    from trailbook import garminweb
+
+    day = "2026-06-10"
+    garminweb._store(c, "ann", day, "gear", [
+        {"uuid": "a", "customMakeModel": "Garmin bike", "gearTypeName": "Bike",
+         "gearStatusName": "active", "maximumMeters": 12_000_000.0},
+        {"uuid": "z", "displayName": "Trail shoes", "gearTypeName": "Shoes",
+         "gearStatusName": "retired", "dateEnd": "2026-06-01T00:00:00.0",
+         "maximumMeters": 800_000.0},
+    ])  # fmt: skip
+    garminweb._store(c, "ann", day, "gear_use", {"gear": {
+        "a": {"distance": 9_050_000.0, "activities": 2, "ids": [901, 902]},
+        "z": {"distance": 10_000.0, "activities": 1, "ids": [903]},
+    }})  # fmt: skip
+    for gid, tid in ((901, 1), (902, 3), (903, 2)) if mapped else ():
+        c.execute(
+            "INSERT INTO garmin_activities"
+            " (person_id, activity_id, status, fetched_at, trailbook_id)"
+            " VALUES ('ann', ?, 'downloaded', '', ?)",
+            (gid, tid),
+        )
+
+
+def test_garmin_gear_without_home_assistant(tmp_path, monkeypatch):
+    monkeypatch.setattr(homeassistant, "available", lambda: False)
+    c = _conn(tmp_path)
+    _garmin_gear(c)
+    options = equipment.garmin_options(c, "ann", set())
+    assert [(o["entity"], o["km"]) for o in options] == [("gear:a", 9050.0), ("gear:z", 10.0)]
+    c.execute(
+        "UPDATE ui_settings SET value = ? WHERE key = ?",
+        (json.dumps([{"entity": "gear:z", "label": "Trail shoes"}]), equipment.SETTING),
+    )
+    out = equipment.summary(c, "ann")
+    assert (out["addon"], out["history"]) == (False, False)
+    (shoes,) = out["items"]
+    assert (shoes["kind"], shoes["km"], shoes["limit_km"], shoes["retired"]) == (
+        "shoe",
+        10.0,
+        800,
+        True,
+    )
+    assert (shoes["retired_on"], shoes["sources"], shoes["paired"]) == ("2026-06-01", ["garmin"], 1)
+    assert shoes["first"] == {"day": "2026-05-02", "activity_id": 2}
+    assert equipment.activity_ids(c, "ann", "gear:z")[1] == [2]
+    assert [x["key"] for x in equipment.of_activity(c, 2)] == ["gear:z"]
+    assert [i[0]["key"] for i in equipment.stored(c, "ann")] == ["gear:z"]
+
+
+def test_garmin_numbers_win_over_a_sensor_with_the_same_gear(tmp_path, ha):
+    c = _conn(tmp_path)
+    _garmin_gear(c)
+    bike, shoes = equipment.summary(c, "ann")["items"]
+    # sensor.bike has gear_uuid a: Garmin's distance and limit, the activities it was given
+    assert (bike["key"], bike["km"], bike["limit_km"], bike["paired"]) == (
+        "sensor.bike",
+        9050.0,
+        12000,
+        2,
+    )
+    assert bike["sources"] == ["ha", "garmin"] and shoes["sources"] == ["ha"]
+    # the gear a sensor already brings is not offered again
+    assert [o["entity"] for o in equipment.garmin_options(c, "ann", {"a"})] == ["gear:z"]

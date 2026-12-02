@@ -507,7 +507,17 @@ takes longer.
   warning colour: low or 25 % and less. Apps and trainers usually say nothing: no icon.
   Activities imported before this was read are read again once, in the next import run.
 
-## Gear › Equipment (Home Assistant app)
+## Gear › Equipment (Home Assistant app, or the Garmin Connect sign-in)
+
+- **Garmin gear**: with the sign-in (Settings › Data sources) Options › Add also lists the gear
+  of your Garmin Connect account (shoes, bikes, other); add it by hand. If a Home Assistant
+  sensor already brings the same gear it is one item and **Garmin's numbers win** (distance,
+  activities, limit, retired, and the use and paired activities from the activities Garmin
+  gave to that gear, so the history is there at once). Without the sign-in, or when it stops
+  working, the sensor alone is used. Nothing is ever changed in Garmin.
+- **Moved to other gear**: when you give an activity other gear in Garmin Connect the next run
+  sees it (the gear's number or distance changed; at the latest within a week) and the pairing
+  follows. Small icons in the table show where an item's numbers come from.
 
 - **How fresh**: Home Assistant is asked at most every 3 hours, for the last 90 days (a new
   sensor: its whole history, once), so a new activity or a change of gear can take up to 3

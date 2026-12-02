@@ -2756,3 +2756,7 @@ div.card.night-chart { margin: 0; justify-content: center; }
   .night-column { width: 28px; }
   .night-column u { left: calc(100% + 2px); font-size: 10.5px; }
 }
+.eq-sources { display: inline-flex; gap: 4px; vertical-align: middle; margin-left: 4px; } .eq-sources > span { display: inline-flex; } .eq-sources svg { width: 12px; height: 12px; }
+.eq-sources { display: inline-flex; gap: 4px; vertical-align: middle; margin-left: 4px; }
+.eq-sources > span { display: inline-flex; }
+.eq-sources svg { width: 12px; height: 12px; }

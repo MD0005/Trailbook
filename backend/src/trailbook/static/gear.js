@@ -45,7 +45,8 @@ const gearGroups = () => (Array.isArray(UI.data[GEAR_GROUPS]) ? UI.data[GEAR_GRO
 // The Gear page: the part named in the address, else the one used last. Equipment comes from
 // Home Assistant: without it Electronics is the whole page.
 async function renderGearPage(tab, params) {
-  if (!APP.ha) {
+  if (!APP.ha && !APP.gear && tab === "equipment") APP = await api("info"); // signed in since
+  if (!APP.ha && !APP.gear) {
     if (tab === "equipment") location.replace("#/gear/electronics");
     else await renderGear(params, "");
     return;

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.36
+
+### Added
+- Gear › Equipment: gear from your Garmin Connect sign-in (shoes, bikes, other), added by hand in
+  Options. Garmin's own distance, limit, retirement and the activities given to the gear are
+  used, also without Home Assistant; a change of gear in Garmin Connect follows within a week.
+
+### Changed
+- The extra data of the Garmin Connect sign-in catches up on older days in batches three hours
+  apart, then asks once a day.
+
+### Fixed
+- A day Garmin keeps answering with a server error for (it happens for single days) is given up
+  after a few runs, so it no longer holds back the older days or stops every download.
+
 ## 0.1.35
 
 ### Added
@@ -12,13 +27,15 @@
 - Wellbeing › Movement: steps by time of day, a narrow strip at the top.
 
 ### Changed
-- Garmin Connect extra data is read once a day, going back as far as your Download from date.
+- Settings › Data sources: the sources work side by side (Garmin Connect, the watched folder with
+  its own switch, ZIP uploads, Intervals.icu); the cards are tidier and the MCP setup is a list
+  of steps.
 
 ### Fixed
 - Gear no longer fails to open for a device that has marks of use.
-- A browser that closes a connection while the assistant is answering no longer logs an error.
-- Garmin server errors (5xx) are tried again before a download is given up.
-- Map and place lookups fall back to another server when one does not answer.
+- A browser that closes a connection while the assistant answers no longer logs an error.
+- Garmin server errors (a gateway timeout) are tried again before a download is given up.
+- Road surface lookups fall back to another server when one does not answer.
 
 ## 0.1.34
 

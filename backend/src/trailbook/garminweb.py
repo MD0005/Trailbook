@@ -7,7 +7,8 @@ merged so nothing is lost) and stay when Garmin deletes them or the person signs
 sign-in nothing changes.
 
 This is not an official interface: the sign-in works like Garmin's own apps, so it is asked for
-as little as possible - at most once a day per person (RUN_EVERY_H) and slowly. The library
+as little as possible - at most once a day per person (RUN_EVERY_H), every few hours only
+while older days are still to be fetched (BACKLOG_EVERY_H), and slowly. The library
 renews the tokens on every run and they are saved, so a person signs in once; the password is
 kept only to sign in again when Garmin refuses the tokens. A code cannot be given by itself:
 then the status is `mfa` and the person is told (banner, Home Assistant notification). While the
@@ -30,7 +31,8 @@ from . import analysis, db, homeassistant, importer, merge
 
 log = logging.getLogger("trailbook.garmin")
 
-RUN_EVERY_H = 24  # a person's data is asked for no more often than this
+RUN_EVERY_H = 24  # a person's data is asked for no more often than this ...
+BACKLOG_EVERY_H = 3  # ... or this often while older days are still to be fetched
 RECENT = 3  # today and the 2 days before: asked on every run
 DAYS_PER_RUN = 90  # further days a run (3 requests each), newest first
 LATE_DAYS = 14  # a day that gave nothing is asked again while it is this young
@@ -453,6 +455,11 @@ async def _profile(conn, client, lib, person_id, today) -> dict | None:
 async def _fetch_snapshots(conn, client, lib, person_id, names, gap) -> None:
     base, fails = _base(lib), 0
     for kind, path, params in SNAPSHOTS:
+        if conn.execute(  # once a day is enough: the runs of a catch-up come round every few hours
+            "SELECT 1 FROM garmin_web_data WHERE person_id = ? AND day = ? AND kind = ?",
+            (person_id, names["day"], kind),
+        ).fetchone():
+            continue
         if gap:
             await asyncio.sleep(gap)
         try:
@@ -469,6 +476,125 @@ async def _fetch_snapshots(conn, client, lib, person_id, names, gap) -> None:
                 raise
             continue
         _store(conn, person_id, names["day"], kind, data)
+
+
+GEAR_PAGE = 100  # activities of a gear in one request
+GEAR_MAX_PAGES = 30  # a gear with more activities than this keeps what it had
+GEAR_RELIST_DAYS = 7  # the activities of a gear are listed again at least this often
+
+
+async def _fetch_gear_use(conn, client, lib, person_id, names, gap) -> None:
+    """What each gear of the list has done: its distance and activities (Garmin's own numbers)
+    and the ids of the activities given to it, under the run's day (kind `gear_use`). The person
+    may move an activity to other gear at any time: the ids are listed again when the number
+    or the distance of a gear changed (a move changes both of two gears) and at least every
+    GEAR_RELIST_DAYS days; what was kept is never replaced by nothing."""
+    base = _base(lib)
+    if conn.execute(
+        "SELECT 1 FROM garmin_web_data WHERE person_id = ? AND day = ? AND kind = 'gear_use'",
+        (person_id, names["day"]),
+    ).fetchone():
+        return  # once a day
+    listing = record(conn, person_id, "gear", names["day"])
+    kept = gear_use(conn, person_id)
+    found: dict[str, dict] = {}
+    fails = 0
+    for item in (listing or {}).get("list", []):
+        uuid = item.get("uuid") if isinstance(item, dict) else None
+        if not uuid:
+            continue
+        retired = str(item.get("gearStatusName") or "").lower() == "retired"
+        old = kept.get(uuid) or {}
+        try:
+            if gap:
+                await asyncio.sleep(gap)
+            stats = await client._request("GET", base + f"/gear-service/gear/stats/{uuid}")  # noqa: SLF001
+            fails = 0
+            if not isinstance(stats, dict):
+                continue
+            count, meters = stats.get("totalActivities"), stats.get("totalDistance")
+            ids, listed = old.get("ids") or [], old.get("listed")
+            known = set(ids)
+            more = bool(count and old.get("activities") and count > old["activities"])
+            # what is asked for: nothing when nothing changed; only the newest activities (the
+            # list is newest first, so up to the first page that holds none that is new) when
+            # some came and nothing else moved; all of it when the number fell or the distance
+            # moved with the same number (a move to other gear), and for gear in use at least
+            # every GEAR_RELIST_DAYS days (a move that left both numbers as they were)
+            stale = not listed or (
+                not retired
+                and (date.fromisoformat(names["day"]) - date.fromisoformat(listed)).days
+                >= GEAR_RELIST_DAYS
+            )
+            changed = count != old.get("activities") or meters != old.get("distance")
+            if count and (stale or not ids or (changed and not more) or more):
+                full = stale or not ids or not more
+                if full:
+                    ids, listed = [], names["day"]
+                start = 0
+                for _ in range(GEAR_MAX_PAGES):
+                    if gap:
+                        await asyncio.sleep(gap)
+                    page = await client._request(  # noqa: SLF001
+                        "GET",
+                        base + f"/activitylist-service/activities/{uuid}/gear",
+                        params={"start": start, "limit": GEAR_PAGE},
+                    )
+                    page = (
+                        [
+                            a["activityId"]
+                            for a in page
+                            if isinstance(a, dict) and a.get("activityId")
+                        ]
+                        if isinstance(page, list)
+                        else []
+                    )
+                    ids += page
+                    if len(page) < GEAR_PAGE or (not full and set(page) <= known):
+                        break
+                    start += GEAR_PAGE
+            found[uuid] = {
+                "distance": meters,
+                "activities": count,
+                "ids": sorted(set(ids)) or old.get("ids") or [],  # a page shifts when one moves
+                "listed": listed,
+            }
+        except lib.exceptions.GarminAPIError as exc:
+            log.debug("Garmin gear %s of %s not available: %s", uuid, person_id, exc)
+            fails += 1
+            if fails >= API_FAILS:
+                raise
+    if found:  # the day's record is replaced, not merged: an activity moved away must go
+        data = zlib.compress(json.dumps({"gear": {**kept, **found}}).encode(), 9)
+        conn.execute(
+            """INSERT INTO garmin_web_data (person_id, day, kind, data, fetched_at)
+               VALUES (?, ?, 'gear_use', ?, ?)
+               ON CONFLICT(person_id, day, kind) DO UPDATE SET data = excluded.data,
+                   fetched_at = excluded.fetched_at""",
+            (person_id, names["day"], data, _now()),
+        )
+
+
+def gear_use(conn: sqlite3.Connection, person_id: str) -> dict[str, dict]:
+    """{uuid: {distance (m), activities, ids}} as of the latest day it was kept."""
+    row = conn.execute(
+        "SELECT day FROM garmin_web_data WHERE person_id = ? AND kind = 'gear_use'"
+        " ORDER BY day DESC LIMIT 1",
+        (person_id,),
+    ).fetchone()
+    rec = record(conn, person_id, "gear_use", row[0]) if row else None
+    return (rec or {}).get("gear") or {}
+
+
+def gear_list(conn: sqlite3.Connection, person_id: str) -> list[dict]:
+    """The gear list of the latest day Garmin gave it."""
+    row = conn.execute(
+        "SELECT day FROM garmin_web_data WHERE person_id = ? AND kind = 'gear'"
+        " ORDER BY day DESC LIMIT 1",
+        (person_id,),
+    ).fetchone()
+    rec = record(conn, person_id, "gear", row[0]) if row else None
+    return [g for g in (rec or {}).get("list", []) if isinstance(g, dict) and g.get("uuid")]
 
 
 def _keep_history(conn, person_id: str, kind: str, data) -> None:
@@ -585,6 +711,7 @@ async def _run_person(conn, row, lib, today, progress, gap, now) -> int:
                 )
                 if names:
                     await _fetch_snapshots(conn, client, lib, pid, names, gap)
+                    await _fetch_gear_use(conn, client, lib, pid, names, gap)
                     await _fetch_history(conn, client, lib, pid, names, floor, today, gap)
                 break
             except lib.GarminAuthError:
@@ -613,11 +740,40 @@ async def _run_person(conn, row, lib, today, progress, gap, now) -> int:
     return got
 
 
-def _due(row: sqlite3.Row, now: datetime) -> bool:
+def _backlog(conn: sqlite3.Connection, person_id: str, today: date) -> bool:
+    """Are older days (before the recent ones, back to the floor) still to be fetched?"""
+    floor, last = _floor(conn, person_id, today), today - timedelta(days=RECENT)
+    if last < floor:
+        return False
+    settled = conn.execute(
+        """SELECT COUNT(*) FROM garmin_web_days
+           WHERE person_id = ? AND done = 1 AND extra = 1 AND day BETWEEN ? AND ?""",
+        (person_id, floor.isoformat(), last.isoformat()),
+    ).fetchone()[0]
+    return settled < (last - floor).days + 1
+
+
+def has_backlog(conn: sqlite3.Connection, today: date | None = None) -> bool:
+    """Is a signed-in person still catching up (their last run went well)?"""
+    today = today or date.today()
+    return any(
+        _backlog(conn, r[0], today)
+        for r in conn.execute("SELECT person_id FROM garmin_web WHERE status = 'ok'")
+    )
+
+
+def _every_h(conn: sqlite3.Connection, row: sqlite3.Row, today: date) -> int:
+    """Catching up on older days: every few hours; caught up (or after an error): once a day."""
+    if row["status"] == "ok" and _backlog(conn, row["person_id"], today):
+        return BACKLOG_EVERY_H
+    return RUN_EVERY_H
+
+
+def _due(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime, today: date) -> bool:
     if not row["last_run_at"]:
         return True
     last = datetime.strptime(row["last_run_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
-    return now - last >= timedelta(hours=RUN_EVERY_H)
+    return now - last >= timedelta(hours=_every_h(conn, row, today))
 
 
 def run_due(
@@ -633,7 +789,7 @@ def run_due(
     ).fetchall()
     total = 0
     for row in rows:
-        if not _due(row, now):
+        if not _due(conn, row, now, today or date.today()):
             continue
         try:
             total += asyncio.run(
@@ -665,7 +821,8 @@ def accounts(conn: sqlite3.Connection) -> dict[str, dict]:
         due = None
         if r["status"] in ("new", "ok", "error") and r["last_run_at"]:  # else: the next download
             last = datetime.strptime(r["last_run_at"], "%Y-%m-%dT%H:%M:%SZ")
-            due = (last + timedelta(hours=RUN_EVERY_H)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            hours = _every_h(conn, r, date.today())
+            due = (last + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
         out[r["person_id"]] = {**row, "is_cn": bool(r["is_cn"]), "next_run_at": due}
     return out
 

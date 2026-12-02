@@ -14,7 +14,7 @@ import logging
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
-from . import analysis, db, garmin, importer, jobs
+from . import analysis, db, garmin, garminweb, importer, jobs
 
 log = logging.getLogger("trailbook.scheduler")
 
@@ -63,6 +63,9 @@ def next_scan_at(conn) -> datetime | None:
     ).fetchone():
         return datetime.now(UTC)
     last = max(_parse(t) for t in ends)
+    # a signed-in person still catching up on older days: the run comes round at least that often
+    if minutes > garminweb.BACKLOG_EVERY_H * 60 and garminweb.has_backlog(conn):
+        minutes = garminweb.BACKLOG_EVERY_H * 60
     return last + timedelta(minutes=minutes)
 
 

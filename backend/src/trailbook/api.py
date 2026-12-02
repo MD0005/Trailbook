@@ -494,6 +494,12 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                     "desktop": update.enabled(),
                     # the Home Assistant app: it has the HA page and Gear › Equipment
                     "ha": homeassistant.available(),
+                    # gear from the Garmin Connect sign-in: Gear › Equipment without Home Assistant
+                    "gear": bool(
+                        c.execute(
+                            "SELECT 1 FROM garmin_web_data WHERE kind = 'gear' LIMIT 1"
+                        ).fetchone()
+                    ),
                 }
             )
 
@@ -2176,7 +2182,12 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
     async def equipment_sensors(request: Request):
         def work():
             with closing(conn()) as c:
-                return equipment.sensors(c)
+                found = equipment.sensors(c) if homeassistant.available() else []
+                if request.query_params.get("person"):  # the gear of the Garmin Connect sign-in
+                    pid = _single_person(c, request)
+                    taken = {s["gear_uuid"] for s in found}
+                    found += equipment.garmin_options(c, pid, taken)
+                return found
 
         found = await run_in_threadpool(work)
         return JSONResponse({"addon": homeassistant.available(), "sensors": found})

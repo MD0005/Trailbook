@@ -26,7 +26,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 
-from . import analysis, gear, hacards, homeassistant
+from . import analysis, garminweb, gear, hacards, homeassistant
 
 log = logging.getLogger("trailbook.equipment")
 
@@ -55,6 +55,8 @@ SPORTS = {
     "swim": ("swim",),
 }
 # a type set by the person (Options) -> the sport its activities are of (None: found out)
+GEAR = "gear:"  # a gear of the Garmin Connect sign-in is picked as `gear:<uuid>`
+GARMIN_KINDS = {"shoes": "shoe", "bike": "bike", "other": "equipment"}  # Garmin's gear types
 KINDS = {"shoe": "foot", "bike": "wheel", "ebike": "wheel", "trainer": "wheel", "equipment": None}
 # How often Home Assistant is asked (nothing while no page asks): the sensors' states and the
 # last RECENT_DAYS of their statistics, where new activities and changes show; the whole
@@ -77,7 +79,7 @@ def tracked(c: sqlite3.Connection, person_id: str) -> list[dict]:
     out: dict[str, dict] = {}
     for x in value if isinstance(value, list) else []:
         entity = x.get("entity") if isinstance(x, dict) else None
-        if isinstance(entity, str) and entity.startswith("sensor."):
+        if isinstance(entity, str) and entity.startswith(("sensor.", GEAR)):
             kind = x.get("kind")
             out.setdefault(entity, {
                 "entity": entity,
@@ -166,10 +168,29 @@ def sensors(c: sqlite3.Connection) -> list[dict]:
         unit = attrs["unit_of_measurement"]
         out.append({
             "entity": entity,
+            "gear_uuid": attrs["gear_uuid"],
             "name": attrs.get("custom_make_model") or attrs.get("friendly_name") or entity,
             "km": round(float(s["state"]) * TO_KM[unit], 1),
         })  # fmt: skip
     return sorted(out, key=lambda x: (str(x["name"]).lower(), x["entity"]))
+
+
+def garmin_options(c: sqlite3.Connection, person_id: str, taken: set[str]) -> list[dict]:
+    """The gear of the sign-in that can be added: {entity: "gear:<uuid>", name, km}; not those
+    that a Home Assistant sensor (by `gear_uuid`, `taken`) already brings."""
+    return sorted(
+        (
+            {
+                "entity": GEAR + u,
+                "name": g["name"],
+                "km": None if g["m"] is None else round(g["m"] / 1000, 1),
+                "source": "garmin",
+            }
+            for u, g in garmin_gear(c, person_id).items()
+            if u not in taken
+        ),
+        key=lambda x: (str(x["name"]).lower(), x["entity"]),
+    )
 
 
 def _statistics(entities: list[str], since: str) -> dict[str, list[tuple]]:
@@ -278,8 +299,12 @@ def stored(c: sqlite3.Connection, person_id: str) -> list[tuple[dict, set[int]]]
     if not chosen:
         return []
     by_sport, about = _activities(c, person_id)
+    mine = garmin_gear(c, person_id)
     out = []
     for x in chosen:
+        if x["entity"].startswith(GEAR):
+            out.append(_garmin_only(x, mine, by_sport, about))
+            continue
         state = c.execute(
             "SELECT data FROM equipment_states WHERE entity = ?", (x["entity"],)
         ).fetchone()
@@ -288,7 +313,13 @@ def stored(c: sqlite3.Connection, person_id: str) -> list[tuple[dict, set[int]]]
             for r in c.execute("SELECT * FROM equipment_days WHERE entity = ?", (x["entity"],))
         }
         data = json.loads(state[0]) if state else None
-        out.append(_item(x, data, _changes(days), by_sport, about))
+        item, paired = _item(x, data, _changes(days), by_sport, about)
+        item["sources"] = ["ha"]
+        uuid = ((data or {}).get("attributes") or {}).get("gear_uuid")
+        if uuid in mine:
+            _from_garmin(item, mine[uuid], about)
+            paired = {i for i in mine[uuid]["ids"] if i in about} or paired
+        out.append((item, paired))
     return out
 
 
@@ -475,9 +506,87 @@ def _item(
     return item, paired
 
 
+def garmin_gear(c: sqlite3.Connection, person_id: str) -> dict[str, dict]:
+    """The person's gear from the Garmin Connect sign-in, by uuid: Garmin's list with its own
+    distance and activity numbers and the activities given to it (as Trailbook ids)."""
+    out = {}
+    use = garminweb.gear_use(c, person_id)
+    mine = {
+        r[0]: r[1]
+        for r in c.execute(
+            "SELECT activity_id, trailbook_id FROM garmin_activities"
+            " WHERE person_id = ? AND trailbook_id IS NOT NULL",
+            (person_id,),
+        )
+    }
+    for g in garminweb.gear_list(c, person_id):
+        u = use.get(g["uuid"]) or {}
+        out[g["uuid"]] = {
+            "uuid": g["uuid"],
+            "name": g.get("customMakeModel") or g.get("displayName") or g["uuid"],
+            "type": str(g.get("gearTypeName") or "").lower(),
+            "retired": str(g.get("gearStatusName") or "").lower() == "retired",
+            "retired_on": (g.get("dateEnd") or "")[:10] or None,
+            "limit_m": _number(g.get("maximumMeters")),
+            "m": _number(u.get("distance")),
+            "count": u.get("activities"),
+            "ids": {mine[i] for i in u.get("ids") or [] if i in mine},
+        }
+    return out
+
+
+def _from_garmin(item: dict, g: dict, about: dict) -> dict:
+    """`item` with what Garmin gives for its gear: the distance and number of activities, the
+    limit, the retirement and the activities given to it (which make its use, from the start)."""
+    ids = {i for i in g["ids"] if i in about}
+    days: dict[date, int] = {}
+    for i in sorted(ids):
+        days.setdefault(about[i][1], i)
+    order = sorted(days)
+    types = Counter(about[i][0] for i in ids)
+
+    def use(day: date) -> dict:
+        return {"day": day.isoformat(), "activity_id": days[day]}
+
+    item.update({
+        "km": None if g["m"] is None else round(g["m"] / 1000, 1),
+        "limit_km": round(g["limit_m"] / 1000) if g["limit_m"] else None,
+        "activities": g["count"],
+        "retired": g["retired"],
+        "retired_on": g["retired_on"] if g["retired"] else None,
+        "data_from": order[0].isoformat() if order else item.get("data_from"),
+        "spans": gear.spans(order) if order else item.get("spans", []),
+        "first": use(order[0]) if order else item.get("first"),
+        "last": use(order[-1]) if order else item.get("last"),
+        "uses": len(order) if order else item.get("uses", 0),
+        "paired": len(ids) if ids else item.get("paired", 0),
+        "types": (
+            [{"type": k, "activities": n} for k, n in types.most_common()]
+            if ids
+            else item.get("types", [])
+        ),
+        "sources": [*item.get("sources", []), "garmin"],
+    })  # fmt: skip
+    return item
+
+
+def _garmin_only(x: dict, mine: dict, by_sport: dict, about: dict) -> tuple[dict, set[int]]:
+    """A picked gear of the sign-in (no sensor): Garmin's numbers and activities."""
+    g = mine.get(x["entity"][len(GEAR) :])
+    item, paired = _item(x, None, [], by_sport, about)
+    item["missing"] = g is None
+    item["sources"] = []
+    if g:
+        item["kind"] = x["kind"] or GARMIN_KINDS.get(g["type"], "equipment")
+        _from_garmin(item, g, about)
+        paired = {i for i in g["ids"] if i in about}
+    return item, paired
+
+
 def _try_history(c: sqlite3.Connection, chosen: list[dict]) -> tuple[dict, bool]:
     """The history of `chosen`, and whether it could be read."""
-    if not chosen:
+    chosen = [x for x in chosen if not x["entity"].startswith(GEAR)]
+    if not chosen or not homeassistant.available():
         return {}, True
     try:
         return _history(c, [x["entity"] for x in chosen]), True
@@ -487,41 +596,49 @@ def _try_history(c: sqlite3.Connection, chosen: list[dict]) -> tuple[dict, bool]
 
 
 def _read(c: sqlite3.Connection, person_id: str, chosen: list[dict], history: dict) -> list:
-    """[(item, paired activity ids)] for `chosen`."""
+    """[(item, paired activity ids)] for `chosen`: a Home Assistant sensor (the numbers of its
+    Garmin gear replace its own when the sign-in has them) or a gear of the sign-in."""
     if not chosen:
         return []
     by_sport, about = _activities(c, person_id)
-    states = _states(c, tuple(x["entity"] for x in chosen))
-    return [
-        _item(
-            x,
-            states.get(x["entity"]),
-            history.get(x["entity"], []),
-            by_sport,
-            about,
-        )
-        for x in chosen
-    ]
+    mine = garmin_gear(c, person_id)
+    sensors_ = tuple(x["entity"] for x in chosen if not x["entity"].startswith(GEAR))
+    states = _states(c, sensors_) if sensors_ and homeassistant.available() else {}
+    out = []
+    for x in chosen:
+        if x["entity"].startswith(GEAR):
+            out.append(_garmin_only(x, mine, by_sport, about))
+            continue
+        state = states.get(x["entity"])
+        item, paired = _item(x, state, history.get(x["entity"], []), by_sport, about)
+        item["sources"] = ["ha"]
+        uuid = ((state or {}).get("attributes") or {}).get("gear_uuid")
+        if uuid in mine:
+            _from_garmin(item, mine[uuid], about)
+            paired = {i for i in mine[uuid]["ids"] if i in about} or paired
+        out.append((item, paired))
+    return out
 
 
 def summary(c: sqlite3.Connection, person_id: str) -> dict:
     """{addon, history, first_day, items}: the person's equipment, the most distance first."""
-    if not homeassistant.available():
-        return {"addon": False, "history": False, "first_day": None, "items": []}
     chosen = tracked(c, person_id)
+    if not homeassistant.available():
+        chosen = [x for x in chosen if x["entity"].startswith(GEAR)]
     history, ok = _try_history(c, chosen)
     items = [item for item, _ in _read(c, person_id, chosen, history)]
     for order, item in enumerate(items):
         item["order"] = order  # its colour: the order the equipment was added in
     items.sort(key=lambda x: (-(x["km"] or 0), x["order"]))
     first = min((x["data_from"] for x in items if x["data_from"]), default=None)
-    return {"addon": True, "history": ok, "first_day": first, "items": items}
+    ha = homeassistant.available()
+    return {"addon": ha, "history": ok and ha, "first_day": first, "items": items}
 
 
 def activity_ids(c: sqlite3.Connection, person_id: str, entity: str) -> tuple[dict, list[int]]:
     """An equipment ({name}) and the activities paired with it; ({}, []) for an unknown one."""
     chosen = [x for x in tracked(c, person_id) if x["entity"] == entity]
-    if not chosen or not homeassistant.available():
+    if not chosen:
         return {}, []
     found = _read(c, person_id, chosen, _try_history(c, chosen)[0])
     return {"name": chosen[0]["label"]}, sorted(found[0][1])
@@ -529,8 +646,6 @@ def activity_ids(c: sqlite3.Connection, person_id: str, entity: str) -> tuple[di
 
 def of_activity(c: sqlite3.Connection, activity_id: int) -> list[dict]:
     """The equipment paired with an activity: [{key, label, kind}]."""
-    if not homeassistant.available():
-        return []
     r = c.execute(
         f"""SELECT person_id, category, {analysis.LOCAL_DAY_SQL} AS day FROM activities
             WHERE id = ? AND NOT excluded AND distance_m > 0""",
@@ -546,7 +661,8 @@ def of_activity(c: sqlite3.Connection, activity_id: int) -> list[dict]:
     near = [
         x
         for x in chosen
-        if any(first <= d <= last and km >= MIN_USE_KM for d, km in history.get(x["entity"], []))
+        if x["entity"].startswith(GEAR)
+        or any(first <= d <= last and km >= MIN_USE_KM for d, km in history.get(x["entity"], []))
     ]
     return [
         {k: item[k] for k in ("key", "label", "kind")}

@@ -289,3 +289,21 @@ def test_server_errors_keep_stopping_a_run(setup):
     assert garminsleep.fetch(conn, client, "alice", today=TODAY) == 0
     waiting = conn.execute("SELECT COUNT(*), SUM(done) FROM garmin_sleep_days").fetchone()
     assert tuple(waiting) == (17, 0)
+
+
+def test_a_day_garmin_keeps_failing_on_is_given_up(setup):
+    conn, fake, client = setup
+    sick = (TODAY - timedelta(days=10)).isoformat()
+    fake.fail = {("hrv", sick)}
+    for _ in range(garminsleep.GIVE_UP):
+        conn.execute("UPDATE garmin_sleep_days SET asked_at = '2000-01-01T00:00:00Z'")
+        garminsleep.fetch(conn, client, "alice", today=TODAY)
+        row = conn.execute(
+            "SELECT done, failed FROM garmin_sleep_days WHERE day = ?", (sick,)
+        ).fetchone()
+        assert row[0] == (row[1] >= garminsleep.GIVE_UP)
+    assert tuple(row) == (1, garminsleep.GIVE_UP)
+    fake.asked.clear()
+    conn.execute("UPDATE garmin_sleep_days SET asked_at = '2000-01-01T00:00:00Z'")
+    garminsleep.fetch(conn, client, "alice", today=TODAY)
+    assert sick not in _days(fake)

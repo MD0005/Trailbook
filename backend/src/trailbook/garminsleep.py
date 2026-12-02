@@ -145,6 +145,7 @@ class _Transient(Exception):
 
 
 MAX_BAD = 3  # server errors of one run (days or windows) before it stops
+GIVE_UP = 4  # runs that a day failed in before it is left for good
 
 
 def _ask(client: garmin.Client, path: str, params: dict | None = None):
@@ -289,12 +290,22 @@ def _fetch_day(
     # settled: no longer one of the recent days, it gave a night or is too old to get one, and
     # Garmin did not fail on it
     age = (today - d).days
-    done = age >= RECENT - 1 and (night or age >= LATE_DAYS) and not failed
+    # a day Garmin keeps failing on (it happens for single days) is given up after GIVE_UP runs
+    tries = 0
+    if failed:
+        row = conn.execute(
+            "SELECT failed FROM garmin_sleep_days WHERE person_id = ? AND day = ?", (pid, day)
+        ).fetchone()
+        tries = (row[0] if row else 0) + 1
+    done = age >= RECENT - 1 and (night or age >= LATE_DAYS) and (not failed or tries >= GIVE_UP)
+    if failed and tries >= GIVE_UP:
+        log.warning("Garmin keeps failing on %s: given up on it", day)
     conn.execute(
-        """INSERT INTO garmin_sleep_days (person_id, day, asked_at, done) VALUES (?, ?, ?, ?)
+        """INSERT INTO garmin_sleep_days (person_id, day, asked_at, done, failed)
+           VALUES (?, ?, ?, ?, ?)
            ON CONFLICT(person_id, day) DO UPDATE SET asked_at = excluded.asked_at,
-               done = MAX(done, excluded.done)""",
-        (pid, day, importer.now_iso(), int(done)),
+               done = MAX(done, excluded.done), failed = excluded.failed""",
+        (pid, day, importer.now_iso(), int(done), tries),
     )
     if stats["bad"] >= MAX_BAD:
         raise _too_many(stats)

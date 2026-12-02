@@ -1580,7 +1580,7 @@ async function renderActivity(id, col = null) {
     renderTop(cr ? byKey(cr) : null, yearRecords);
   };
   // Paired equipment comes from Home Assistant: asked apart, so the page does not wait for it.
-  if (APP?.ha) {
+  if (APP?.ha || APP?.gear) {
     api(`activities/${id}/equipment`).then(({ items }) => {
       a.equipment = items;
       if (items.length && topData && root.isConnected) renderTop(...topData);
@@ -3638,7 +3638,7 @@ async function settingsGeneral(el, tab = "general") {
   const garminWebCard = `
     <div class="card gen-card">
       <h3>Garmin Connect: extra data</h3>
-      <div class="hint">Optional. Sign in with your Garmin Connect e-mail and password to also get what the API key does not give: stress through the day, the night in detail (sleep stages in time and breathing) and training readiness. Downloaded once a day (the last days, the history over several days) and kept in Trailbook even when Garmin deletes it. The password stays on this device so Trailbook can sign in again by itself; Garmin asks for a code (MFA) only when you sign in yourself. If the sign-in stops working you get a notification, and the rest keeps working as before. Without signing in nothing changes. It feeds the stress map, the night in detail and training readiness.</div>
+      <div class="hint">Optional. Sign in with your Garmin Connect e-mail and password to also get what the API key does not give: stress through the day, the night in detail (sleep stages in time and breathing) and training readiness. Downloaded slowly. After you sign in the older days are fetched in batches, a few hours apart; once they are all in, it asks once a day. Everything is kept in Trailbook even when Garmin deletes it. The password stays on this device so Trailbook can sign in again by itself; Garmin asks for a code (MFA) only when you sign in yourself. If the sign-in stops working you get a notification, and the rest keeps working as before. Without signing in nothing changes. It feeds the stress map, the night in detail, training readiness and the gear in Gear › Equipment.</div>
       ${webState.available ? `<div class="garmin-people half">${people.map(webRow).join("") || hint("Add people first (Settings › People).")}</div>`
         : state("Not installed in this Trailbook", "bad")}
     </div>`;
