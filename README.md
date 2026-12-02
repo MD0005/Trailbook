@@ -96,7 +96,11 @@ export, FIT/GPX/TCX files) are there to bring in older history or a second devic
 - **Sleep**: the score and its parts, the stages, bedtime and wake-up of every night, and a page
   for each night.
 
-<table><tr><td align="center" valign="top"><a href="docs/screenshots/wellbeing.png"><img src="docs/screenshots/wellbeing.png" alt="Wellbeing › Movement" width="430"></a><br><sub><em>Wellbeing › Movement</em></sub></td></tr></table>
+<table><tr><td align="center" valign="top"><a href="docs/screenshots/wellbeing.png"><img src="docs/screenshots/wellbeing.png" alt="Wellbeing › Movement" width="330"></a><br><sub><em>Wellbeing › Movement</em></sub></td><td align="center" valign="top"><a href="docs/screenshots/stress-recovery.png"><img src="docs/screenshots/stress-recovery.png" alt="Wellbeing › Stress &amp; recovery" width="330"></a><br><sub><em>Wellbeing › Stress &amp; recovery</em></sub></td></tr></table>
+
+<table><tr><td align="center" valign="top"><a href="docs/screenshots/body.png"><img src="docs/screenshots/body.png" alt="Wellbeing › Body" width="430"></a><br><sub><em>Wellbeing › Body</em></sub></td></tr></table>
+
+<table><tr><td align="center" valign="top"><a href="docs/screenshots/sleep-bedtime.png"><img src="docs/screenshots/sleep-bedtime.png" alt="Wellbeing › Sleep: bedtime and wake-up of every night" width="520"></a><br><sub><em>Wellbeing › Sleep: bedtime and wake-up of every night</em></sub></td><td align="center" valign="top"><a href="docs/screenshots/sleep-night.png"><img src="docs/screenshots/sleep-night.png" alt="Wellbeing › Sleep: the page of one night" width="430"></a><br><sub><em>Wellbeing › Sleep: the page of one night</em></sub></td></tr></table>
 
 **Statistics**
 - **Compare years**: distance, activities and elevation per year, and every year as a line
