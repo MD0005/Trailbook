@@ -169,7 +169,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
       : (s.lines?.length && s.legend !== false ? [{ label: s.label, color: s.color }, ...s.lines].map((l) => `<div class="chart-legend-item"><i style="background:${l.color}${l.dash ? ";opacity:.9" : ""}" class="${l.dash ? "dash" : ""}"></i>${l.label}</div>`).join("") : "");
     // with tags: a pill like theirs (label inside), placed at its value's height among them
     const statPills = (s.stats || []).map(([l, v, m, tip], k) => (v == null || v === "–" ? "" : s.tags
-      ? `<div class="chart-stat chart-tag chart-tag-stat${s.tagsInside ? " inside" : ""}" data-stat="${k}" data-tip="${esc(tip || statTip(l, s))}"><span class="chart-ribbon" style="--c:${m?.color || s.color}"><span class="chart-ribbon-label">${l}</span>${v}</span></div>`
+      ? `<div class="chart-stat chart-tag chart-tag-stat${s.tagsInside ? " inside" : ""}" data-stat="${k}" data-tip="${esc(tip || statTip(l, s))}">${s.statsStacked ? `<span class="chart-stat-label">${l}</span><span class="chart-ribbon" style="--c:${m?.color || s.color}">${v}</span>` : `<span class="chart-ribbon" style="--c:${m?.color || s.color}"><span class="chart-ribbon-label">${l}</span>${v}</span>`}</div>`
       : `<div class="chart-stat" data-stat="${k}" data-tip="${esc(tip || statTip(l, s))}"><span class="chart-stat-label">${l}</span><span class="chart-ribbon" style="--c:${m?.color || s.color}">${v}</span></div>`)).join("");
     el.innerHTML = `<div class="card-head"><h3 class="chart-title" data-tip="${esc(s.tip)}">${s.iconHtml || (s.icon ? metricIcon(s.icon, 18) : "")}<span>${s.title || s.label}</span></h3>${s.headHtml ? `<span class="spacer"></span>${s.headHtml}` : ""}</div>
       <div class="chart-row">
@@ -259,10 +259,10 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
           },
           grid: { stroke: line, width: 0.6, dash: [2, 3] }, ticks: { stroke: axis, size: 3, width: 1 },
           values: (u, vals, ax, space, incr) => vals.map((v) => (s.fmt ? s.fmt(v) : num(v, s.ySplits ? 0 : stepDec(incr)))) },
-        ...(right ? [{ scale: "y2", side: 1, font: CHART_FONT, stroke: right.color, space: 22, gap: 2, size: 44,
-          label: right.axisTitle || right.label, labelSize: 14, labelFont: `500 ${CHART_FONT}`, labelGap: 0,
-          grid: { show: false }, ticks: { stroke: axis, size: 3, width: 1 },
-          values: (u, vals) => vals.map((v) => num(v)) }] : []),
+        ...(right ? [{ scale: "y2", side: 1, font: CHART_FONT, stroke: right.color, space: 22, gap: right.axisTitle === "" ? -26 : 2, size: right.axisTitle === "" ? 0 : 44,
+          ...(right.axisTitle === "" ? {} : { label: right.axisTitle || right.label, labelSize: 14, labelFont: `500 ${CHART_FONT}`, labelGap: 0 }),
+          grid: { show: false }, ticks: right.axisTitle === "" ? { show: false } : { stroke: axis, size: 3, width: 1 }, border: { show: false },
+          values: (u, vals) => vals.map((v) => num(v)) }] : []), // axisTitle "": labels inside the plot, no room taken
       ],
       hooks: {
         // soft shadow under the series line

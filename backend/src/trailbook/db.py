@@ -895,6 +895,11 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (person_id, day)
     ) WITHOUT ROWID;
     """,
+    # v54 — the sign-in's days also ask for the steps of the day (a quarter of an hour each, kind
+    # `steps`); `extra` = those were asked for (days settled before get only that one request)
+    """
+    ALTER TABLE garmin_web_days ADD COLUMN extra INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

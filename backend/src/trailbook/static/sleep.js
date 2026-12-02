@@ -497,7 +497,7 @@ async function renderSleepNight(day) {
   slNightCharts(view.querySelector("[data-charts]"), night);
   // drawn in the room their cards have, again when it changes
   view.querySelectorAll(".night-cloud, .night-plot").forEach((box) => {
-    const draw = () => (box.dataset.range ? slDrawRange(box, night, box.dataset.range) : slDrawCloud(box, night));
+    const draw = () => (box.dataset.range ? slDrawRange(box, night, box.dataset.range) : box.dataset.curve ? slDrawCurve(box, night, box.dataset.curve) : slDrawCloud(box, night));
     const ro = new ResizeObserver(() => (box.isConnected ? draw() : ro.disconnect()));
     ro.observe(box);
     draw();
@@ -516,7 +516,8 @@ const slNight = (day) => `data-night="${day}"`;
 // The two rows of cards: the night as a whole. Heart rate, HRV and Body Battery stand by their
 // charts under them (slNightCharts).
 function slNightTiles(n) {
-  return [slScoreTile(n), slDurationTile(n), slNeedTile(n), slTimesTile(n), slStagesTile(n), slStressTile(n),
+  // with the stress through the night the Stress card stands beside its chart (slNightCharts)
+  return [slScoreTile(n), slDurationTile(n), slNeedTile(n), slTimesTile(n), slStagesTile(n), n.curves.stress?.length ? "" : slStressTile(n),
     slRespTile(n), slRangeTile(n, "spo2")].join("");
 }
 
@@ -531,13 +532,16 @@ function slArrange(box) {
     card.style.setProperty("--mid", Array.isArray(mid) ? mid[i] : mid);
   });
   const top = cards("score", "time", "need"), side = cards("stress", "resp", "spo2"), stages = cards("stages"), times = cards("times");
-  const tall = side.length < 3 && side.length + stages.length > 0;
+  // a card is 4 columns wide, the respiration card with its two charts 8
+  const cols = (card) => (card.classList.contains("curved") ? 8 : 4);
+  const room = side.reduce((a, card) => a + cols(card), 0);
+  const tall = room < 12 && room + stages.length > 0;
   set(top, [[16], [8, 8], [6, 6, 4]][top.length - 1], top.length === 1 ? 24 : [12, 12, 24]);
   set(times, 8, 24);
   times.forEach((card) => card.style.setProperty("--rows", tall ? 2 : 1));
   const width = tall ? 16 : 24;
-  set(stages, side.length ? width - 4 * side.length : width, 24);
-  set(side, stages.length ? 4 : width / side.length, 24 / side.length);
+  set(stages, side.length ? width - room : width, 24);
+  set(side, side.map((card) => (stages.length ? cols(card) : (width * cols(card)) / room)), side.map((card) => (card.classList.contains("curved") ? 24 : 24 / side.length)));
 }
 
 // Linking on the page of a night, both ways: a part of the score (data-part: its line, a stage,
@@ -715,10 +719,10 @@ const SL_RANGES = {
   spo2: { title: "Pulse Ox", unit: "%", color: "#5b8def", tip: "blood oxygen (SpO2)", icon: () => metricIcon("muscle_oxygen", 18) },
 };
 const SL_POINTS = 30; // nights a range card shows beside this one: 15 before and 15 after
-function slRangeTile(n, key, extra = "") {
+function slRangeTile(n, key, extra = "", cls = "") {
   const m = SL_RANGES[key], avg = n[key];
   if (avg == null) return "";
-  return slTile(`range ${key}`, m.title, `The ${m.tip} of the night among the nights around it (15 before and 15 after, else more of one side): each a line from its lowest to its highest value with a dot at its average. Bold: this night.`,
+  return slTile(`range ${key} ${cls}`, m.title, `The ${m.tip} of the night among the nights around it (15 before and 15 after, else more of one side): each a line from its lowest to its highest value with a dot at its average. Bold: this night.`,
     `<div class="night-range-head"><b style="color:${m.color}">${num(avg)}</b> <span>${m.unit}</span><small>night average</small></div><div class="night-plot" data-range="${key}"></div>${extra}`, m.icon());
 }
 
@@ -762,7 +766,34 @@ const SL_DISRUPTION = [["NONE", "None", "#43a977"], ["LOW", "Low", "#c9b037"], [
 function slRespTile(n) {
   const now = SL_DISRUPTION.find(([k]) => k === n.disruption);
   const block = !n.disruption ? "" : `<div class="night-disruption" data-tip="How strongly Garmin saw breathing disturbed during the night (from the changes of Pulse Ox)."><span>Breathing disruptions <b style="color:${now?.[2] || "var(--muted)"}">${now?.[1] || "not measurable"}</b></span><span>${SL_DISRUPTION.map(([k, , color]) => `<i class="${k === n.disruption ? "on" : ""}" style="--c:${color}"></i>`).join("")}</span></div>`;
-  return slRangeTile(n, "resp", block);
+  if (!n.curves.resp?.length || n.resp == null) return slRangeTile(n, "resp", block);
+  // with the breathing through the night (the optional Garmin sign-in) the card is two tiles
+  // wide: the comparison with the other nights and the night's breathing side by side, the
+  // average centred over the comparison; the bar of the disruptions shrinks to a line
+  const m = SL_RANGES.resp;
+  const line = !n.disruption ? "" : `<div class="night-disruption-line" data-tip="How strongly Garmin saw breathing disturbed during the night (from the changes of Pulse Ox).">Breathing disruptions <b style="color:${now?.[2] || "var(--muted)"}">${now?.[1] || "not measurable"}</b></div>`;
+  return slTile("range resp curved", m.title, `The ${m.tip} of the night among the nights around it (left: 15 before and 15 after, else more of one side; each a line from its lowest to its highest value with a dot at its average, bold: this night) and through the night (right).`,
+    `<div class="night-pair"><div class="night-col"><div class="night-range-head"><b style="color:${m.color}">${num(n.resp)}</b> <span>${m.unit}</span><small>night average</small></div><div class="night-plot" data-range="resp"></div></div>
+      <div class="night-col"><div class="night-range-head"><b style="visibility:hidden">0</b><small>through the night</small></div><div class="night-plot" data-curve="resp"></div></div></div>${line}`, m.icon());
+}
+
+// The small chart of a curve of the night (breathing) under a range card: the line over the
+// night, its lowest and highest value named, a tooltip on every point.
+function slDrawCurve(box, n, key) {
+  const m = SL_RANGES[key], pts = n.curves[key] || [];
+  const W = box.clientWidth, H = box.clientHeight, T = 6, B = 16, L = 28, R = 10;
+  if (W < 80 || H < 40 || pts.length < 2) return;
+  let lo = Math.floor(Math.min(...pts.map((p) => p[1]))), hi = Math.ceil(Math.max(...pts.map((p) => p[1])));
+  if (hi - lo < 4) { lo -= 2; hi += 2; }
+  const span = n.end - n.start || 1;
+  const X = (t) => L + ((t - n.start) / span) * (W - L - R), Y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const step = niceStep((hi - lo) / 2), body = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) body.push(`<line class="wb-row-line" x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/><text class="wb-tick" x="${L - 4}" y="${Y(v)}" text-anchor="end" dominant-baseline="central">${num(v)}</text>`);
+  body.push(`<polyline fill="none" stroke="${muteDark(m.color)}" stroke-width="1.6" stroke-linejoin="round" points="${pts.map((p) => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(" ")}"/>`);
+  body.push(`<text class="wb-tick sl-time" x="${L}" y="${H - 3}">${slTick(n.start)}</text><text class="wb-tick sl-time" x="${W - R}" y="${H - 3}" text-anchor="end">${slTick(n.end)}</text>`);
+  const gap = Math.max(3, (W - L - R) / pts.length);
+  for (const [t, v] of pts) body.push(`<rect x="${(X(t) - gap / 2).toFixed(1)}" y="${T}" width="${gap.toFixed(1)}" height="${H - T - B}" fill="transparent" data-tip="${esc(`${slClock(t)}\n${num(v)} ${m.unit}`)}"/>`);
+  box.innerHTML = `<svg class="wb-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${body.join("")}</svg>`;
 }
 
 const SL_HRV_STATUS = { BALANCED: "Balanced", UNBALANCED: "Unbalanced", LOW: "Low", POOR: "Poor" };
@@ -796,6 +827,12 @@ function slBatteryTile(n) {
 
 // The pills of the values a curve passes through, in the order they lie on its y axis: the
 // highest on top. Each: [its value, the pill].
+// The stage blocks [from, to, level] as a point a minute [time, level], oldest first.
+function slStageSamples(stages) {
+  const out = [];
+  for (const [a, b, level] of stages || []) for (let t = Math.ceil(a / 60) * 60; t < b; t += 60) out.push([t, level]);
+  return out.sort((p, q) => p[0] - q[0]);
+}
 const slLevels = (...pills) => pills.filter(([v]) => v != null).sort((a, b) => b[0] - a[0]).map(([, pill]) => pill);
 
 // Under the tiles one row each for heart rate, HRV and Body Battery: the card, beside it the
@@ -804,8 +841,11 @@ const slLevels = (...pills) => pills.filter(([v]) => v != null).sort((a, b) => b
 function slNightCharts(root, n) {
   WB_GROUPS.forEach((g) => g.destroy());
   WB_GROUPS = [];
-  const { hr, hrv, battery } = n.curves;
-  const rows = [["hr", slRangeTile(n, "hr"), hr], ["hrv", slHrvTile(n), hrv], ["battery", slBatteryTile(n), battery]].filter(([, card, points]) => card || points.length);
+  const { hr, hrv, battery, stages = [], stress = [] } = n.curves;
+  const staged = slStageSamples(stages);
+  // the stages first, then the curves with their cards: heart rate, stress, HRV, Body Battery
+  const rows = [["stages", "", staged], ["hr", slRangeTile(n, "hr"), hr], ["stress", stress.length ? slStressTile(n) : "", stress], ["hrv", slHrvTile(n), hrv], ["battery", slBatteryTile(n), battery]]
+    .filter(([, card, points]) => card || points.length);
   // a chart without a curve is not shown (Garmin keeps the curves only for the last months): its
   // card stands beside the other cards that have none, one row of them; the rest are card and chart
   const alone = rows.filter(([, card, points]) => card && !points.length).map(([, card]) => card);
@@ -832,6 +872,21 @@ function slNightCharts(root, n) {
     WB_GROUPS.push(g);
   };
   const values = (points) => points.map((p) => p[1]);
+  if (staged.length) {
+    // a column a minute as high as the depth (deep lowest, awake highest) in the colour of the stage
+    const names = SL_STAGES.map(([, label]) => label), found = new Map(); // level -> index ranges
+    staged.forEach(([, level], i) => {
+      const r = found.get(level) || [];
+      if (r.length && r[r.length - 1][1] === i - 1) r[r.length - 1][1] = i; else r.push([i, i]);
+      found.set(level, r);
+    });
+    const time = (level) => stages.filter((s) => s[2] === level).reduce((a, s) => a + (s[1] - s[0]), 0);
+    add("stages", staged.map(([t, level]) => [t, level + 1]), { key: "night-stages", label: "Sleep stages", unit: "", dec: 0, color: SL_STAGES[1][2], height: 190, bars: true, barSize: 1,
+      yMin: 0, yMax: 4, ySplits: [1, 2, 3, 4], fmt: (v) => names[Math.round(v) - 1] || "", iconHtml: slMoon(18),
+      barColors: staged.map(([, level]) => muteDark(SL_STAGES[level][2])),
+      tip: "The sleep stages through the night, one column a minute: deep lowest, then light, REM and awake on top (Garmin Connect, signed in).",
+      stats: [...SL_STAGES].map(([, label, color], level) => [label, slDur(time(level)), { ranges: found.get(level) || [], color }, `${label}: ${slDur(time(level))} of the night. Point at it to see where.`]).reverse() });
+  }
   if (hr.length) {
     const v = values(hr), avg = n.hr ?? wbAvg(v, (x) => x);
     add("hr", hr, { key: "night-hr", label: "Heart rate", unit: "bpm", dec: 0, color: "#e5737a", icon: "heart_rate", tip: "Heart rate during the sleep.",
@@ -847,6 +902,13 @@ function slNightCharts(root, n) {
       tip: `HRV every 5 minutes${n.hrv.from != null ? `; red: below your balanced range (under ${num(n.hrv.from)} ms)` : ""}.`,
       stats: [...slLevels([Math.max(...v), ["Max", `${num(Math.max(...v))} ms`, "max"]], [avg, ["Avg", `${num(avg)} ms`, avg, "Average HRV of the night"]]),
         ...(n.hrv.from != null ? [["Below range", `${num((low.length / v.length) * 100)} %`, { ranges: low }, `Share of the readings below your balanced range (under ${num(n.hrv.from)} ms), in red`]] : [])] });
+  }
+  if (stress.length) {
+    const v = values(stress), avg = wbAvg(v, (x) => x);
+    add("stress", stress, { key: "night-stress", label: "Stress", unit: "", dec: 0, color: "#e5737a", yMin: 0, yMax: 100, ySplits: [0, 25, 50, 75, 100], iconHtml: DAY_CONTENT.stress[2](),
+      zones: SL_STRESS_ZONES.map(([lo, hi, color], i) => ({ lo, hi: i === 3 ? 101 : hi, label: ["Rest", "Low", "Medium", "High"][i], color })), bands: true,
+      tip: "Stress during the sleep (0–100, lower is calmer), Garmin Connect (signed in). The line takes the colour of Garmin's band: rest, low, medium, high.",
+      stats: slLevels([Math.max(...v), ["Max", num(Math.max(...v)), "max"]], [avg, ["Avg", num(avg), avg, "Average stress of the night"]], [Math.min(...v), ["Min", num(Math.min(...v)), "min"]]) });
   }
   if (battery.length) {
     const v = values(battery), { wake, gained } = n.battery;

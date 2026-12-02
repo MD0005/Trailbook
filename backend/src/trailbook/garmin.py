@@ -64,6 +64,7 @@ BACKFILL_OVERLAP = 10  # re-read a few rows when resuming the history, nothing i
 RETRY_FAILED_H = 24  # a failed download is tried again this often
 RETRY_FAILED_PER_RUN = 10
 TOKEN_FALLBACK_S = 23 * 3600
+RETRY_5XX = 2  # a server error (a gateway timeout) is asked again this many times
 
 # (method, url, headers, timeout) -> (status, headers, body)
 Transport = Callable[[str, str, dict, float], tuple[int, dict, bytes]]
@@ -182,6 +183,12 @@ class Client:
         for attempt in range(2):
             token = self._valid_token()
             status, headers, body = self._send("GET", url, {"Authorization": f"Bearer {token}"})
+            for k in range(RETRY_5XX):  # 502 / 503 / 504 are mostly Garmin being slow for a moment
+                if status < 500:
+                    break
+                log.warning("Garmin answered %s to %s, asking again", status, path)
+                self.sleep(self.gap_s * (3 + 7 * k))  # 9 s, then 30 s
+                status, headers, body = self._send("GET", url, {"Authorization": f"Bearer {token}"})
             if status == 200:
                 return body
             if status == 401 and attempt == 0:
@@ -193,7 +200,9 @@ class Client:
                 retry = headers.get("Retry-After") or headers.get("retry-after")
                 hint = f" (retry after {retry} s)" if retry else ""
                 raise GarminError(
-                    f"Garmin asked to slow down, {_message(status, body)}{hint}", status, True
+                    f"Garmin asked to slow down, {_message(status, body)}{hint} ({path})",
+                    status,
+                    True,
                 )
             raise GarminError(_message(status, body), status)
         raise GarminError("Garmin refused access")  # pragma: no cover

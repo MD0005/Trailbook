@@ -43,8 +43,10 @@ class Script:
         self.bad_login = False
         self.stale_tokens = False  # the stored tokens are refused
         self.limit = False
+        self.numbers = False  # the profile, race predictions, gear ... are answered
         self.logins = 0
         self.requests: list[str] = []
+        self.urls: list[str] = []
 
 
 def make_lib(script: Script):
@@ -82,6 +84,27 @@ def make_lib(script: Script):
             if script.stale_tokens and self.auth.di_token in (None, "old"):
                 raise AuthError("Session expired")
             script.requests.append(url.rsplit("/", 1)[-1])
+            script.urls.append(url)
+            if script.numbers:
+                for key, answer in {
+                    "socialProfile": {"displayName": "abc", "profileId": 7, "fullName": "Secret"},
+                    "racepredictions": [
+                        {"calendarDate": "2026-07-09", "time5K": 1200, "time10K": 2500,
+                         "timeHalfMarathon": 5600, "timeMarathon": 12000, "userId": 7},
+                        {"calendarDate": "2026-07-10", "time5K": 0},
+                    ],
+                    "functionalThresholdPower": [{"from": "2026-07-01", "value": 250.0}],
+                    "lactateThresholdSpeed": [{"from": "2026-07-02", "value": 0.4}],
+                    "lactateThresholdHeartRate": [{"from": "2026-07-02", "value": 170.0}],
+                    "trainingstatus": {"mostRecentVO2Max": {}},
+                    "endurancescore": {"overallScore": 60},
+                    "filterGear": [{"uuid": "g1"}],
+                    "dailySummaryChart": [
+                        {"startGMT": "2026-07-10T08:00:00.0", "steps": 120},
+                    ],
+                }.items():  # fmt: skip
+                    if key in url:
+                        return answer
             if "dailySleepData" in url:
                 return {"dailySleepDTO": {"id": 1}, "sleepLevels": [{"activityLevel": 1}]}
             if "dailyStress" in url:
@@ -309,3 +332,88 @@ def test_api(tmp_path, monkeypatch):
     )
     assert cl.get("/api/garmin/alerts").json()["web"] == []
     assert cl.delete("/api/garmin-web/alice").json()["accounts"] == {}
+
+
+def test_the_persons_own_numbers_are_kept_once_a_run(conn, person):
+    script = Script()
+    script.numbers = True
+    lib = make_lib(script)
+    sign_in(conn, lib)
+    garminweb.run_due(conn, now=NOW, today=TODAY, lib=lib, gap=0)
+    kinds = {r[0] for r in conn.execute("SELECT DISTINCT kind FROM garmin_web_data")}
+    assert {"training_status", "endurance", "gear", "profile", "steps"} <= kinds
+    # of the profile only the two ids are kept, not the name
+    assert garminweb.record(conn, "alice", "profile", "2026-07-10") == {
+        "profileId": 7, "displayName": "abc",
+    }  # fmt: skip
+    assert garminweb.record(conn, "alice", "gear", "2026-07-10") == {"list": [{"uuid": "g1"}]}
+    # the histories Garmin keeps: a record a day, an empty prediction is left out
+    assert garminweb.record(conn, "alice", "race", "2026-07-09") == {
+        "time5K": 1200, "time10K": 2500, "timeHalfMarathon": 5600, "timeMarathon": 12000,
+    }  # fmt: skip
+    assert garminweb.record(conn, "alice", "race", "2026-07-10") is None
+    assert garminweb.record(conn, "alice", "ftp", "2026-07-01") == {"value": 250.0}
+    assert garminweb.record(conn, "alice", "lactate_speed", "2026-07-02") == {"value": 0.4}
+    assert garminweb.record(conn, "alice", "lactate_hr", "2026-07-02") == {"value": 170.0}
+
+
+def test_days_settled_before_the_steps_get_only_the_steps(conn, person):
+    script = Script()
+    script.numbers = True
+    lib = make_lib(script)
+    sign_in(conn, lib)
+    garminweb.run_due(conn, now=NOW, today=TODAY, lib=lib, gap=0)
+    first = len([u for u in script.urls if "dailySummaryChart" in u])
+    assert first == garminweb.RECENT + garminweb.DAYS_PER_RUN  # every day asked got its steps
+    # what an older install has: days settled, the steps never asked for
+    conn.execute("UPDATE garmin_web_days SET extra = 0")
+    conn.execute("DELETE FROM garmin_web_data WHERE kind = 'steps'")
+    script.requests.clear()
+    script.urls.clear()
+    garminweb.run_due(conn, now=NOW + timedelta(hours=25), today=TODAY, lib=lib, gap=0)
+    steps = len([u for u in script.urls if "dailySummaryChart" in u])
+    # the recent days and the next older ones with everything, a run's share of the settled ones
+    # with the steps alone
+    assert steps == garminweb.RECENT + garminweb.DAYS_PER_RUN + garminweb.EXTRA_PER_RUN
+    assert script.requests.count("dailySleepData") == garminweb.RECENT + garminweb.DAYS_PER_RUN
+
+
+def test_what_the_pages_read(conn, person):
+    # steps: the day's local time comes from the stress answer of the day (here one hour ahead)
+    assert garminweb._store(conn, "alice", "2026-07-05", "stress", {
+        "startTimestampGMT": "2026-07-04T23:00:00.0",
+        "startTimestampLocal": "2026-07-05T00:00:00.0",
+    })  # fmt: skip
+    chart = [
+        {"startGMT": "2026-07-04T23:00:00.0", "steps": 10},  # 00:00 local, the day's first quarter
+        {"startGMT": "2026-07-05T07:15:00.0", "steps": 90},  # 08:15
+        {"startGMT": "2026-07-05T07:30:00.0", "steps": 30},  # 08:30
+        {"startGMT": "2026-07-05T23:15:00.0", "steps": 5},  # 00:15 of the next day: not this one
+    ]
+    assert garminweb._store(conn, "alice", "2026-07-05", "steps", chart)
+    assert garminweb._store(conn, "alice", "2026-07-06", "steps", [
+        {"startGMT": "2026-07-06T07:15:00.0", "steps": 110},
+    ])  # fmt: skip
+    got = garminweb.steps_quarters(conn, "alice", "2026-07-01", "2026-07-31")
+    # an average day of two: 08:15 had 90 on the first (local, one hour ahead of UTC); the second
+    # has no stress answer, so its time stays UTC: 07:15 had 110
+    assert got["days"] == 2 and got["quarters"][0] == 5.0
+    assert got["quarters"][33] == 45.0 and got["quarters"][29] == 55.0
+    assert garminweb.steps_quarters(conn, "alice", "2026-07-01", "2026-07-31", ("2025",)) is None
+    assert garminweb.steps_quarters(conn, "alice", "2026-08-01", "2026-08-31") is None
+
+    # thresholds: a value a day Garmin gave, the pace's speed is kept tenfold
+    for day, kind, rec in (
+        ("2026-07-01", "ftp", {"value": 250.0}), ("2026-07-10", "ftp", {"value": 260.0}),
+        ("2026-07-02", "lactate_speed", {"value": 0.4}),
+        ("2026-07-03", "race", {"time5K": 1200, "time10K": 2500}),
+    ):  # fmt: skip
+        garminweb._store(conn, "alice", day, kind, rec)
+    found = garminweb.thresholds(conn, "alice")
+    assert found["ftp"] == {"2026-07-01": 250.0, "2026-07-10": 260.0}
+    assert (
+        found["lactate_speed"] == {"2026-07-02": 4.0}
+        and found["race"]["2026-07-03"]["time5K"] == 1200
+    )
+    days = ["2026-06-30", "2026-07-01", "2026-07-09", "2026-07-10", "2026-07-11"]
+    assert garminweb.fill_forward(days, found["ftp"]) == [None, 250.0, 250.0, 260.0, 260.0]

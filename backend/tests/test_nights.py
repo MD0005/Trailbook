@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 from starlette.testclient import TestClient
 
-from trailbook import garminsleep, nights
+from trailbook import garminsleep, garminweb, nights
 from trailbook.api import create_app
 
 OFFSET = 3600_000  # the watch is one hour ahead of UTC
@@ -83,7 +83,7 @@ def test_the_page_of_a_night(conn):
     assert page["curves"] == {
         # Body Battery reaches both ends of the night
         "hr": [[-1200, 60], [1800, 55]], "battery": [[-1800, 20], [-900, 20], [25200, 20]],
-        "hrv": [[0, 41]],
+        "hrv": [[0, 41]], "stages": [], "resp": [], "stress": [],
     }  # fmt: skip
     assert page["hrv"] == {"night": 40, "week": 38, "status": "BALANCED", "low": 33,
                            "from": 35, "to": 45}  # fmt: skip
@@ -112,3 +112,45 @@ def test_api(conn, tmp_path):
     assert cl.get("/api/wellbeing/sleep/2026-07-05?person=alice").json()["night"]["score"] == 80
     assert cl.get("/api/wellbeing/sleep/2026-07-06?person=alice").json() == {"night": None}
     assert cl.get("/api/wellbeing/sleep/nonsense?person=alice").status_code == 400
+
+
+def test_the_night_in_detail_from_the_sign_in(conn):
+    conn.execute("INSERT INTO persons (id, label) VALUES ('alice', 'Alice')")
+    _store(conn, "2026-07-05", "sleep", _sleep("2026-07-05"))
+    assert nights.detail(conn, "alice", "2026-07-05")["curves"]["stages"] == []
+    web = {
+        "dailySleepDTO": {
+            "sleepStartTimestampGMT": _ms("2026-07-04T22:30:00"),
+            "sleepStartTimestampLocal": _ms("2026-07-04T23:30:00"),
+        },
+        "sleepLevels": [
+            {
+                "startGMT": "2026-07-04T22:30:00.0",
+                "endGMT": "2026-07-04T22:40:00.0",
+                "activityLevel": 1.0,
+            },
+            {
+                "startGMT": "2026-07-04T22:40:00.0",
+                "endGMT": "2026-07-04T23:10:00.0",
+                "activityLevel": 0.0,
+            },
+            {
+                "startGMT": "2026-07-04T23:10:00.0",
+                "endGMT": "2026-07-04T23:20:00.0",
+                "activityLevel": -1.0,
+            },
+        ],
+        "wellnessEpochRespirationDataDTOList": [
+            {"startTimeGMT": _ms("2026-07-04T23:00:00"), "respirationValue": 14.0},
+            {"startTimeGMT": _ms("2026-07-04T23:02:00"), "respirationValue": 0.0},
+        ],
+        "sleepStress": [
+            {"startGMT": _ms("2026-07-04T23:00:00"), "value": 25},
+            {"startGMT": _ms("2026-07-04T23:03:00"), "value": -1},
+        ],
+    }
+    assert garminweb._store(conn, "alice", "2026-07-05", "sleep", web)
+    curves = nights.detail(conn, "alice", "2026-07-05")["curves"]
+    # local seconds from the midnight of the waking day; an unmeasured stretch is left out
+    assert curves["stages"] == [[-1800, -1200, 1], [-1200, 600, 0]]
+    assert curves["resp"] == [[0, 14.0]] and curves["stress"] == [[0, 25]]

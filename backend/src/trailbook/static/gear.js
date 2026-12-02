@@ -300,7 +300,7 @@ function gearSpans(rows, days, tips) {
   // with several: the list of that day)
   const uses = (d) => {
     const byDay = new Map();
-    for (const [day, id] of d.uses || []) byDay.set(day, [...(byDay.get(day) || []), id]);
+    for (const [day, id] of d.use_marks || []) byDay.set(day, [...(byDay.get(day) || []), id]);
     return [...byDay].map(([day, ids]) => {
       const href = ids.length === 1 ? `#/activity/${ids[0]}` : "#/activities?" + new URLSearchParams({ from: day, to: day, device: d.key });
       const tip = `${gearDate(day)}\n${ids.length === 1 ? "Open the activity" : `${gearCount(ids.length)}: show them`}`;

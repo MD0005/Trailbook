@@ -234,7 +234,6 @@ def test_upload_zip_for_person(tmp_path):
     db_path = tmp_path / "data" / "t.db"
     c = db.connect(db_path)
     c.execute("INSERT INTO persons (id, label) VALUES ('alice', 'Alice')")
-    db.set_setting(c, "data_source", "upload")
     c.close()
     client = TestClient(create_app(db_path))
 
@@ -268,8 +267,7 @@ def test_upload_zip_for_person(tmp_path):
     assert {f["status"] for f in files} == {"skipped"}
     assert {f["person_id"] for f in files} == {"alice"}
     assert all(f["rel_path"].startswith("@uploads/alice/") for f in files)
-    # Settings: data source validation; no scheduled scans unless the folder is the source.
-    assert client.put("/api/settings", json={"data_source": "nope"}).status_code == 400
+    # No scheduled runs without a watched folder or a Garmin account.
     assert client.get("/api/settings").json()["next_scan_at"] is None
 
 

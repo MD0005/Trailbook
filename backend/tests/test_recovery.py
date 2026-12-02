@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 from starlette.testclient import TestClient
 
-from trailbook import garminsleep, recovery
+from trailbook import garminsleep, garminweb, recovery
 from trailbook.api import create_app
 
 
@@ -117,3 +117,28 @@ def test_api(conn, tmp_path):
     assert [d["day"] for d in years["days"]] == ["2025-01-05"]
     empty = cl.get("/api/wellbeing/recovery?person=alice&from=2030-01-01&to=2030-02-01").json()
     assert empty["days"] == [] and empty["hours"] == {}
+
+
+def test_stress_by_hour_and_readiness_from_the_sign_in(conn):
+    conn.execute("INSERT INTO persons (id, label) VALUES ('alice', 'Alice')")
+    midnight = _ms("2026-07-04T23:00:00")  # the watch's midnight in UTC
+    assert garminweb._store(conn, "alice", "2026-07-05", "stress", {
+        "startTimestampGMT": "2026-07-04T23:00:00.0",
+        "startTimestampLocal": "2026-07-05T00:00:00.0",
+        "stressValuesArray": [
+            [midnight + 5 * 60_000, 20], [midnight + 20 * 60_000, 40], [midnight + 30 * 60_000, -1],
+            [midnight + 9 * 3_600_000, 60], [midnight + 9 * 3_600_000 + 60_000, -2],
+        ],
+    })  # fmt: skip
+    got = recovery.hours(conn, "alice", "2026-07-01", "2026-07-31")["2026-07-05"]["st"]
+    assert (got[0], got[9], got[1]) == (30, 60, None)  # the unmeasured -1 / -2 are not averaged
+    assert garminweb._store(conn, "alice", "2026-07-05", "readiness", {"list": [
+        {"inputContext": "AFTER_POST_EXERCISE_RESET", "score": 55, "level": "MODERATE",
+         "recoveryTime": 1338, "timestamp": "2026-07-05T18:00:00"},
+        {"inputContext": "AFTER_WAKEUP_RESET", "score": 72, "level": "HIGH", "recoveryTime": 60,
+         "timestamp": "2026-07-05T05:00:00", "sleepScoreFactorPercent": 80},
+    ]})  # fmt: skip
+    (day,) = recovery.days(conn, "alice", "2026-07-01", "2026-07-31")
+    # the morning score, the recovery time of the last entry of the day (minutes → hours)
+    assert (day["ready"], day["ready_level"], day["recovery_h"]) == (72, "HIGH", 22.3)
+    assert day["ready_parts"]["sleep"] == 80 and day["ready_parts"]["hrv"] is None

@@ -288,6 +288,21 @@ equally); hovering one marks its point. A pinned value shows every series of the
 `chartGroup` options used here: `kind: "date"`, `lines`, `tags`, `zones`, `invert`,
 `yMin` / `yMax`, `ySplits`, `height`, `hidden` + `api.show(key, on)`.
 
+## Fitness › FTP, Lactate threshold, Race predictions
+
+With the Garmin Connect sign-in (Settings › Data sources), three more sections of the one chart
+group of the page (toggled in the header like Fitness, Form and VO2 max, at the bottom, each
+standing until Garmin's next value). Only the sections that have data.
+
+- **Cycling FTP** (259 px): a line in watts; pills FTP and Max FTP, Change over the period.
+- **Lactate threshold** (259 px): the running pace (faster is higher) with the heart rate at the
+  threshold on the right axis; pills Pace, Fastest, Heart rate, Change.
+- **Race predictions** (296 px, last): Garmin's predicted time for 5 km, 10 km, a half marathon or a
+  marathon, chosen with four buttons at the right of the card header; faster is higher, so a line
+  going up is progress; a dashed trend line (the fit of the weight trend); pills Predicted, Best,
+  Progress. Garmin keeps a prediction for every day, so the whole period is filled from the first
+  download.
+
 ## Wellbeing › Movement
 
 - **Dots** (steps, floors): an SVG grid in the same card: the plot framed in `--chart-frame`, a dashed
@@ -307,6 +322,10 @@ equally); hovering one marks its point. A pinned value shows every series of the
   rest. The flag under the x axis names the period (`xExact`: "Week 12 2026", "March 2026").
 - A click on a stat keeps its marking until it is clicked again (every chart, `pinned`).
 - Intensity minutes carry the activity icons under the x axis as Fitness does, but one per column (`marksPerX`: the type done most often that week or month, smaller, with the count); hovering one marks its column (the others fade), a click lists its activities. Icons never touch: columns under 22 px drop the count and the icon shrinks (to 10 px); under 14 px they are dots (columns under 9 px apart share one), and hovering a dot opens the list.
+- **Steps by time of day** (with the Garmin Connect sign-in; the first card of the tab, above Steps a
+  day): one narrow row, a cell per quarter of an hour, the steps of an average day of the period in
+  the colour of the steps (deeper = more), the chart close under the title, on the edges of the
+  charts below; one chip, Busiest (hover shows its cell alone). Times are the watch's local time.
 - All charts of the tab are linked by period (a day → its week or month).
 
 ## Sleep
@@ -350,6 +369,16 @@ equally); hovering one marks its point. A pinned value shows every series of the
   carried between them. Pills of values on the curve top down by value (`slLevels`), shares last.
   A chart whose curve Garmin no longer has (older nights) is not shown, not even as an empty card: its card moves to one row with the other cards that have no chart, side by side. The Body Battery card's values hover the chart's pills. Body Battery gets a point at the first
   and last minute of the night, between the readings on both sides.
+- **With the Garmin Connect sign-in** (Settings › Data sources) the night page also has: **Sleep
+  stages** as the first chart (a column a minute as high as the depth: deep lowest, then light,
+  REM, awake on top, in the stage colours; chips Awake, REM, Light, Deep with their time, pointing at
+  one marks its columns) and **Stress** between the heart rate and the HRV (a line over the night
+  in the colour of Garmin's band, rest, low, medium, high, on those bands; chips Max, Avg, Min). The
+  Stress card then stands left of its chart, like the others, so it is as long as they are (it is
+  no longer among the tiles). The **Respiration** card is two tiles wide: the comparison with the
+  other nights (the night average centred over it) and the night's breathing side by side; the
+  breathing disruptions shrink to a line under both.
+  Without the data these are left out and the cards are as before.
 - **Night card grid** (`slArrange`, 24 columns, no empty place): score 6, time 6, need 4,
   bedtime 8; stages 12, stress, respiration, Pulse Ox 4 each. Without one of the last three the
   stages take 16 − 4 × the cards left and bedtime spans both rows; a missing card of the first
@@ -399,6 +428,17 @@ agree.
   level on top (pointing at one shows it alone), Avg
   stress, Most stressful day, Calmest day, Stressful weekday, Calmest weekday (the chart shows that
   weekday alone while pointed at).
+- **Stress layer** of the day by hour (*Show*: Stress | Body Battery | Heart rate; only the layers
+  that have data are offered; every visit opens on Stress, else on Body Battery): the average stress
+  of each hour (0-100, only what the watch measured), in the stress orange, between the 3rd and the
+  97th percentile. Chips: Most stressful hour and Calmest hour (awake hours), Heaviest hours (the
+  awake cells in the top quarter: marks single cells). Needs the Garmin Connect sign-in.
+- **Training readiness** (260 px, last): a dot a day in the colour of Garmin's level (Prime from 95,
+  High 75, Moderate 50, Low 25, Poor) on the faint bands of the levels, named in their corners; the
+  tooltip names what it is made of. Chips, top down: Highest, Avg, Lowest, then Low days (marks
+  them) and Recovery time (the last day with one). Needs the sign-in.
+- **Additional series** and the layer of the day by hour: not kept; every visit starts without the
+  series.
 - **Linking**: a column or row pointed at marks the same days on every chart (the rest fades); a
   pill marks its day, hour or part; a click keeps it. A click on a column opens its night.
 

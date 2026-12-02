@@ -16,9 +16,15 @@ const RC_HEART = "#e5737a";
 // the four levels of stress in Garmin's bands (the same colours as the stress gauge of a night)
 const RC_STRESS = [["rest", "Rest", SL_STRESS_ZONES[0][2]], ["low", "Low", SL_STRESS_ZONES[1][2]],
   ["medium", "Medium", SL_STRESS_ZONES[2][2]], ["high", "High", SL_STRESS_ZONES[3][2]]]; // bottom to top
-const RC_KEYS = ["hrv", "hrv_week", "hrv_low", "hrv_from", "hrv_to", "resting_hr", "bb_low", "bb_high", "bb_charged",
+const RC_KEYS = ["ready", "recovery_h", "hrv", "hrv_week", "hrv_low", "hrv_from", "hrv_to", "resting_hr", "bb_low", "bb_high", "bb_charged",
   "bb_drained", "stress", "stress_max", "rest_s", "low_s", "medium_s", "high_s"];
-const RC_LAYERS = [["bb", "Body Battery"], ["hr", "Heart rate"]];
+// the layers of the day by hour: stress (the optional Garmin sign-in) comes first when there is any
+const RC_LAYERS = [["st", "Stress"], ["bb", "Body Battery"], ["hr", "Heart rate"]];
+const rcLayers = (data) => RC_LAYERS.filter(([k]) => Object.values(data.hours).some((h) => h[k]));
+const RC_READY = [ // Garmin's levels of training readiness: from, name, colour
+  [95, "Prime", "#4ca8a0"], [75, "High", "#7cc08a"], [50, "Moderate", "#f2cf6b"], [25, "Low", "#f0a43a"], [0, "Poor", "#e5575f"],
+];
+const rcReady = (v) => RC_READY.find(([from]) => v >= from) || RC_READY[RC_READY.length - 1];
 
 // where an HRV value stands against Garmin's baseline: ok (balanced), off, low
 const rcState = (v, low, from, to) => (v == null ? null : low != null && v < low ? "low" : (from != null && v < from) || (to != null && v > to) ? "off" : "ok");
@@ -323,9 +329,9 @@ function rcPick(items, anchor, head) {
 }
 
 function rcHeatmapChart(card, ctx) {
-  const { data, page, geo } = ctx, layer = TAB.rcLayer === "hr" ? "hr" : "bb";
-  const word = layer === "bb" ? "Body Battery" : "Heart rate", unit = layer === "bb" ? "" : " bpm";
-  const color = layer === "bb" ? BB_COLOR : RC_HEART;
+  const { data, page, geo, layer } = ctx;
+  const word = RC_LAYERS.find(([k]) => k === layer)[1], unit = layer === "hr" ? " bpm" : "";
+  const color = { st: cssVar("--m-stress") || "#ea7a0c", bb: BB_COLOR, hr: RC_HEART }[layer];
   const cols = [...page.cols].reverse(), n = cols.length, T = 4, B = 34;
   const stored = TAB.rcHm?.rows === n && TAB.rcHm?.layer === layer ? TAB.rcHm.h : null;
   const min = T + B + n * 6, max = T + B + n * 44;
@@ -369,7 +375,7 @@ function rcHeatmapChart(card, ctx) {
     startsIn(cols[r], h).forEach((x) => out.push(rcActItem(x)));
     return [...new Map(out.map((i) => [i.key, i])).values()];
   };
-  // colour of a value: Body Battery on 0–100, heart rate between the 3rd and the 97th percentile
+  // colour of a value: Body Battery on 0–100, the others between the 3rd and the 97th percentile
   const all = cell.flat().filter((v) => v != null).sort((a, b) => a - b);
   const lo = layer === "bb" ? 0 : all[Math.floor(all.length * 0.03)] ?? 0, hi = layer === "bb" ? 100 : all[Math.ceil(all.length * 0.97) - 1] ?? 1;
   const shade = (v) => (0.1 + 0.9 * Math.max(0, Math.min(1, (v - lo) / Math.max(1, hi - lo)))).toFixed(2);
@@ -383,21 +389,21 @@ function rcHeatmapChart(card, ctx) {
       const notes = its.map((i) => i.note), lines = [`${c.label}, ${rcHour(h)} – ${rcHour(h + 1)}`, v != null && `${word} ${num(v)}${unit}${page.step > 1 ? " on average" : ""}`, ...notes, its.length && `Click to ${its.length > 1 ? "choose" : "open"}`];
       rect.push(`<rect class="rc-cell${its.length ? " go" : ""}" data-r="${r}" data-h="${h}" x="${(SL_L + h * cw).toFixed(1)}" y="${y.toFixed(1)}" width="${(cw - 0.6).toFixed(1)}" height="${Math.max(1, rowH - 0.6).toFixed(1)}" rx="1.5" fill="${v == null ? "transparent" : muteDark(color)}" fill-opacity="${v == null ? 1 : shade(v)}" data-tip="${esc(lines.filter(Boolean).join("\n"))}"/>`);
     }
-    // two lanes in the row, so they never touch: the activities above, the sleep below
-    const lane = Math.max(2.5, Math.min(4.5, rowH * 0.17)), gap = 1.6;
+    // the sleep and the activities sit on the bottom edge of the row
+    const lane = Math.max(1.6, Math.min(3, rowH * 0.11)), gap = 1.2;
     for (const e of events[r]) {
       const x = SL_L + (e.a / 86400) * geo.pw, w = Math.max(3, ((e.b - e.a) / 86400) * geo.pw);
-      rect.push(`<rect class="rc-event ${e.kind}" x="${x.toFixed(1)}" y="${(e.kind === "sleep" ? y + rowH - lane - gap : y + gap).toFixed(1)}" width="${w.toFixed(1)}" height="${lane.toFixed(1)}" rx="${(lane / 2).toFixed(1)}"/>`);
+      rect.push(`<rect class="rc-event ${e.kind}" x="${x.toFixed(1)}" y="${(y + rowH - lane - gap).toFixed(1)}" width="${w.toFixed(1)}" height="${lane.toFixed(1)}" rx="${(lane / 2).toFixed(1)}"/>`);
     }
-    for (let h = 0; h < 24; h++) if (startsIn(c, h).length) rect.push(`<circle class="rc-dot" cx="${(SL_L + (h + 0.5) * cw).toFixed(1)}" cy="${(y + gap + lane / 2).toFixed(1)}" r="${(lane * 0.62).toFixed(1)}"/>`);
+    for (let h = 0; h < 24; h++) if (startsIn(c, h).length) rect.push(`<circle class="rc-dot" cx="${(SL_L + (h + 0.5) * cw).toFixed(1)}" cy="${(y + rowH - lane / 2 - gap).toFixed(1)}" r="${(lane * 0.62).toFixed(1)}"/>`);
     body.push(`<g class="sl-col rc-row" data-from="${c.from}" data-to="${c.to}">${rect.join("")}${r % every === 0 ? `<text class="wb-lab" x="${SL_L - 6}" y="${(y + rowH / 2).toFixed(1)}" text-anchor="end" dominant-baseline="central">${label(c)}</text>` : ""}</g>`);
   });
   body.push(`<rect class="wb-frame" x="${SL_L}" y="${T}" width="${geo.pw}" height="${H - T - B}"/>`);
   for (let h = 0; h < 24; h += 3) body.push(`<line class="wb-frame" x1="${SL_L + h * cw}" x2="${SL_L + h * cw}" y1="${H - B}" y2="${H - B + 3}"/><text class="wb-tick sl-time" x="${SL_L + h * cw}" y="${H - B + 14}" text-anchor="middle">${rcHour(h)}</text>`);
   body.push(`<text class="wb-xtitle" x="${SL_L + geo.pw / 2}" y="${H - 4}" text-anchor="middle">Time of day</text>`);
   card.querySelector(".sl-plot").innerHTML = `<svg class="wb-svg sl-svg rc-hm" width="${geo.width}" height="${H}" viewBox="0 0 ${geo.width} ${H}">${body.join("")}</svg>`;
-  card.querySelector("[data-rc-legend]").innerHTML = `<span>${layer === "bb" ? "0" : num(lo)}</span><i style="background:linear-gradient(90deg,color-mix(in srgb,${color} 10%,transparent),${color})"></i><span>${layer === "bb" ? "100" : `${num(hi)} bpm`}</span>
-    <span class="rc-hint">Click a cell under a bar to open it${page.step > 1 ? "; rows are averages, a dot: an activity started" : ""}.</span>`;
+  card.querySelector("[data-rc-legend]").innerHTML = `<span>${layer === "bb" ? "0" : num(lo)}</span><i style="background:linear-gradient(90deg,color-mix(in srgb,${color} 10%,transparent),${color})"></i><span>${layer === "bb" ? "100" : `${num(hi)}${unit}`}</span>
+    ${page.step > 1 ? `<span class="rc-hint">Rows are averages, a dot: an activity started.</span>` : ""}`;
   const svg = card.querySelector(".rc-hm");
   // cells marked, the others faded: a whole hour, or single cells (a row's hour)
   const markCells = (test) => {
@@ -437,6 +443,17 @@ function rcHeatmapChart(card, ctx) {
     if (low >= 0) pills.push(pill("low", "Emptiest hour", low, num(A[low]), `The hour with the least Body Battery on average (${num(A[low])})`, A[low]));
     if (drain >= 0) pills.push({ ...pill("drain", "Biggest drain", drain, `−${num(drop)}`, `The hour in which the battery fell most while awake, against the hour before (−${num(drop, 1)})`), n: null });
     if (limit != null) pills.push({ key: "heavy", label: "Heaviest hours", value: `−${num(limit)} or more`, color, tip: `The most draining hours: the top quarter of all falls of Body Battery from the hour before while awake (${num(limit, 1)} points or more). Point at it to mark those cells.`, on: () => markCells(heavy) });
+  } else if (layer === "st") {
+    const peak = best(W, (v, b) => v > b), calm = best(W, (v, b) => v < b);
+    // the heaviest cells: awake hours of a row whose stress is in the top quarter of all of them
+    const awakeCells = [];
+    cell.forEach((row, r) => row.forEach((v, h) => { if (v != null && !sleeping(r, h)) awakeCells.push(v); }));
+    awakeCells.sort((a, b) => a - b);
+    const limit = awakeCells.length >= 8 ? awakeCells[Math.floor(awakeCells.length * 0.75)] : null;
+    const heavy = (r, h) => cell[r][h] != null && !sleeping(r, h) && cell[r][h] >= limit;
+    if (peak >= 0) pills.push(pill("peak", "Most stressful hour", peak, num(W[peak]), `The awake hour with the highest stress on average (${num(W[peak])})`, W[peak]));
+    if (calm >= 0 && calm !== peak) pills.push(pill("calm", "Calmest hour", calm, num(W[calm]), `The awake hour with the lowest stress on average (${num(W[calm])})`, W[calm]));
+    if (limit != null) pills.push({ key: "heavy", label: "Heaviest hours", value: `${num(limit)} or more`, color, tip: `The most stressful hours: the top quarter of all awake hours of the rows (a stress level of ${num(limit, 1)} or more). Point at it to mark those cells.`, on: () => markCells(heavy) });
   } else {
     const peak = best(W, (v, b) => v > b), calm = best(W, (v, b) => v < b);
     if (peak >= 0) pills.push(pill("peak", "Peak hour", peak, num(W[peak]), `The awake hour with the highest heart rate on average (${num(W[peak])} bpm)`, W[peak]));
@@ -447,8 +464,8 @@ function rcHeatmapChart(card, ctx) {
   if (slept.length) pills.push({ key: "sleep", label: "Sleep", value: slDur(wbAvg(slept, (x) => x.sleep)), color: cssVar("--m-sleep") || "#ca8a04", tip: `The gold bars: Garmin's sleep window of each night (on weeks and months the average), the average sleep of ${num(slept.length)} nights is on the chip. Point at it to see them alone; click a cell under one to open the night.`, on: () => markLane("sleep") });
   if (done.length) pills.push({ key: "act", label: "Activities", value: num(done.length), ink: true, color: "var(--fg)", tip: `The dark bars: the ${num(done.length)} activities of the period (on weeks and months a dot where one started). Point at it to see them alone; click a cell under one to open it.`, on: () => markLane("act") });
   rcPills(card, pills, ctx);
-  rcTitle(card, layer === "bb" ? DAY_CONTENT.body_battery[2]() : metricIcon("heart_rate", 18), `${word} by hour${rcBy(ctx)}`,
-    `${layer === "bb" ? "Garmin's Body Battery (0–100)" : "Heart rate"}, the average of each hour of the day; the deeper the colour, the higher. Frames: the sleep and the activities; click one to open it. Blank: no reading (Garmin keeps these curves for the last months only).`);
+  rcTitle(card, { st: DAY_CONTENT.stress[2](), bb: DAY_CONTENT.body_battery[2](), hr: metricIcon("heart_rate", 18) }[layer], `${word} by hour${rcBy(ctx)}`,
+    `${{ st: "Garmin's stress level (0–100, lower is calmer; only what the watch measured)", bb: "Garmin's Body Battery (0–100)", hr: "Heart rate" }[layer]}, the average of each hour of the day; the deeper the colour, the higher. Frames: the sleep and the activities; click one to open it. Blank: no reading (Garmin keeps these curves for the last months only).`);
 }
 
 function rcActItem(a) {
@@ -458,15 +475,58 @@ function rcActItem(a) {
     note: `${a.name || typeLabel(a.type)} ${rcClock(a.start)} – ${rcClock(to)}${a.distance_m >= 50 ? ` · ${km(a.distance_m)}` : ""}` };
 }
 
+// ---- training readiness -----------------------------------------------------------------
+// Garmin's score (0–100) of each day, a dot in the colour of its level on the level bands; what
+// it is made of is in the tooltip. Weeks and months: the average. Needs the optional sign-in.
+
+const RC_READY_PARTS = [["sleep", "Sleep"], ["hrv", "HRV"], ["stress", "Stress"], ["load", "Load"], ["recovery", "Recovery time"], ["history", "Sleep history"]];
+
+function rcReadinessChart(card, ctx) {
+  const { page, geo, data } = ctx, H = ctx.heights.ready, T = 8, B = 34, ph = H - T - B, cols = page.cols;
+  const s = { Y: (v) => T + ph - (v / 100) * ph, ticks: [0, 25, 50, 75, 100] }, body = [rcGrid(ctx, s)];
+  // the bands of the levels, each named in its corner
+  RC_READY.forEach(([from, name, color], i) => {
+    const top = i ? RC_READY[i - 1][0] : 100;
+    body.push(`<rect x="${SL_L}" y="${s.Y(top)}" width="${geo.pw}" height="${s.Y(from) - s.Y(top)}" fill="${color}" fill-opacity=".1" pointer-events="none"/>`
+      + (top - from >= 12 ? `<text class="wb-lab" x="${SL_L + geo.pw - 5}" y="${s.Y(top) + 11}" text-anchor="end" style="fill:${color}">${name}</text>` : ""));
+  });
+  const r = rcDotR(ctx, 5);
+  const tip = (c) => {
+    const day = c.days === 1 && c.rows[0], parts = day?.ready_parts;
+    return rcTip(c, [c.ready != null && `Readiness ${num(c.ready)} · ${rcReady(c.ready)[1]}`, c.recovery_h != null && `Recovery time ${num(c.recovery_h, 1)} h`,
+      parts && RC_READY_PARTS.filter(([k]) => parts[k] != null).map(([k, label]) => `${label} ${num(parts[k])} %`).join(" · ")]);
+  };
+  for (const c of cols) {
+    body.push(rcCol(ctx, c, T, ph, c.ready != null ? tip(c) : "", (mid) => (c.ready == null ? ""
+      : `<circle cx="${mid.toFixed(1)}" cy="${s.Y(c.ready).toFixed(1)}" r="${r.toFixed(1)}" fill="${muteDark(rcReady(c.ready)[2])}" data-tip="${esc(tip(c))}"/>`)));
+  }
+  const line = cols.filter((c) => c.ready != null).map((c) => `${rcMid(ctx, c).toFixed(1)},${s.Y(c.ready).toFixed(1)}`);
+  if (line.length > 1) body.push(`<polyline class="rc-line" style="opacity:.35" points="${line.join(" ")}"/>`);
+  card.querySelector(".sl-plot").innerHTML = rcSvg(ctx, H, T, ph, "Training readiness", body);
+  rcTitle(card, WB_TABS.find(([k]) => k === "recovery")[2](), `Training readiness${rcBy(ctx)}`,
+    "Garmin's score (0–100) of how ready you are to train, taken in the morning: Prime from 95, High from 75, Moderate from 50, Low from 25, below it Poor. It weighs your sleep, HRV, stress, load and recovery time (the tooltip). Weeks and months: the average. Needs the Garmin Connect sign-in (Settings › Data sources).");
+  const rows = data.days.filter((d) => d.ready != null), hi = rcHigh(rows, "ready"), lo = rcLow(rows, "ready"), avg = wbAvg(rows, (d) => d.ready);
+  const low = rows.filter((d) => d.ready < 50), last = rows.findLast((d) => d.recovery_h != null);
+  rcPills(card, [
+    { key: "max", n: hi.ready, label: "Highest", value: num(hi.ready), color: rcReady(hi.ready)[2], tip: `Highest: ${num(hi.ready)}, ${wbDayLabel(hi.day)}`, on: () => ctx.mark([rcDay(hi)]) },
+    { key: "avg", n: avg, label: "Avg", value: num(avg), color: rcReady(avg)[2], tip: `Average readiness of ${num(rows.length)} days`, on: (svg) => slLine(svg, s.Y(avg)) },
+    { key: "min", n: lo.ready, label: "Lowest", value: num(lo.ready), color: rcReady(lo.ready)[2], tip: `Lowest: ${num(lo.ready)}, ${wbDayLabel(lo.day)}`, on: () => ctx.mark([rcDay(lo)]) },
+    ...(low.length ? [{ key: "low", label: "Low days", value: `${num(low.length)} of ${num(rows.length)}`, color: RC_READY[3][2], tip: "Days with a readiness under 50 (Low or Poor). Point at it to mark them.", on: () => ctx.mark(low.map(rcDay)) }] : []),
+    ...(last ? [{ key: "recovery", label: "Recovery time", value: `${num(last.recovery_h, 1)} h`, color: RC_READY[2][2], tip: `Garmin's recovery time at the end of ${wbDayLabel(last.day)} (assumed minutes in its answer, shown in hours)`, on: () => ctx.mark([rcDay(last)]) }] : []),
+  ], ctx);
+}
+
 // ---- the page ---------------------------------------------------------------------------
 
 function recoveryPage(box, data, redraw) {
   const has = {
     hrv: data.days.some((d) => d.hrv != null), rhr: data.days.some((d) => d.resting_hr != null),
     bb: data.days.some((d) => d.bb_high != null && d.bb_low != null), stress: data.days.some((d) => d.stress != null),
-    hm: Object.keys(data.hours).length > 0,
+    hm: rcLayers(data).length > 0, ready: data.days.some((d) => d.ready != null),
   };
-  const order = ["hrv", "rhr", "bb", "hm", "stress"].filter((k) => has[k]);
+  const order = ["hrv", "rhr", "bb", "hm", "stress", "ready"].filter((k) => has[k]);
+  // every visit opens on Stress, or on Body Battery without it; a choice lasts while on the page
+  const layers = rcLayers(data), layer = layers.some(([k]) => k === TAB.rcLayer) ? TAB.rcLayer : layers[0]?.[0];
   if (!order.length) {
     box.innerHTML = `<div class="card">${hint(data.first ? "No stress or recovery data in this period." : "No stress or recovery data yet: it comes from Garmin Connect (Settings › Data sources).")}</div>`;
     return;
@@ -474,9 +534,9 @@ function recoveryPage(box, data, redraw) {
   TAB.rcExtra ??= { hrv: "", rhr: "" };
   const extra = { hrv: Boolean(data.fitness?.length) && TAB.rcExtra.hrv === "load", rhr: Boolean(data.fitness?.length) && TAB.rcExtra.rhr === "load" };
   const R = extra.hrv || extra.rhr ? RC_AXIS : RC_PAD;
-  const heights = { hrv: 260, rhr: 220, bb: 240, stress: 340, ...TAB.rcHeights };
+  const heights = { hrv: 260, rhr: 220, bb: 240, stress: 340, ready: 260, ...TAB.rcHeights };
   const head = { hrv: data.fitness?.length ? rcExtraBadge("hrv", extra.hrv) : "", rhr: data.fitness?.length ? rcExtraBadge("rhr", extra.rhr) : "",
-    hm: `<div class="badges">${badgeHtml("rc-layer", "Show", RC_LAYERS.find(([k]) => k === (TAB.rcLayer === "hr" ? "hr" : "bb"))[1], { panel: `<div class="opt-panel">${pickList("rc-layer", RC_LAYERS, TAB.rcLayer === "hr" ? "hr" : "bb")}</div>`, right: true })}</div>` };
+    hm: layers.length ? `<div class="badges">${badgeHtml("rc-layer", "Show", RC_LAYERS.find(([k]) => k === layer)[1], { panel: `<div class="opt-panel">${pickList("rc-layer", layers, layer)}</div>`, right: true })}</div>` : "" };
   box.innerHTML = order.map((k) => `<div class="card sl-card" data-rc="${k}">
     <div class="card-head"><h3 class="chart-title" data-sl-title></h3><span class="spacer"></span>${head[k] || ""}</div>
     <div class="chart-row" style="--side-w:${SL_SIDE}px"><div class="sl-plot"></div><div class="chart-stats"></div></div>
@@ -490,7 +550,7 @@ function recoveryPage(box, data, redraw) {
   box.querySelectorAll('[data-pick="rc-layer"]').forEach((b) => b.onclick = () => { TAB.rcLayer = b.dataset.value; document.onclick?.(); redraw(); });
   // one marking for every chart: the days of what is pointed at (ranges of days), else of a clicked pill
   let pinned = null, drawn = null;
-  const ctx = { data, extra, heights, resets: [] };
+  const ctx = { data, extra, heights, layer, resets: [] };
   ctx.mark = (ranges) => {
     box.querySelectorAll(".sl-svg").forEach((svg) => {
       svg.classList.toggle("marking", !!ranges);
@@ -509,7 +569,7 @@ function recoveryPage(box, data, redraw) {
     pinned?.el.classList.add("pinned");
     ctx.rest();
   };
-  const charts = { hrv: rcHrvChart, rhr: rcRestingChart, bb: rcBatteryChart, hm: rcHeatmapChart, stress: rcStressChart };
+  const charts = { hrv: rcHrvChart, rhr: rcRestingChart, bb: rcBatteryChart, hm: rcHeatmapChart, stress: rcStressChart, ready: rcReadinessChart };
   const paint = () => {
     const width = card(order[0]).querySelector(".sl-plot").clientWidth;
     if (!width || width === drawn) return;
@@ -527,7 +587,7 @@ function recoveryPage(box, data, redraw) {
   const ro = new ResizeObserver(() => { if (!box.isConnected || !card(order[0])?.isConnected) { ro.disconnect(); return; } paint(); });
   ro.observe(box);
   for (const k of order) {
-    if (k === "hm") cardResize(card(k), () => ctx.hm?.h || 300, (h) => { TAB.rcHm = { rows: ctx.hm.rows, layer: TAB.rcLayer === "hr" ? "hr" : "bb", h: Math.max(ctx.hm.min, Math.min(ctx.hm.max, h)) }; drawn = null; paint(); }, 60, 2000);
+    if (k === "hm") cardResize(card(k), () => ctx.hm?.h || 300, (h) => { TAB.rcHm = { rows: ctx.hm.rows, layer: ctx.layer, h: Math.max(ctx.hm.min, Math.min(ctx.hm.max, h)) }; drawn = null; paint(); }, 60, 2000);
     else cardResize(card(k), () => heights[k], (h) => { heights[k] = h; TAB.rcHeights = heights; drawn = null; paint(); }, 180, 640);
     const plot = card(k).querySelector(".sl-plot");
     let over = false; // a column or row is marked by the pointer

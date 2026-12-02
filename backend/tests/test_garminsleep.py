@@ -20,6 +20,7 @@ class FakeSleep:
         self.asked: list[tuple[str, str]] = []  # (what, day or "from..to")
         self.empty: set[str] = set()
         self.status: dict[str, int] = {}  # what -> HTTP status instead of an answer
+        self.fail: set[tuple[str, str]] = set()  # (what, day) that answer 504
         self.points = 3  # points of each curve
 
     def __call__(self, method, url, headers, timeout):
@@ -45,6 +46,8 @@ class FakeSleep:
                 what = "hrv" if path.startswith("/hrv-service/") else "spo2"
                 day = path.rsplit("/", 1)[1]
             self.asked.append((what, day))
+            if (what, day) in self.fail:
+                return 504, {}, b"error code: 504"
             body = None if day in self.empty else self.record(what, day)
         if what in self.status:
             return self.status[what], {}, b"no"
@@ -251,3 +254,38 @@ def test_server_errors_stop_the_run_and_missing_access_is_quiet(setup):
     fake.status = {"sleep": 401}
     with pytest.raises(garmin.AuthError):
         garminsleep.fetch(conn, client, "alice", today=TODAY)
+
+
+def test_a_server_error_leaves_that_day_for_later(setup):
+    conn, fake, client = setup
+    sick = (TODAY - timedelta(days=5)).isoformat()
+    fake.fail = {("hrv", sick)}
+    garminsleep.fetch(conn, client, "alice", today=TODAY)
+    # the others went through; this one has everything but the HRV and is not settled
+    assert _stored(conn, sick, "heart_rate") and _stored(conn, sick, "hrv") is None
+    assert _stored(conn, (TODAY - timedelta(days=6)).isoformat(), "hrv")
+    done = dict(conn.execute("SELECT day, done FROM garmin_sleep_days").fetchall())
+    assert done[sick] == 0 and done[(TODAY - timedelta(days=6)).isoformat()] == 1
+    # left alone for a while, then asked again
+    fake.fail.clear()
+    fake.asked.clear()
+    garminsleep.fetch(conn, client, "alice", today=TODAY)
+    assert sick not in _days(fake)
+    conn.execute("UPDATE garmin_sleep_days SET asked_at = '2000-01-01T00:00:00Z'")
+    garminsleep.fetch(conn, client, "alice", today=TODAY)
+    assert sick in _days(fake) and _stored(conn, sick, "hrv")
+
+
+def test_server_errors_keep_stopping_a_run(setup):
+    conn, fake, client = setup
+    fake.fail = {("hrv", (TODAY - timedelta(days=k)).isoformat()) for k in (3, 4, 5)}
+    with pytest.raises(garmin.GarminError) as err:
+        garminsleep.fetch(conn, client, "alice", today=TODAY)
+    assert err.value.stop_run and "server errors" in str(err.value)
+    # a window that cannot be read at all waits (its days are left alone for a while)
+    conn.execute("DELETE FROM garmin_sleep_days")
+    fake.fail.clear()
+    fake.status = {"sleep": 504}
+    assert garminsleep.fetch(conn, client, "alice", today=TODAY) == 0
+    waiting = conn.execute("SELECT COUNT(*), SUM(done) FROM garmin_sleep_days").fetchone()
+    assert tuple(waiting) == (17, 0)

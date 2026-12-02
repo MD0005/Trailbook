@@ -722,7 +722,11 @@ async function renderCalendarYear(params) {
 const ICON_FITNESS = svg(`<path d="M3 20h18"/><path d="M4 16l5-5 4 3 7-7"/><path d="M15 7h5v5"/>`);
 const ICON_FORM = svg(`<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-5"/><circle cx="12" cy="18" r="1"/>`);
 const ICON_VO2 = svg(`<path d="M12 4v7"/><path d="M12 11c-1.5 0-2.5 1-4 1.5S4 14 4 17.5 6 21 8 21s4-1.5 4-5"/><path d="M12 11c1.5 0 2.5 1 4 1.5s4 1.5 4 5-2 3.5-4 3.5-4-1.5-4-5"/>`);
-const FITNESS_SECTIONS = [["fitness", "Fitness", ICON_FITNESS], ["form", "Form", ICON_FORM], ["vo2max", "VO2 max", ICON_VO2]];
+const ICON_FTP = svg(`<path d="M13.5 2.5 5 13.5h6l-1 8 8.5-11h-6Z"/>`);
+const ICON_LT = svg(`<path d="M12 3s-6 6.5-6 11a6 6 0 0 0 12 0c0-4.5-6-11-6-11Z"/>`);
+const ICON_RACE = svg(`<path d="M5 21V4"/><path d="M5 4h12l-2.5 4 2.5 4H5"/>`);
+const FITNESS_SECTIONS = [["fitness", "Fitness", ICON_FITNESS], ["form", "Form", ICON_FORM], ["vo2max", "VO2 max", ICON_VO2],
+  ["ftp", "FTP", ICON_FTP], ["lactate", "Lactate threshold", ICON_LT], ["race", "Race predictions", ICON_RACE]];
 // VO2 max lines (pastel, docs/CHARTS.md): running and cycling, each the watch's own estimate
 const VO2_COLORS = { run: "#e0a36f", ride: "#6fb3a4" };
 // Pastel zone colours (docs/CHARTS.md): the form line, its bands and the summary use them.
@@ -745,6 +749,7 @@ const rampZone = (r) => RAMP_ZONES.find(([lo, hi]) => r >= lo && r < hi) || RAMP
 const COLORS = { ctl: "#6f8fbf", atl: "#e08aa3", neutral: "#7c8494" }; // muted steel blue, dusty pink
 const zonesOf = (zones) => zones.map(([lo, hi, label, color]) => ({ lo, hi, label, color }));
 let FITNESS_CHARTS = null; // chart group of the page (destroyed on the next render)
+let FITNESS_RACE = null; // the race predictions: a group of its own, so a distance rebuilds only it
 
 // Sections shown (kept in this browser); a section added later is shown until switched off.
 function fitnessShown() {
@@ -796,7 +801,7 @@ async function renderFitness(params) {
     ["Load, 7 days", loadUnit(load7)],
   ]);
   view.innerHTML = `${head}<div data-fsummary ${showSummary ? "" : "hidden"}>${strip}</div>
-    <div class="charts" data-fcharts></div>
+    <div class="charts" data-fcharts></div><div class="charts" data-frace></div>
     ${data.pending ? `<div class="card">${state(`Computing training load for ${num(data.pending)} activities…`, "warn")}</div>` : ""}`;
   // Charts (docs/CHARTS.md): one group over the days, each section toggled in the header.
   // Activities of the period for the icon strip under the x axis.
@@ -805,12 +810,17 @@ async function renderFitness(params) {
   const marks = acts.filter((a) => sent.has(a.day)).map((a) => ({
     x: Date.parse(a.day + "T00:00:00Z") / 1000, icon: typeIcon(a.activity_type, 16), href: `#/activity/${a.id}`, act: a,
   })).sort((p, q) => p.x - q.x);
-  const all = fitnessSeries(days, { marks, opt });
+  const rest = () => fitnessSeries(days, { marks, opt }).filter((x) => x.key !== "race");
+  const raceOf = () => fitnessSeries(days, { marks, opt }).find((x) => x.key === "race");
+  const all = rest();
   const order = UI.data["fitness-chart-order"] || [];
   all.sort((p, q) => (order.indexOf(p.key) + 1 || 99) - (order.indexOf(q.key) + 1 || 99));
   FITNESS_CHARTS?.destroy();
+  FITNESS_RACE?.destroy();
+  const shared = {}, xs = days.map((d) => Date.parse(d.date + "T00:00:00Z") / 1000);
+  const realign = () => { FITNESS_CHARTS?.realign(); FITNESS_RACE?.realign(); }; // one y axis and pill column
   FITNESS_CHARTS = chartGroup(view.querySelector("[data-fcharts]"), {
-    x: { date: days.map((d) => Date.parse(d.date + "T00:00:00Z") / 1000) }, kind: "date", series: all,
+    x: { date: xs }, kind: "date", series: all, shared,
     hidden: all.map((x) => x.key).filter((k) => !shown.has(k)),
     onOrder: (keys) => {
       const full = [...keys, ...all.map((x) => x.key).filter((k) => !keys.includes(k))];
@@ -818,7 +828,21 @@ async function renderFitness(params) {
       saveUi("fitness-chart-order", full);
     },
   });
-  bindFitnessHead(params, (key, on) => FITNESS_CHARTS.show(key, on));
+  const race = raceOf();
+  FITNESS_RACE = race ? chartGroup(view.querySelector("[data-frace]"), {
+    x: { date: xs }, kind: "date", series: [race], shared, hidden: shown.has("race") ? [] : ["race"], onState: realign,
+  }) : null;
+  realign();
+  bindFitnessHead(params, (key, on) => (key === "race" ? FITNESS_RACE : FITNESS_CHARTS)?.show(key, on));
+  // the distance of the race predictions: buttons in the chart's header; they stay where they are
+  // when the chart is built again, so the click is caught on its box
+  view.querySelector("[data-frace]").onclick = (e) => {
+    const b = e.target.closest("[data-race]");
+    if (!b || !FITNESS_RACE) return;
+    TAB.fRace = b.dataset.race;
+    FITNESS_RACE.setSeries([raceOf()]);
+  };
+  const rebuild = () => FITNESS_CHARTS.setSeries(rest());
   // Options: pick, save, apply (the panel stays open).
   const setOpt = (key, v) => { opt[key] = v; saveUi("fitness-options", { ...opt }); };
   const pick = (name, apply) => view.querySelectorAll(`[data-pick="${name}"]`).forEach((b) => b.onclick = () => {
@@ -826,7 +850,7 @@ async function renderFitness(params) {
     apply(b.dataset.value);
   });
   pick("f-activities", (v) => { setOpt("activities", v); FITNESS_CHARTS.showMarks(v === "on"); });
-  const redraw = (key) => (v) => { setOpt(key, v); FITNESS_CHARTS.setSeries(fitnessSeries(days, { marks, opt })); };
+  const redraw = (key) => (v) => { setOpt(key, v); rebuild(); };
   pick("f-fill", redraw("fill"));
   pick("f-fatigue", redraw("fatigue"));
   pick("f-zones", redraw("zones"));
@@ -868,7 +892,7 @@ function fitnessSeries(s, { marks = [], opt = FITNESS_OPTIONS } = {}) {
   });
   const topTired = extreme(atl7, true);
   const breaks = s.some((d) => d.gap); // the lines stop at a gap between years
-  return [
+  const out = [
     { key: "fitness", label: "Fitness", title: opt.fatigue === "off" ? "Fitness" : "Fitness and fatigue", yTitle: "Training load per day", unit: "", dec: 0, height: 396,
       color: COLORS.ctl, iconHtml: ICON_FITNESS, values: ctl, lines: opt.fatigue === "off" ? [] : [{ label: "Fatigue", color: COLORS.atl, values: atl }],
       fill: opt.fill === "fill", marks, marksHidden: opt.activities === "off", marksTip, onMarks: marksPopup, markSpan: 86400,
@@ -883,7 +907,63 @@ function fitnessSeries(s, { marks = [], opt = FITNESS_OPTIONS } = {}) {
       tip: "Yesterday's fitness minus fatigue: higher = fresher, lower = more tired. Training builds fitness in the optimal zone below the grey zone.",
       tags: [tag("Form", tsb, last, zc(FORM_ZONES, tsb[last])), tag("Freshest", tsb, fresh, zc(FORM_ZONES, tsb[fresh])), tag("Most tired", tsb, tired, zc(FORM_ZONES, tsb[tired]))] },
     ...vo2Series(s, tag),
+    ...thresholdSeries(s, tag),
   ].map((x) => ({ ...x, breaks }));
+  return out;
+}
+
+// What the optional Garmin Connect sign-in keeps (Settings › Data sources): cycling FTP, the
+// lactate threshold (pace, with the heart rate on the right axis) and Garmin's race predictions
+// (a distance chosen in the header, faster is higher, with its trend); each stands until the
+// next value. Only what there is.
+const THRESHOLD_COLORS = { ftp: "#7c5cd6", lactate: "#d08a5a", race: "#5b9bd5" };
+const RACES = [["5k", "5 km"], ["10k", "10 km"], ["half", "Half marathon"], ["marathon", "Marathon"]];
+const secText = (v) => (v == null ? "–" : v >= 3600 ? `${Math.floor(v / 3600)}:${String(Math.floor((v % 3600) / 60)).padStart(2, "0")}:${String(Math.round(v % 60)).padStart(2, "0")}` : `${Math.floor(v / 60)}:${String(Math.round(v % 60)).padStart(2, "0")}`);
+const paceOf = (mps) => (mps ? 1000 / mps : null); // s per km
+
+function thresholdSeries(s, tag) {
+  const last = s.length - 1, out = [];
+  const has = (k) => s.some((d) => d[k] != null);
+  const top = (v, max) => v.reduce((b, x, i) => (x != null && (b < 0 || (max ? x > v[b] : x < v[b])) ? i : b), -1);
+  // an ordinary value's change over the period, in the colour of better / worse
+  const change = (v, better) => {
+    const a = v.find((x) => x != null), b = v[v.findLastIndex((x) => x != null)];
+    return a == null || a === b ? null : [b - a, (b - a) * better > 0];
+  };
+  if (has("ftp_w")) {
+    const v = s.map((d) => d.ftp_w ?? null), c = change(v, 1), hi = top(v, true);
+    out.push({ key: "ftp", statsStacked: true, label: "FTP", title: "Cycling FTP", yTitle: "FTP (W)", unit: " W", dec: 0, height: 259, color: THRESHOLD_COLORS.ftp, iconHtml: ICON_FTP, values: v, fill: false,
+      tip: "Functional threshold power for cycling (Garmin Connect): what you can hold for about an hour. It stands until the next value.",
+      tags: [tag("FTP", v, last, THRESHOLD_COLORS.ftp, 0, false),
+        ...(hi >= 0 && hi !== last ? [tag("Max FTP", v, hi, THRESHOLD_COLORS.ftp, 0, false, `Highest in this period: ${s[hi].date}`)] : [])],
+      stats: c ? [["Change", `${c[0] > 0 ? "+" : ""}${num(c[0])} W`, null, "How far the FTP moved over the period"]] : [] });
+  }
+  if (has("lt_speed")) {
+    const pace = s.map((d) => paceOf(d.lt_speed)), hr = s.map((d) => d.lt_hr ?? null), c = change(pace, -1), fast = top(pace, false);
+    out.push({ key: "lactate", statsStacked: true, label: "Lactate threshold", title: "Lactate threshold", yTitle: "Pace (min/km)", unit: " /km", dec: 0, height: 259, color: THRESHOLD_COLORS.lactate, iconHtml: ICON_LT,
+      values: pace, invert: true, fmt: secText, fill: false,
+      lines: hr.some((x) => x != null) ? [{ label: "LT HR", color: "#e5737a", values: hr, axis: "right", axisTitle: "", fmt: (x) => num(x) }] : [],
+      tip: "Your lactate threshold from Garmin Connect: the running pace (faster is higher) and, on the right axis, the heart rate you have at that pace (the lactate threshold heart rate, not your maximum). It stands until the next value.",
+      tags: [{ ...tag("Pace", pace, last, THRESHOLD_COLORS.lactate, 0, false), text: `${secText(pace[last])} /km` },
+        ...(fast >= 0 && fast !== last ? [{ ...tag("Fastest", pace, fast, THRESHOLD_COLORS.lactate, 0, false, `Fastest in this period: ${s[fast].date}`), text: `${secText(pace[fast])} /km` }] : []),
+        ...(hr[last] != null ? [tag("LT HR", hr, last, "#e5737a", 0, false, "Lactate threshold heart rate: the heart rate at your threshold pace (not the maximum)")] : [])],
+      stats: c ? [["Change", `${c[0] > 0 ? "+" : "−"}${secText(Math.abs(c[0]))} /km`, null, "How far the pace moved over the period (negative: faster)"]] : [] });
+  }
+  const key = `race_${(TAB.fRace && RACES.some(([k]) => k === TAB.fRace) ? TAB.fRace : RACES.find(([k]) => has(`race_${k}`))?.[0]) || "5k"}`;
+  if (RACES.some(([k]) => has(`race_${k}`))) {
+    const which = key.slice(5), label = RACES.find(([k]) => k === which)[1];
+    const v = s.map((d) => d[key] ?? null), xs = s.map((d) => Date.parse(d.date + "T00:00:00Z") / 1000);
+    const trend = v.filter((x) => x != null).length > 2 ? wbTrend(xs, v).values : null, c = change(v, -1), fast = top(v, false);
+    const head = `<div class="badges">${RACES.filter(([k]) => has(`race_${k}`)).map(([k, l]) => `<button class="badge${k === which ? " on" : ""}" data-race="${k}">${l}</button>`).join("")}</div>`;
+    out.push({ key: "race", statsStacked: true, label: "Race predictions", title: `Race prediction, ${label}`, yTitle: "Predicted time", unit: "", dec: 0, height: 296, color: THRESHOLD_COLORS.race, iconHtml: ICON_RACE,
+      values: v, invert: true, fmt: secText, fill: false, headHtml: head,
+      lines: trend ? [{ label: "Trend", color: "#e8833a", values: trend, dash: [3, 4] }] : [],
+      tip: `The time Garmin predicts for a race of ${label}, from your recent training. Faster is higher: a line going up is progress. The dashed line is its trend.`,
+      tags: [{ ...tag("Predicted", v, last, THRESHOLD_COLORS.race, 0, false), text: secText(v[last]) },
+        ...(fast >= 0 && fast !== last ? [{ ...tag("Best", v, fast, THRESHOLD_COLORS.race, 0, false, `Fastest prediction in this period: ${s[fast].date}`), text: secText(v[fast]) }] : [])],
+      stats: c ? [["Progress", `${c[0] < 0 ? "−" : "+"}${secText(Math.abs(c[0]))}`, null, "How far the predicted time moved over the period (negative: faster)"]] : [] });
+  }
+  return out;
 }
 
 // VO2 max: the watch's estimate after each run and ride (running and cycling apart), standing

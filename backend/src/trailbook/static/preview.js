@@ -3460,13 +3460,13 @@ const STORAGE_LABEL = {
 async function showStorage(card) {
   const data = await api("storage").catch(() => null);
   if (!card.isConnected) return;
-  const title = card.querySelector("h3").outerHTML;
-  if (!data) { card.innerHTML = `${title}${state("Not available", "bad")}`; return; }
+  const body = card.querySelector("[data-storage-body]");
+  if (!data) { body.innerHTML = state("Not available", "bad"); return; }
   const line = (label, x, path = "") => `<tr><td>${label}</td><td class="num">${num(x.files)}</td>
     <td class="num">${fmtSize(x.bytes)}</td><td class="wrap">${path}</td></tr>`;
-  card.innerHTML = `${title}<div class="scroll"><table class="data storage"><thead><tr><th>Content</th><th class="num">Files</th><th class="num">Size</th><th>Folder</th></tr></thead>
+  body.innerHTML = `<div class="scroll"><table class="data storage"><thead><tr><th>Content</th><th class="num">Files</th><th class="num">Size</th><th>Folder</th></tr></thead>
     <tbody>${data.items.map((x) => line(STORAGE_LABEL[x.key] || esc(x.key), x, `<code>${esc(x.path)}</code>`)).join("")}
-      ${line("<b>Total</b>", data)}</tbody></table></div>`;
+      ${line("Total", data)}</tbody></table></div>`;
 }
 
 async function settingsGeneral(el, tab = "general") {
@@ -3481,7 +3481,6 @@ async function settingsGeneral(el, tab = "general") {
   const upTo = (sec) => (sec < 36 * 3600 ? `${Math.ceil(sec / 3600 + 0.5)} h` : `${Math.ceil(sec / 86400)} days`);
   const accent = store.get("accent") || "sky";
   const interval = (m) => (m === 0 ? "Off" : m < 60 ? `${m} min` : m === 60 ? "1 hour" : `${m / 60} hours`);
-  const source = s.data_source || "folder";
   const choice = (name, value, current, title, text, extra = "") =>
     `<label class="choice"><input type="radio" name="${name}" value="${value}" ${value === current ? "checked" : ""}>
       <span><b>${title}${extra}</b><span class="hint">${text}</span></span></label>`;
@@ -3497,29 +3496,37 @@ async function settingsGeneral(el, tab = "general") {
       <span data-watch-msg></span>
     </div>`;
 
+  const folderOn = s.folder_watch !== false;
   const folderCards = `
-    <div class="card">
-      <h3>Watched folder <span class="title-note">(absolute path${s.allowed_roots ? `, inside ${esc(s.allowed_roots)}` : ""})</span></h3>
-      <input class="field-input" name="root" value="${esc(s.root || "")}" placeholder="${s.desktop ? "C:\\Users\\…\\Trailbook" : "/share/trailbook"}">
-      <div class="card-row" style="margin-top:12px"><button class="primary" data-save="root">Save</button><span data-msg></span></div>
-    </div>
-    <div class="card">
-      <h3>Assigning files to people <span class="title-note">(new files only)</span></h3>
-      ${choice("person_mode", "folders", s.person_mode, "One subfolder per person", "folder/alice/… — the folder decides.")}
-      ${choice("person_mode", "devices", s.person_mode, "One shared folder", "The watch decides.")}
-      <span data-msg></span>
-      ${watchesHtml}
-    </div>
-    <div class="card">
-      <h3>Automatic folder scan</h3>
-      <select class="field-input" name="scan_interval_min" style="max-width:200px">${s.scan_interval_choices.map((m) =>
-        `<option value="${m}" ${m === s.scan_interval_min ? "selected" : ""}>${interval(m)}</option>`).join("")}</select>
-      <div>${s.next_scan_at ? state(`Next scan at ${browserTime(s.next_scan_at)}`) : state("Off", "warn")} <span data-msg></span></div>
+    <div class="card gen-card">
+      <h3>FIT files: watch a folder</h3>
+      <div class="hint">Files saved to a folder, e.g. by Home Assistant, are imported on every scan.</div>
+      <div class="badges mcp-below"><button class="badge ${folderOn ? "on" : ""}" data-folder-on aria-pressed="${folderOn}">${folderOn ? "On" : "Off"}</button></div>
+      ${folderOn ? `
+      <div data-sec>
+        <div class="panel-title">Folder (absolute path${s.allowed_roots ? `, inside ${esc(s.allowed_roots)}` : ""})</div>
+        <input class="field-input" name="root" value="${esc(s.root || "")}" placeholder="${s.desktop ? "C:\\Users\\…\\Trailbook" : "/share/trailbook"}">
+        <div class="card-row" style="margin-top:6px"><button class="primary" data-save="root">Save</button><span data-msg></span></div>
+      </div>
+      <div data-sec>
+        <div class="panel-title">Assigning files to people (new files only)</div>
+        ${choice("person_mode", "folders", s.person_mode, "One subfolder per person", "folder/alice/… — the folder decides.")}
+        ${choice("person_mode", "devices", s.person_mode, "One shared folder", "The watch decides.")}
+        <span data-msg></span>
+        ${watchesHtml}
+      </div>
+      <div data-sec>
+        <div class="panel-title">Automatic scan (${s.next_scan_at ? `next scan at ${browserTime(s.next_scan_at)}` : "off"})</div>
+        <select class="field-input" name="scan_interval_min" style="max-width:200px">${s.scan_interval_choices.map((m) =>
+          `<option value="${m}" ${m === s.scan_interval_min ? "selected" : ""}>${interval(m)}</option>`).join("")}</select> <span data-msg></span>
+      </div>` : ""}
     </div>`;
 
   const uploadCard = `
-    <div class="card">
-      <h3>Upload <span class="title-note">(Garmin export ZIP, ZIP of FIT files or a single .fit)</span></h3>
+    <div class="card gen-card">
+      <h3>Garmin: upload a ZIP file</h3>
+      <div class="hint">Garmin export ZIP, ZIP of FIT files or a single .fit.</div>
+      <div class="hint">Safe next to a connected Garmin account or folder: activities you already have are skipped, missing ones are added.</div>
       <div class="upload-row">
         <select name="upload-person"><option value="">Choose a person…</option>${people.map((p) => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("")}</select>
         ${filePicker("upload-file", ".zip,.fit")}
@@ -3529,13 +3536,14 @@ async function settingsGeneral(el, tab = "general") {
     </div>`;
 
   const otherSourcesCard = `
-    <div class="card">
-      <h3>Other sources: Strava <span class="title-note">(one-time import, e.g. history from before Garmin)</span></h3>
+    <div class="card gen-card">
+      <h3>Strava: upload a ZIP file</h3>
+      <div class="hint">One-time import, e.g. history from before Garmin. The ZIP also brings titles, descriptions and activities entered by hand. Activities you already have are skipped.</div>
+      <div>Instructions:</div>
       <ol class="plain steps">
         <li>Strava (web) › Settings › My Account › <b>Download or Delete Your Account</b> › Request your archive.</li>
         <li>Upload the ZIP from the e-mail, or single .fit, .gpx and .tcx files (also .gz).</li>
       </ol>
-      <div class="hint">The ZIP also brings titles, descriptions and activities entered by hand. Activities you already have are skipped.</div>
       <div class="garmin-form strava-range">
         <label><span class="opt-label">From</span><input type="date" name="strava-from" title="Empty = from the first activity"></label>
         <label><span class="opt-label">To</span><input type="date" name="strava-to" title="Empty = up to the last activity"></label>
@@ -3554,7 +3562,7 @@ async function settingsGeneral(el, tab = "general") {
   const icuRow = (p) => {
     const f = icuFiles.persons[p.id];
     const v = f.on ? "on" : "off";
-    return `<div class="garmin-person" data-iperson="${esc(p.id)}">
+    return `<div class="garmin-person ${f.on ? "on" : ""}" data-iperson="${esc(p.id)}">
       <div class="garmin-head">
         <span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span>
         <div class="badges">${badgeHtml("icu-on-" + p.id, "Check", ON_OFF.find(([k]) => k === v)[1],
@@ -3568,17 +3576,17 @@ async function settingsGeneral(el, tab = "general") {
   };
   const icuPeople = people.filter((p) => icuFiles.persons[p.id]);
   const icuCard = `
-    <div class="card">
-      <h3>Other sources: Intervals.icu</h3>
+    <div class="card gen-card">
+      <h3>Intervals.icu</h3>
       <div class="hint">Testing phase — not working yet.</div>
-      <div class="garmin-people">${icuPeople.map(icuRow).join("") || hint("Add the intervals.icu API key first (Settings › Workouts API).")}</div>
+      <div class="garmin-people half">${icuPeople.map(icuRow).join("") || hint("Add the intervals.icu API key first (Settings › Workouts API).")}</div>
     </div>`;
 
   const GSTATE = { new: ["not tested", "warn"], ok: ["connected", "ok"], error: ["paused", "warn"], auth_error: ["key refused", "bad"] };
   const garminRow = (p) => {
     const a = accounts[p.id];
     const st = a ? GSTATE[a.status] || [a.status, ""] : ["not connected", "muted"];
-    return `<div class="garmin-person" data-gperson="${esc(p.id)}">
+    return `<div class="garmin-person ${a?.key_hint ? "on" : ""}" data-gperson="${esc(p.id)}">
       <div class="garmin-head">
         <span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span>
         ${state(st[0], st[1])}
@@ -3604,7 +3612,7 @@ async function settingsGeneral(el, tab = "general") {
   const webRow = (p) => {
     const a = webAccounts[p.id];
     const st = a ? WSTATE[a.status] || [a.status, ""] : ["not signed in", "muted"];
-    return `<div class="garmin-person" data-wperson="${esc(p.id)}">
+    return `<div class="garmin-person ${a ? "on" : ""}" data-wperson="${esc(p.id)}">
       <div class="garmin-head">
         <span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span>
         ${state(st[0], st[1])}
@@ -3628,35 +3636,30 @@ async function settingsGeneral(el, tab = "general") {
     </div>`;
   };
   const garminWebCard = `
-    <div class="card">
-      <h3>Garmin Connect: extra data <span class="title-note">(optional)</span></h3>
-      <div class="hint">Sign in with your Garmin Connect e-mail and password to also get what the API key does not give:</div>
-      <ul class="plain">
-        <li>stress through the day,</li>
-        <li>the night in detail: sleep stages in time and breathing,</li>
-        <li>training readiness.</li>
-      </ul>
-      <div class="hint">Downloaded once a day (the last days, the history over several days) and kept in Trailbook even when Garmin deletes it. The password stays on this device so Trailbook can sign in again by itself; Garmin asks for a code (MFA) only when you sign in yourself. If the sign-in stops working you get a notification, and the rest keeps working as before. Without signing in nothing changes. The charts for this data follow.</div>
-      ${webState.available ? `<div class="garmin-people">${people.map(webRow).join("") || hint("Add people first (Settings › People).")}</div>`
+    <div class="card gen-card">
+      <h3>Garmin Connect: extra data</h3>
+      <div class="hint">Optional. Sign in with your Garmin Connect e-mail and password to also get what the API key does not give: stress through the day, the night in detail (sleep stages in time and breathing) and training readiness. Downloaded once a day (the last days, the history over several days) and kept in Trailbook even when Garmin deletes it. The password stays on this device so Trailbook can sign in again by itself; Garmin asks for a code (MFA) only when you sign in yourself. If the sign-in stops working you get a notification, and the rest keeps working as before. Without signing in nothing changes. It feeds the stress map, the night in detail and training readiness.</div>
+      ${webState.available ? `<div class="garmin-people half">${people.map(webRow).join("") || hint("Add people first (Settings › People).")}</div>`
         : state("Not installed in this Trailbook", "bad")}
     </div>`;
 
   const connected = Object.keys(accounts).length;
   const garminCard = `
-    <div class="card">
+    <div class="card gen-card">
       <h3>Garmin Connect</h3>
+      <div class="hint">The preferred data source: the most complete data.</div>
+      <div>Instructions:</div>
       <ol class="plain steps">
         <li>Garmin Connect (web) › Account settings › <b>Personal API key</b>.</li>
         <li><b>Create Key</b> and copy it (shown only once).</li>
         <li>Paste it below.</li>
         <li>Click <b>Connect</b>${est.typical?.seconds ? ` — it may take up to ${upTo(est.typical.seconds)} to download` : ""}.</li>
       </ol>
-      <div class="garmin-people">${people.map(garminRow).join("") || hint("Add people first (Settings › People).")}</div>
+      <div class="garmin-people half">${people.map(garminRow).join("") || hint("Add people first (Settings › People).")}</div>
     ${connected ? `<div class="garmin-auto">
-      <h3>Automatic download</h3>
+      <div class="panel-title">Automatic download (${s.next_scan_at ? `next download at ${browserTime(s.next_scan_at)}${est.remaining && est.seconds ? `, history: up to ${upTo(est.seconds)} left` : ""}` : "off"})</div>
       <select class="field-input" name="scan_interval_min" style="max-width:200px">${s.scan_interval_choices.map((m) =>
         `<option value="${m}" ${m === s.scan_interval_min ? "selected" : ""}>${interval(m)}</option>`).join("")}</select>
-      <div>${s.next_scan_at ? state(`Next download at ${browserTime(s.next_scan_at)}${est.remaining && est.seconds ? ` · history: up to ${upTo(est.seconds)} left` : ""}`) : state("Off", "warn")}</div>
       <div class="card-row" style="margin-top:12px">
         <button data-gsync>Download now</button>
         <span data-msg></span>
@@ -3665,22 +3668,16 @@ async function settingsGeneral(el, tab = "general") {
     </div>`;
 
   el.innerHTML = tab === "data" ? `
-    <div class="card">
-      <h3>Data connection</h3>
-      <div class="source-grid">
-        ${choice("data_source", "garmin", source, "Garmin Connect", "Recommended — the most complete data.")}
-        ${choice("data_source", "upload", source, "Upload a ZIP", "One-time import of an export or FIT files.")}
-        ${choice("data_source", "folder", source, "Watch a folder", "FIT files saved to a folder, e.g. by Home Assistant.")}
-      </div>
-      <span data-source-msg></span>
-    </div>
-    ${source === "folder" ? folderCards : source === "upload" ? uploadCard : garminCard}
-    ${source === "garmin" ? garminWebCard : ""}
+    ${garminCard}
+    ${garminWebCard}
+    ${uploadCard}
+    ${folderCards}
     ${otherSourcesCard}
     ${icuCard}` : `
     ${updateCardHtml(s.desktop ? UPDATE || await api("update").catch(() => null) : null)}
-    <div class="card appearance">
-      <h3>Appearance <span class="title-note">(saved per browser)</span></h3>
+    <div class="card appearance gen-card">
+      <h3>Appearance</h3>
+      <div class="hint">Saved per browser.</div>
       <div class="appearance-grid">
         <div>
           <div class="panel-title">Theme</div>
@@ -3693,17 +3690,19 @@ async function settingsGeneral(el, tab = "general") {
         </div>
       </div>
     </div>
-    <div class="card">
-      <h3>Road surface <span class="title-note">(from OpenStreetMap: the route's area is sent to a public map server)</span></h3>
+    <div class="card gen-card">
+      <h3>Road surface</h3>
+      <div class="hint">From OpenStreetMap: the route's area is sent to a public map server.</div>
       ${choice("surface_mode", "open", s.surface_mode, "When an activity is opened", "The first visit can take a few minutes.")}
       ${choice("surface_mode", "background", s.surface_mode, "All activities, slowly in the background", "Newest first, one at a time with a pause; opened activities are then ready.")}
-      <div>${state(`${num(s.surface_progress.done)} of ${num(s.surface_progress.total)} activities with a route done`)} <span data-msg></span></div>
+      <div class="hint">${num(s.surface_progress.done)} of ${num(s.surface_progress.total)} activities with a route done <span data-msg></span></div>
     </div>
-    <div class="card" data-storage>
-      <h3>Storage <span class="title-note">(files kept now)</span></h3>
-      ${loaderHtml()}
+    <div class="card gen-card" data-storage>
+      <h3>Storage</h3>
+      <div class="hint">Size of files stored.</div>
+      <div data-storage-body>${loaderHtml()}</div>
     </div>
-    <div class="card">
+    <div class="card gen-card">
       <h3>Support Trailbook</h3>
       <div class="hint">Trailbook is free. If it helps you, you can support its development.</div>
       <a class="bmc-link" href="https://buymeacoffee.com/md0005" target="_blank" rel="noopener"><img src="bmc-button.svg" alt="Buy me a coffee" height="48"></a>
@@ -3729,9 +3728,9 @@ async function settingsGeneral(el, tab = "general") {
     setupTheme();
     reload();
   });
-  el.querySelectorAll("input[name=data_source]").forEach((r) => r.onchange = async () => {
-    try { await api("settings", { method: "PUT", body: JSON.stringify({ data_source: r.value }) }); reload(); }
-    catch (e) { el.querySelector("[data-source-msg]").innerHTML = state(esc(e.message), "bad"); }
+  el.querySelectorAll("[data-folder-on]").forEach((b) => b.onclick = async () => {
+    try { await api("settings", { method: "PUT", body: JSON.stringify({ folder_watch: b.getAttribute("aria-pressed") !== "true" }) }); reload(); }
+    catch (e) { alert(e.message); }
   });
   // Watches are shown as soon as "assign by watch" is chosen.
   const autosave = async (key, value, out) => {
@@ -3745,10 +3744,10 @@ async function settingsGeneral(el, tab = "general") {
   el.querySelectorAll("input[name=person_mode]").forEach((r) => r.onchange = () => {
     const w = el.querySelector(".watches");
     if (w) w.hidden = r.value !== "devices";
-    autosave("person_mode", r.value, r.closest(".card").querySelector("[data-msg]"));
+    autosave("person_mode", r.value, r.closest("[data-sec], .card").querySelector("[data-msg]"));
   });
   el.querySelectorAll("select[name=scan_interval_min]").forEach((sel) => sel.onchange = async () => {
-    await autosave("scan_interval_min", Number(sel.value), sel.closest(".card").querySelector("[data-msg]"));
+    await autosave("scan_interval_min", Number(sel.value), sel.closest("[data-sec], .card").querySelector("[data-msg]"));
     reload();
   });
   el.querySelectorAll("select[data-serial]").forEach((sel) => sel.onchange = async () => {
@@ -3759,7 +3758,7 @@ async function settingsGeneral(el, tab = "general") {
     } catch (e) { out.innerHTML = state(esc(e.message), "bad"); }
   });
   el.querySelectorAll("[data-save]").forEach((btn) => btn.onclick = async () => {
-    const key = btn.dataset.save, card = btn.closest(".card"), out = card.querySelector("[data-msg]");
+    const key = btn.dataset.save, card = btn.closest("[data-sec], .card"), out = card.querySelector("[data-msg]");
     const value = card.querySelector(`[name=${key}]`).value;
     try {
       await api("settings", { method: "PUT", body: JSON.stringify({ [key]: value }) });
@@ -3938,8 +3937,9 @@ async function settingsPeople(el) {
   const people = realPeople();
   const unassigned = person("_unassigned");
   el.innerHTML = `
-    <div class="card">
-      <h3>People <span class="title-note">(drag rows to reorder)</span></h3>
+    <div class="card gen-card">
+      <h3>People</h3>
+      <div class="hint">Drag rows to reorder.</div>
       <div class="scroll"><table class="data people"><thead><tr><th></th><th>Icon</th><th>Color</th><th>Label</th><th>Sex</th><th>Id</th><th class="num">Activities</th><th>Training thresholds</th><th></th></tr></thead>
       <tbody id="people-rows">${people.map((p, i) => `<tr draggable="true" data-row="${esc(p.id)}">
         <td class="grip" title="Drag to reorder">${ICON.grip}</td>
@@ -3960,8 +3960,9 @@ async function settingsPeople(el) {
       <div class="card-row add-row"><input id="new-label" placeholder="New person's name"><button id="add" class="primary">Add person</button></div>
       <div class="card-row" style="margin-top:8px"><span id="people-msg"></span></div>
     </div>
-    <div class="card" hidden>
-      <h3>Watches <span class="title-note">(new files only)</span></h3>
+    <div class="card gen-card" hidden>
+      <h3>Watches</h3>
+      <div class="hint">New files only.</div>
       <div class="scroll"><table class="data"><thead><tr><th>Serial</th><th>Model</th><th>Person</th>
         <th>Found in folders</th><th class="num">Activities</th><th class="num">Files</th><th>Last seen</th></tr></thead>
       <tbody>${devices.map((d) => `<tr><td><code>${d.serial}</code></td><td>${esc(d.product_name || "–")}</td>
@@ -4132,11 +4133,11 @@ function fileActions(f) {
 // can change something — one button.
 function scanCard(st) {
   const p = st.progress;
-  const src = st.data_source || "folder";
-  const sourceName = { folder: "Watch a folder", garmin: "Garmin Connect", upload: "Upload a ZIP" }[src];
-  const sourceText = src === "folder" ? `${sourceName} · <code>${esc(st.root || "no folder set")}</code>` : sourceName;
+  const hasFolder = !!st.root, hasGarmin = st.garmin_connected > 0;
+  const sourceText = [hasGarmin ? "Garmin Connect" : "", hasFolder ? `Watched folder · <code>${esc(st.root)}</code>` : ""]
+    .filter(Boolean).join(", ") || "none connected";
   const every = (m) => (m < 60 ? `${m} min` : m === 60 ? "1 hour" : `${m / 60} hours`);
-  const auto = src === "upload" ? ""
+  const auto = !hasFolder && !hasGarmin ? ""
     : st.scan_interval_min && st.next_scan_at ? `every ${every(st.scan_interval_min)} · next ${browserTime(st.next_scan_at)}` : "off";
   const counts = (r) => [["imported", r.imported], ["skipped", r.skipped], ["duplicates", r.duplicates], ["errors", r.errors], ["missing", r.missing]]
     .filter(([, n]) => n).map(([k, n]) => `${num(n)} ${k}`).join(", ") || "nothing new";
@@ -4148,11 +4149,13 @@ function scanCard(st) {
     : p.state === "finished" ? `${browserTime(p.finished_at)} — ${counts(p)}`
     : "never";
   const queued = st.files?.new || 0;
-  const useful = !st.running && (src === "folder" ? !!st.root : src === "garmin" ? st.garmin_connected > 0 || queued : queued > 0);
-  const label = { folder: "Scan now", garmin: "Download now", upload: `Import ${num(queued)} queued file${queued === 1 ? "" : "s"}` }[src];
-  return `<div class="card">
+  const useful = !st.running && (hasFolder || hasGarmin || queued > 0);
+  const label = hasFolder || hasGarmin ? (hasGarmin ? (hasFolder ? "Scan and download now" : "Download now") : "Scan now")
+    : `Import ${num(queued)} queued file${queued === 1 ? "" : "s"}`;
+  return `<div class="card gen-card">
+    <h3>Status</h3>
     <dl class="kv">
-      <dt>Current setting</dt><dd>${sourceText} <a href="#/settings/data">Change</a></dd>
+      <dt>Sources</dt><dd>${sourceText} <a href="#/settings/data">Change</a></dd>
       ${auto ? `<dt>Automatic</dt><dd>${auto}</dd>` : ""}
       <dt>Last run</dt><dd>${last}</dd>
       ${st.missing_to_review ? `<dt>To review</dt><dd>${state(`${num(st.missing_to_review)} missing file(s)`, "warn")}</dd>` : ""}
@@ -4273,7 +4276,7 @@ function updateCardHtml(u) {
        <div class="badges" style="margin-top:12px"><div class="badge-wrap"><button class="badge" data-update-install>Update to ${esc(u.latest)}</button></div></div>`
     : `<div>${u.error ? state("Could not look for updates", "warn") : state(`Trailbook ${esc(u.current)} is up to date`, "ok")}</div>
        <div class="badges" style="margin-top:12px"><div class="badge-wrap"><button class="badge" data-update-check>Check now</button></div></div>`;
-  return `<div class="card" data-update-card><h3>Updates</h3>${body}<div data-update-msg style="margin-top:8px"></div></div>`;
+  return `<div class="card gen-card" data-update-card><h3>Updates</h3>${body}<div data-update-msg style="margin-top:8px"></div></div>`;
 }
 function bindUpdateCard(el) {
   const card = el.querySelector("[data-update-card]");

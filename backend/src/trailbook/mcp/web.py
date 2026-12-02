@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
@@ -104,10 +104,13 @@ def routes(db_path: str, port: int | None = None) -> list[Route]:
         if request.method != "POST":
             return Response(status_code=405, headers={"Allow": "POST"})
         body = bytearray()
-        async for chunk in request.stream():
-            body += chunk
-            if len(body) > MAX_BODY:
-                return JSONResponse({"error": "request too large"}, 413)
+        try:
+            async for chunk in request.stream():
+                body += chunk
+                if len(body) > MAX_BODY:
+                    return JSONResponse({"error": "request too large"}, 413)
+        except ClientDisconnect:  # the assistant gave up on the request: nobody to answer
+            return Response(status_code=499)
         try:
             message = json.loads(bytes(body))
         except ValueError:

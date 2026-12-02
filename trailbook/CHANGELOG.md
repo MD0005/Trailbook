@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.35
+
+### Added
+- Wellbeing › Stress & recovery: a training readiness chart, and stress through the day as a
+  layer on the map of the day by hour.
+- Sleep: the night in stages, stress through the night and the night's breathing, with the
+  respiration card two tiles wide (needs the Garmin Connect sign-in).
+- Fitness: cycling FTP, lactate threshold and race predictions (5 km, 10 km, half marathon,
+  marathon, chosen with buttons).
+- Wellbeing › Movement: steps by time of day, a narrow strip at the top.
+
+### Changed
+- Garmin Connect extra data is read once a day, going back as far as your Download from date.
+
+### Fixed
+- Gear no longer fails to open for a device that has marks of use.
+- A browser that closes a connection while the assistant is answering no longer logs an error.
+- Garmin server errors (5xx) are tried again before a download is given up.
+- Map and place lookups fall back to another server when one does not answer.
+
 ## 0.1.34
 
 ### Added

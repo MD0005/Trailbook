@@ -36,13 +36,25 @@ STATUSES = ("new", "imported", "skipped", "duplicate", "error", "missing", "remo
 #   the "Unassigned" person until the user assigns the watch.
 PERSON_MODES = ("folders", "devices")
 
-# Where new data comes from (setting `data_source`): a watched folder, one-time ZIP/FIT
-# uploads, or the Garmin Connect personal API. Every source ends in the same archive: the
+# Where new data comes from (all at once): a watched folder, one-time ZIP/FIT uploads, the
+# Garmin Connect personal API. Every source ends in the same archive: the
 # `uploads` folder next to the database, tracked in `files` with this path prefix. Garmin
 # downloads and uploads are saved there directly; files of the watched folder are copied
 # there by `archive_folder` (under `_folder/`, same layout), so later importer versions can
 # always re-read every file, even after it was deleted from the folder.
-DATA_SOURCES = ("folder", "upload", "garmin")
+
+
+def folder_enabled(conn) -> bool:
+    """Is the watched folder switched on? Without the setting: on when a folder was chosen."""
+    value = db.get_setting(conn, "folder_watch")
+    return value == "on" or (value is None and bool(db.get_setting(conn, "root")))
+
+
+def folder_root(conn) -> str | None:
+    """The folder to scan, or None when it is switched off or not set."""
+    return db.get_setting(conn, "root") if folder_enabled(conn) else None
+
+
 UPLOADS_PREFIX = "@uploads/"
 FOLDER_ARCHIVE = "_folder"
 UNASSIGNED = "_unassigned"

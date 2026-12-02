@@ -38,6 +38,8 @@ REQUEST_GAP_S = 2.0  # between two requests
 API_FAILS = 8  # answers in a row Garmin refused (not the sign-in): the run stops
 PENDING_S = 600  # a started sign-in waits this long for its code
 KINDS = ("sleep", "stress", "readiness")
+EXTRA = ("steps",)  # asked for every day too; days settled before it existed get only this
+EXTRA_PER_RUN = 90  # such days a run
 NOTIFIED_SETTING = "garmin_web_notified"  # person ids with an open Home Assistant notification
 # Garmin Connect's data API, as the library routes it (it swaps the host for the right one).
 API_BASE = "https://connect.garmin.com/gc-api"
@@ -171,6 +173,86 @@ def decode(blob: bytes) -> dict:
     return json.loads(zlib.decompress(blob))
 
 
+def records(conn: sqlite3.Connection, person_id: str, kind: str, start: str, end: str):
+    """(day, answer) of one kind for the days start … end, oldest first."""
+    for day, blob in conn.execute(
+        """SELECT day, data FROM garmin_web_data
+           WHERE person_id = ? AND kind = ? AND day BETWEEN ? AND ? ORDER BY day""",
+        (person_id, kind, start, end),
+    ):
+        yield day, decode(blob)
+
+
+def record(conn: sqlite3.Connection, person_id: str, kind: str, day: str) -> dict | None:
+    return next(records(conn, person_id, kind, day, day), (None, None))[1]
+
+
+# ---- what the pages read ------------------------------------------------------------------
+
+
+def thresholds(conn: sqlite3.Connection, person_id: str) -> dict[str, dict]:
+    """Race predictions, cycling FTP and the lactate threshold by the day Garmin gave them:
+    {"race": {day: {time5K, time10K, timeHalfMarathon, timeMarathon} (seconds)}, "ftp": {day: W},
+    "lactate_speed": {day: m/s}, "lactate_hr": {day: bpm}}. Garmin keeps the threshold speed
+    tenfold (0,4 for 4,0 m/s: checked against the pace of the person's runs)."""
+    out: dict[str, dict] = {"race": {}, "ftp": {}, "lactate_speed": {}, "lactate_hr": {}}
+    for kind, found in out.items():
+        for day, rec in records(conn, person_id, kind, "0000-01-01", "9999-12-31"):
+            value = rec if kind == "race" else rec.get("value")
+            if kind == "lactate_speed" and value is not None:
+                value *= 10
+            if value:
+                found[day] = value
+    return out
+
+
+def fill_forward(days: list[str], by_day: dict) -> list:
+    """The latest value up to each of `days` (in order); None before the first."""
+    known, k, cur, out = sorted(by_day.items()), 0, None, []
+    for day in days:
+        while k < len(known) and known[k][0] <= day:
+            cur = known[k][1]
+            k += 1
+        out.append(cur)
+    return out
+
+
+def steps_quarters(
+    conn: sqlite3.Connection, person_id: str, start: str, end: str, years=()
+) -> dict | None:
+    """The steps of an average day by quarter of an hour (local time) over the days start … end
+    that have them: {"days": n, "quarters": [96 averages]}, None without any."""
+    offsets = {}
+    for day, rec in records(conn, person_id, "stress", start, end):
+        try:
+            offsets[day] = (
+                datetime.fromisoformat(rec["startTimestampLocal"])
+                - datetime.fromisoformat(rec["startTimestampGMT"])
+            ).total_seconds()
+        except (KeyError, TypeError, ValueError):
+            continue
+    sums, n = [0.0] * 96, 0
+    for day, rec in records(conn, person_id, "steps", start, end):
+        if years and day[:4] not in years:
+            continue
+        shift = timedelta(seconds=offsets.get(day, 0))
+        mine = [0.0] * 96
+        for item in rec.get("list") or []:
+            try:
+                local = datetime.fromisoformat(item["startGMT"]) + shift
+                steps = item["steps"]
+            except (KeyError, TypeError, ValueError):
+                continue
+            if local.date().isoformat() == day and isinstance(steps, (int, float)) and steps >= 0:
+                mine[local.hour * 4 + local.minute // 15] += steps
+        if any(mine):
+            sums = [a + b for a, b in zip(sums, mine, strict=True)]
+            n += 1
+    if not n:
+        return None
+    return {"days": n, "quarters": [round(v / n, 1) for v in sums]}
+
+
 def _store(conn: sqlite3.Connection, person_id: str, day: str, kind: str, data) -> bool:
     """Merge one answer into what is stored; False when the answer holds nothing."""
     if isinstance(data, list):
@@ -209,20 +291,31 @@ def _floor(conn: sqlite3.Connection, person_id: str, today: date) -> date:
     return date.fromisoformat(first) if first else today - timedelta(days=365)
 
 
-def _todo(conn: sqlite3.Connection, person_id: str, floor: date, today: date) -> list[date]:
-    """The days of this run, newest first: the recent ones, then the newest not done."""
-    done = {
-        r[0]
-        for r in conn.execute(
-            "SELECT day FROM garmin_web_days WHERE person_id = ? AND done = 1", (person_id,)
-        )
-    }
-    out = [d for d in (today - timedelta(days=k) for k in range(RECENT)) if d >= floor]
-    d, older = today - timedelta(days=RECENT), 0
-    while d >= floor and older < DAYS_PER_RUN:
-        if d.isoformat() not in done:
-            out.append(d)
-            older += 1
+def _todo(
+    conn: sqlite3.Connection, person_id: str, floor: date, today: date
+) -> list[tuple[date, tuple[str, ...]]]:
+    """The days of this run with what to ask for each, newest first: the recent ones, then the
+    newest not done, then days done before the steps were asked for (those only for them)."""
+    done, asked = set(), set()
+    for day, is_done, extra in conn.execute(
+        "SELECT day, done, extra FROM garmin_web_days WHERE person_id = ?", (person_id,)
+    ):
+        if is_done:
+            done.add(day)
+        if extra:
+            asked.add(day)
+    every = KINDS + EXTRA
+    out = [(d, every) for d in (today - timedelta(days=k) for k in range(RECENT)) if d >= floor]
+    d, older, extras = today - timedelta(days=RECENT), 0, 0
+    while d >= floor and (older < DAYS_PER_RUN or extras < EXTRA_PER_RUN):
+        day = d.isoformat()
+        if day not in done:
+            if older < DAYS_PER_RUN:
+                out.append((d, every))
+                older += 1
+        elif day not in asked and extras < EXTRA_PER_RUN:
+            out.append((d, EXTRA))
+            extras += 1
         d -= timedelta(days=1)
     return out
 
@@ -230,7 +323,9 @@ def _todo(conn: sqlite3.Connection, person_id: str, floor: date, today: date) ->
 # ---- fetching -----------------------------------------------------------------------------
 
 
-def _request_of(kind: str, day: str) -> tuple[str, dict | None]:
+def _request_of(kind: str, day: str, name: str | None = None) -> tuple[str, dict | None]:
+    if kind == "steps":
+        return f"/wellness-service/wellness/dailySummaryChart/{name}", {"date": day}
     if kind == "sleep":
         return "/sleep-service/sleep/dailySleepData", {"date": day, "nonSleepBufferMinutes": 60}
     if kind == "stress":
@@ -238,14 +333,18 @@ def _request_of(kind: str, day: str) -> tuple[str, dict | None]:
     return f"/metrics-service/metrics/trainingreadiness/{day}", None
 
 
-async def _fetch_days(conn, client, lib, person_id, days, today, progress, gap) -> int:
+async def _fetch_days(conn, client, lib, person_id, days, today, progress, gap, name=None) -> int:
     """Ask for each day's kinds, one request at a time; returns the days that gave data. A
     refused sign-in, a limit or a connection error stops the run (the rest is asked next time)."""
     base, got_days, fails = _base(lib), 0, 0
-    for d in days:
+    for d, kinds in days:
         day, got = d.isoformat(), False
-        for kind in KINDS:
-            path, params = _request_of(kind, day)
+        if not name:  # the steps need the name of the profile
+            kinds = tuple(k for k in kinds if k not in EXTRA)
+            if not kinds:
+                continue
+        for kind in kinds:
+            path, params = _request_of(kind, day, name)
             try:
                 data = await client._request("GET", base + path, params=params)  # noqa: SLF001
                 fails = 0
@@ -261,16 +360,169 @@ async def _fetch_days(conn, client, lib, person_id, days, today, progress, gap) 
             if gap:
                 await asyncio.sleep(gap)
         age = (today - d).days
+        regular = any(k in KINDS for k in kinds)
+        settled = regular and age >= RECENT - 1 and (got or age >= LATE_DAYS)
         conn.execute(
-            """INSERT INTO garmin_web_days (person_id, day, asked_at, done) VALUES (?, ?, ?, ?)
-               ON CONFLICT(person_id, day) DO UPDATE SET asked_at = excluded.asked_at,
-                   done = MAX(done, excluded.done)""",
-            (person_id, day, _now(), int(age >= RECENT - 1 and (got or age >= LATE_DAYS))),
+            """INSERT INTO garmin_web_days (person_id, day, asked_at, done, extra)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(person_id, day) DO UPDATE SET
+                   asked_at = CASE WHEN ? THEN excluded.asked_at ELSE asked_at END,
+                   done = MAX(done, excluded.done),
+                   extra = MAX(extra, excluded.extra)""",
+            (
+                person_id,
+                day,
+                _now(),
+                int(settled),
+                int(any(k in EXTRA for k in kinds)),
+                int(regular),
+            ),
         )
         got_days += int(got)
         if progress:
             progress(person=person_id, day=day)
     return got_days
+
+
+# What Garmin keeps about the person's fitness and gear. The profile first (only its two ids are
+# kept: the other requests need them), then once a run the training status (VO2 max, load
+# balance), the endurance score and the gear list under that day, so a history builds up from
+# the first run; and the series Garmin keeps itself (race predictions, cycling FTP, lactate
+# threshold) as a history: the last days every run, and each run a year further back until the
+# start (the same as the days').
+SNAPSHOTS = (
+    ("training_status", "/metrics-service/metrics/trainingstatus/aggregated/{day}", None),
+    ("endurance", "/metrics-service/metrics/endurancescore", {"calendarDate": "{day}"}),
+    ("gear", "/gear-service/gear/filterGear", {"userProfilePk": "{pk}"}),
+)
+_LT = {"sport": "RUNNING", "aggregation": "daily", "aggregationStrategy": "LATEST"}
+HISTORY = (  # kind, path, parameters of a range a..b
+    (
+        "race",
+        "/metrics-service/metrics/racepredictions/daily/{name}",
+        lambda a, b: {"fromCalendarDate": a, "toCalendarDate": b},
+    ),
+    (
+        "ftp",
+        "/biometric-service/stats/functionalThresholdPower/range/{a}/{b}",
+        lambda a, b: {**_LT, "sport": "CYCLING"},
+    ),
+    (
+        "lactate_speed",
+        "/biometric-service/stats/lactateThresholdSpeed/range/{a}/{b}",
+        lambda a, b: _LT,
+    ),
+    (
+        "lactate_hr",
+        "/biometric-service/stats/lactateThresholdHeartRate/range/{a}/{b}",
+        lambda a, b: _LT,
+    ),
+)
+RACE_KEYS = ("time5K", "time10K", "timeHalfMarathon", "timeMarathon")
+HISTORY_RECENT = 14  # days a run asks again
+HISTORY_STEP = 365  # days a run goes further back
+
+
+async def _profile(conn, client, lib, person_id, today) -> dict | None:
+    """{name, pk} of the profile (kept for later when Garmin does not answer)."""
+    base, day = _base(lib), today.isoformat()
+    try:
+        profile = await client._request("GET", base + "/userprofile-service/socialProfile")  # noqa: SLF001
+    except lib.exceptions.GarminAPIError:
+        profile = None
+    if isinstance(profile, dict) and profile.get("displayName"):
+        _store(
+            conn,
+            person_id,
+            day,
+            "profile",
+            {k: profile.get(k) for k in ("profileId", "displayName")},
+        )
+        return {"name": profile["displayName"], "pk": profile.get("profileId"), "day": day}
+    row = conn.execute(
+        "SELECT day FROM garmin_web_data WHERE person_id = ? AND kind = 'profile'"
+        " ORDER BY day DESC",
+        (person_id,),
+    ).fetchone()
+    kept = record(conn, person_id, "profile", row[0]) if row else None
+    if kept and kept.get("displayName"):
+        return {"name": kept["displayName"], "pk": kept.get("profileId"), "day": day}
+    return None
+
+
+async def _fetch_snapshots(conn, client, lib, person_id, names, gap) -> None:
+    base, fails = _base(lib), 0
+    for kind, path, params in SNAPSHOTS:
+        if gap:
+            await asyncio.sleep(gap)
+        try:
+            data = await client._request(  # noqa: SLF001
+                "GET",
+                base + path.format(**names),
+                params={k: v.format(**names) for k, v in params.items()} if params else None,
+            )
+            fails = 0
+        except lib.exceptions.GarminAPIError as exc:  # not for this device or account
+            log.debug("Garmin %s of %s not available: %s", kind, person_id, exc)
+            fails += 1
+            if fails >= API_FAILS:
+                raise
+            continue
+        _store(conn, person_id, names["day"], kind, data)
+
+
+def _keep_history(conn, person_id: str, kind: str, data) -> None:
+    for item in data if isinstance(data, list) else []:
+        if not isinstance(item, dict):
+            continue
+        if kind == "race":
+            values = {k: item[k] for k in RACE_KEYS if _num(item.get(k))}
+            if values and item.get("calendarDate"):
+                _store(conn, person_id, item["calendarDate"], kind, values)
+        elif _num(item.get("value")) and item.get("from"):
+            _store(conn, person_id, item["from"], kind, {"value": item["value"]})
+
+
+def _num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+
+
+async def _fetch_history(conn, client, lib, person_id, names, floor, today, gap) -> None:
+    base, fails = _base(lib), 0
+
+    async def ask(kind, path, params, a: date, b: date) -> None:
+        nonlocal fails
+        if gap:
+            await asyncio.sleep(gap)
+        try:
+            data = await client._request(  # noqa: SLF001
+                "GET",
+                base + path.format(**names, a=a.isoformat(), b=b.isoformat()),
+                params=params(a.isoformat(), b.isoformat()),
+            )
+            fails = 0
+        except lib.exceptions.GarminAPIError as exc:
+            log.debug("Garmin %s of %s not available: %s", kind, person_id, exc)
+            fails += 1
+            if fails >= API_FAILS:
+                raise
+            return
+        _keep_history(conn, person_id, kind, data)
+
+    for kind, path, params in HISTORY:
+        await ask(kind, path, params, today - timedelta(days=HISTORY_RECENT), today)
+        first = conn.execute(
+            "SELECT MIN(day) FROM garmin_web_data WHERE person_id = ? AND kind = ?",
+            (person_id, kind),
+        ).fetchone()[0]
+        end = (
+            date.fromisoformat(first) - timedelta(days=1)
+            if first
+            else today - timedelta(days=HISTORY_RECENT + 1)
+        )
+        start = max(floor, end - timedelta(days=HISTORY_STEP))
+        if first is None or (end >= start and first > floor.isoformat()):
+            await ask(kind, path, params, start, end)
 
 
 def _text(exc: Exception) -> str:
@@ -321,12 +573,19 @@ async def _run_person(conn, row, lib, today, progress, gap, now) -> int:
         "UPDATE garmin_web SET last_run_at = ? WHERE person_id = ?",
         (now.strftime("%Y-%m-%dT%H:%M:%SZ"), pid),
     )
-    days = _todo(conn, pid, _floor(conn, pid, today), today)
+    floor = _floor(conn, pid, today)
+    days = _todo(conn, pid, floor, today)
     got = 0
     try:
         for attempt in (1, 2):
             try:
-                got = await _fetch_days(conn, client, lib, pid, days, today, progress, gap)
+                names = await _profile(conn, client, lib, pid, today)
+                got = await _fetch_days(
+                    conn, client, lib, pid, days, today, progress, gap, names and names["name"]
+                )
+                if names:
+                    await _fetch_snapshots(conn, client, lib, pid, names, gap)
+                    await _fetch_history(conn, client, lib, pid, names, floor, today, gap)
                 break
             except lib.GarminAuthError:
                 if attempt == 2 or not row["password"]:

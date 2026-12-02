@@ -193,7 +193,7 @@ function wbMovement(box, data, x, look, setLook) {
   const periods = wbPeriods(days, by);
   const periodOf = new Map(periods.flatMap((p, i) => p.days.map((d) => [d.day, i])));
   const years = new Set(periods.map((p) => p.year));
-  box.innerHTML = `<div data-wb-steps></div><div data-wb-floors></div><div data-wb-bars></div>`;
+  box.innerHTML = `<div data-wb-quarters></div><div data-wb-steps></div><div data-wb-floors></div><div data-wb-bars></div>`;
   const el = (k) => box.querySelector(`[data-wb-${k}]`);
   const shared = {}; // one y axis width and pill column for every group of the page
   const lower = wbBars(periods, by, goals, data.acts); // floors (columns), intensity, calories
@@ -252,7 +252,38 @@ function wbMovement(box, data, x, look, setLook) {
   }
   WB_GROUPS.forEach((g) => g.realign());
   grids.forEach((g) => { g.edges = () => wbPlotEdges(box); });
+  // the steps of an average day by hour and by quarter of an hour (Garmin Connect, signed in),
+  // the first cards under the header, on the same edges as the charts below
+  if (data.steps_quarters) {
+    const strips = el("quarters"), draw = () => wbStepStrips(strips, data.steps_quarters, wbPlotEdges(box), w);
+    requestAnimationFrame(() => requestAnimationFrame(draw));
+    const ro = new ResizeObserver(() => { if (!strips.isConnected) { ro.disconnect(); return; } draw(); });
+    ro.observe(strips);
+  }
   requestAnimationFrame(() => requestAnimationFrame(() => grids.forEach((g) => g.paint())));
+}
+
+// One narrow card: the steps of an average day by time of day, a cell per quarter of an hour, the
+// colour of the steps deeper the more. Chip: the busiest quarter.
+function wbStepStrips(el, q, edges, side) {
+  const values = q.quarters;
+  const W = Math.max(200, el.clientWidth - side - 4 - 24), L = edges?.left ?? 62, R = Math.min(W, edges?.right ?? W), pw = R - L, cw = pw / values.length;
+  const max = Math.max(...values, 1), top = values.indexOf(max);
+  const when = (i) => `${Math.floor((i * 15) / 60)}:${String((i * 15) % 60).padStart(2, "0")}`;
+  const cells = values.map((v, i) => `<rect class="wb-cell" data-i="${i}" x="${(L + i * cw).toFixed(1)}" y="2" width="${Math.max(1, cw - 0.6).toFixed(1)}" height="26" rx="1.5" style="fill:${WB_M.steps.color}" fill-opacity="${(0.08 + 0.92 * (v / max)).toFixed(2)}" data-tip="${esc(`${when(i)} – ${when(i + 1)}
+${num(v)} steps on average`)}"/>`).join("");
+  let ticks = "";
+  for (let h = 0; h < 24; h += 3) ticks += `<line class="wb-frame" x1="${L + h * 4 * cw}" x2="${L + h * 4 * cw}" y1="28" y2="31"/><text class="wb-tick sl-time" x="${L + h * 4 * cw}" y="43" text-anchor="middle">${h}:00</text>`;
+  const tip = `The steps of an average day by time of day (a cell per quarter of an hour, the watch's local time), over ${num(q.days)} days from Garmin Connect (signed in): when most of them happen.`;
+  el.innerHTML = `<div class="card wb-strip"><div class="card-head"><h3 class="chart-title" data-tip="${esc(tip)}">${metricIcon("steps", 18)}<span>Steps by time of day</span></h3></div>
+    <div class="chart-row" style="--side-w:${side}px"><div class="wb-grid"><svg class="wb-svg" width="${W}" height="48" viewBox="0 0 ${W} 48"><text class="wb-lab" x="${L - 6}" y="15" text-anchor="end" dominant-baseline="central">Avg</text>${cells}<rect class="wb-frame" x="${L}" y="2" width="${pw}" height="26"/>${ticks}</svg></div>
+      <div class="chart-stats">
+        <div class="chart-stat" data-strip-top="${top}" data-tip="${esc(`The busiest quarter of an hour of an average day: ${when(top)} – ${when(top + 1)}`)}"><span class="chart-stat-label">Busiest</span><span class="chart-ribbon" style="--c:${WB_M.steps.color}">${when(top)} · ${num(max)}</span></div>
+      </div></div></div>`;
+  // pointing at Busiest shows its cell, the others fade
+  const chip = el.querySelector("[data-strip-top]"), svg = el.querySelector("svg"), cell = svg.querySelector(`.wb-cell[data-i="${top}"]`);
+  chip.onmouseenter = () => svg.querySelectorAll(".wb-cell").forEach((c) => { c.style.opacity = c === cell ? 1 : 0.25; });
+  chip.onmouseleave = () => svg.querySelectorAll(".wb-cell").forEach((c) => { c.style.opacity = ""; });
 }
 
 // The left and right edge of the first column chart's plot on the page, from the left of its

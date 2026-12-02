@@ -35,12 +35,13 @@ def interval_min(conn) -> int:
 def next_scan_at(conn) -> datetime | None:
     """When the next automatic run is due (folder scan or Garmin download), or None."""
     minutes = interval_min(conn)
-    source = db.get_setting(conn, "data_source") or "folder"
-    if minutes == 0 or source == "upload":
+    if minutes == 0:
         return None
-    if source == "folder" and not db.get_setting(conn, "root"):
-        return None
-    if source == "garmin" and not conn.execute("SELECT 1 FROM garmin_accounts").fetchone():
+    # Nothing to run on a schedule without a watched folder or a connected Garmin account.
+    if (
+        not importer.folder_root(conn)
+        and not conn.execute("SELECT 1 FROM garmin_accounts").fetchone()
+    ):
         return None
     row = conn.execute(
         "SELECT finished_at FROM import_runs WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1"

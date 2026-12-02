@@ -7,7 +7,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
 
-from . import garminsleep
+from . import garminsleep, garminweb
 
 AROUND = 30  # nights before and after one night, for comparison on its page
 
@@ -171,6 +171,47 @@ class _Curves:
         return out
 
 
+def _web_curves(web: dict, day: str) -> dict:
+    """What the optional Garmin sign-in knows of a night, in the night's local seconds: `stages`
+    [[from, to, level]] (0 deep, 1 light, 2 REM, 3 awake), `resp` [[time, breaths a minute]]
+    and `stress` [[time, level]]. Only what it has."""
+    dto = web.get("dailySleepDTO") or {}
+    try:
+        offset = dto["sleepStartTimestampLocal"] - dto["sleepStartTimestampGMT"]
+    except (KeyError, TypeError):
+        return {}
+    zero = _midnight_ms(day)
+
+    def local(ms) -> int:
+        return round((ms + offset - zero) / 1000)
+
+    stages = []
+    for x in web.get("sleepLevels") or []:
+        try:
+            level = int(x["activityLevel"])
+            if level in (0, 1, 2, 3):
+                stages.append([local(_utc_ms(x["startGMT"])), local(_utc_ms(x["endGMT"])), level])
+        except (KeyError, TypeError, ValueError):
+            continue
+
+    def series(name: str, time: str, value: str, floor: float) -> list:
+        out = []
+        for p in web.get(name) or []:
+            v = p.get(value) if isinstance(p, dict) else None
+            if _num(v) is not None and v >= floor and isinstance(p.get(time), (int, float)):
+                out.append([local(p[time]), v])
+        return out
+
+    found = {
+        "stages": stages,
+        "resp": series(
+            "wellnessEpochRespirationDataDTOList", "startTimeGMT", "respirationValue", 1
+        ),
+        "stress": series("sleepStress", "startGMT", "value", 0),
+    }
+    return {k: v for k, v in found.items() if v}
+
+
 def _span(item: dict) -> tuple[float, float] | None:
     span = (item.get("sleepStartTimestampGMT"), item.get("sleepEndTimestampGMT"))
     return span if all(isinstance(x, (int, float)) for x in span) else None
@@ -191,7 +232,7 @@ def detail(
     if head is None:
         return None
     span = _span(item)
-    curves = {"hr": [], "hrv": [], "battery": []}
+    curves = {"hr": [], "hrv": [], "battery": [], "stages": [], "resp": [], "stress": []}
     zero = _midnight_ms(day)
     kept = _Curves(conn, person_id)
     if span:
@@ -200,6 +241,8 @@ def detail(
         curves["hr"] = _window(heart, *span, offset - zero)
         battery = kept.points(day, "body_battery", "bodyBatteryValuesArray")
         curves["battery"] = _window(_to_the_edges(battery, *span), *span, offset - zero)
+    if web := garminweb.record(conn, person_id, "sleep", day):
+        curves.update(_web_curves(web, day))
     hrv = _record(conn, person_id, day, "hrv")
     readings = [
         (_utc_ms(r["readingTimeGMT"]), r.get("hrvValue"), r.get("readingTimeLocal"))

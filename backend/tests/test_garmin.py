@@ -532,3 +532,23 @@ def test_details_with_repeated_timestamp(conn):
         ],
     }
     assert garmin.store_details(conn, aid, details) == ["body_battery", "gap_speed"]
+
+
+def test_a_gateway_timeout_is_asked_again_and_named():
+    answers = [504, 504, 200]
+    asked = []
+
+    def transport(method, url, headers, timeout):
+        path = urllib.parse.urlparse(url).path
+        if path == garmin.TOKEN_PATH:
+            return 200, {}, b'{"access_token": "tok", "expires_in": 86400}'
+        asked.append(path)
+        status = answers.pop(0) if answers else 504
+        return status, {}, b"error code: 504" if status != 200 else b"[]"
+
+    client = garmin.Client("k" * 32, transport=transport, gap_s=0)
+    assert client.get("/x/y") == b"[]" and len(asked) == 3
+    with pytest.raises(garmin.GarminError) as err:  # still failing after the retries
+        client.get("/x/z")
+    assert err.value.stop_run and "slow down" in str(err.value) and "/x/z" in str(err.value)
+    assert asked.count("/x/z") == 1 + garmin.RETRY_5XX

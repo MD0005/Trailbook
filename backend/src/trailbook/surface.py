@@ -26,6 +26,13 @@ from . import __version__, db, streams
 
 SURFACE_VERSION = 1
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"  # setting "overpass_url" overrides
+# Other public servers of the same map data, asked when the first one does not answer (a busy
+# server answers 502 / 504 for hours); not used when the person sets their own `overpass_url`.
+OVERPASS_MIRRORS = (
+    "https://overpass.openstreetmap.fr/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+)
+GOOD_FOR_S = 3600.0  # the server that answered last is asked first for this long
 USER_AGENT = f"Trailbook/{__version__} (self-hosted training log; route surface)"
 MATCH_M = 25  # a way further away than this does not count
 QUERY_STEP_M = 100  # route points sent to the server: one every this many metres
@@ -203,7 +210,8 @@ class Refused(OSError):
         self.retry_after = retry_after
 
 
-_cool = {"until": 0.0, "fails": 0}  # one server per add-on: one cooldown for all callers
+_cool = {"until": 0.0, "fails": 0}  # one cooldown for all callers: all servers failed
+_good = {"url": None, "at": 0.0}  # the server that answered last
 _failed: dict[int, tuple[int, float]] = {}  # activity id -> (failures, not before) (this run)
 
 
@@ -243,8 +251,46 @@ def _retry_after(exc: urllib.error.HTTPError) -> float | None:
         return None
 
 
+def servers(conn: sqlite3.Connection) -> list[str]:
+    """The map data servers in the order they are asked: the person's own, or the main one and
+    its mirrors, the one that answered last (within GOOD_FOR_S) first."""
+    own = db.get_setting(conn, "overpass_url")
+    if own:
+        return [own]
+    urls = [OVERPASS_URL, *OVERPASS_MIRRORS]
+    first = _good["url"] if time.time() - _good["at"] < GOOD_FOR_S else None
+    return [first, *(u for u in urls if u != first)] if first in urls else urls
+
+
+def _post(urls: list[str], query: str) -> dict:
+    """The answer of the first server that gives one; the last refusal when none does. A lone
+    server busy with 502 / 503 / 504 is asked once more after a few seconds."""
+    last: Refused | None = None
+    for url in urls:
+        req = urllib.request.Request(
+            url, data=("data=" + urllib.request.quote(query)).encode(),
+            headers={"User-Agent": USER_AGENT, "Content-Type": "application/x-www-form-urlencoded"},
+        )  # fmt: skip
+        for attempt in range(2 if len(urls) == 1 else 1):
+            try:
+                with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
+                    data = json.loads(resp.read())
+            except urllib.error.HTTPError as exc:
+                if exc.code in (502, 503, 504) and not attempt and len(urls) == 1:
+                    time.sleep(5)
+                    continue
+                last = Refused(f"HTTP {exc.code} {exc.reason}", _retry_after(exc))
+                break
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                last = Refused(str(getattr(exc, "reason", exc) or exc))
+                break
+            _good["url"], _good["at"] = url, time.time()
+            return data
+    raise last or Refused("no map data server")
+
+
 def fetch_ways(
-    points: list[tuple[float, float, float]], url: str, chunk: int = CHUNK
+    points: list[tuple[float, float, float]], url: str | list[str], chunk: int = CHUNK
 ) -> list[dict]:
     """Ways with a highway tag near the route, from an Overpass server.
 
@@ -267,27 +313,13 @@ def fetch_ways(
         boxes.append(f"{min(lats) - pad_lat:.5f},{min(lons) - pad_lon:.5f},"
                      f"{max(lats) + pad_lat:.5f},{max(lons) + pad_lon:.5f}")  # fmt: skip
     ways: dict[int, dict] = {}
+    urls = [url] if isinstance(url, str) else list(url)
     for k in range(0, len(boxes), chunk):
         if k:
             time.sleep(CHUNK_GAP_S)
         union = "".join(f"way[highway]({b});" for b in boxes[k : k + chunk])
         query = f"[out:json][timeout:90];({union});out tags geom;"
-        req = urllib.request.Request(
-            url, data=("data=" + urllib.request.quote(query)).encode(),
-            headers={"User-Agent": USER_AGENT, "Content-Type": "application/x-www-form-urlencoded"},
-        )  # fmt: skip
-        for attempt in range(2):  # a busy server answers 502/504 now and then: one retry
-            try:
-                with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
-                    data = json.loads(resp.read())
-                break
-            except urllib.error.HTTPError as exc:
-                if exc.code in (429, 502, 503, 504) and not attempt and exc.code != 429:
-                    time.sleep(5)
-                    continue
-                raise Refused(f"HTTP {exc.code} {exc.reason}", _retry_after(exc)) from exc
-            except (urllib.error.URLError, TimeoutError) as exc:
-                raise Refused(str(getattr(exc, "reason", exc) or exc)) from exc
+        data = _post(urls, query)
         for el in data.get("elements", []):
             if el.get("type") == "way":
                 ways[el["id"]] = el
@@ -319,7 +351,7 @@ def compute(conn: sqlite3.Connection, activity_id: int) -> dict | None:
     left = cooldown_left()
     if left:  # the server refused lately: not asked again before the cooldown ends
         raise OSError(f"map data server busy, next try in {math.ceil(left / 60)} min")
-    url = db.get_setting(conn, "overpass_url") or OVERPASS_URL
+    url = servers(conn)
     fails = _failed.get(activity_id, (0, 0.0))[0]
     try:
         ways = fetch_ways(points, url, max(5, CHUNK >> fails))

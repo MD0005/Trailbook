@@ -50,8 +50,9 @@ async function settingsBackup(el) {
       </td></tr>`).join("");
 
   el.innerHTML = `
-    <div class="card">
-      <h3>Export <span class="title-note">(to move Trailbook to another device)</span></h3>
+    <div class="card gen-card">
+      <h3>Export</h3>
+      <div class="hint">To move Trailbook to another device.</div>
       <div class="check-list">
         <label><input type="checkbox" name="exp-files" checked> Include FIT files </label>
         <label><input type="checkbox" name="exp-secrets"> Include API keys (Garmin, intervals.icu) <span class="hint">— keep such a ZIP private</span></label>
@@ -62,14 +63,16 @@ async function settingsBackup(el) {
       </div>
     </div>
 
-    <div class="card">
-      <h3>Exports <span class="title-note">(${esc(s.exports_dir)})</span></h3>
+    <div class="card gen-card">
+      <h3>Exports</h3>
+      <div class="hint">Kept in ${esc(s.exports_dir)}</div>
       ${rows ? `<div class="scroll"><table class="data exports"><thead><tr><th>File</th><th>Created</th><th class="num">Size</th><th>Contents</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
         : hint("No exports yet.")}
     </div>
 
-    <div class="card">
+    <div class="card gen-card">
       <h3>Restore from an export</h3>
+      <div class="hint">Load the ZIP made by Create export.</div>
       <div class="upload-row">${filePicker("restore-file", ".zip")}</div>
       ${s.empty ? "" : `<div class="check-list"><label><input type="checkbox" name="restore-confirm"> Replace all data in this install <span class="hint">— cannot be undone</span></label></div>`}
       <div class="card-row" style="margin-top:12px">

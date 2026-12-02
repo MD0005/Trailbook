@@ -696,8 +696,8 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         due = scheduler.next_scan_at(c)
         return {
             "root": db.get_setting(c, "root"),
+            "folder_watch": importer.folder_enabled(c),
             "person_mode": importer.person_mode(c),
-            "data_source": db.get_setting(c, "data_source") or "folder",
             "scan_interval_min": scheduler.interval_min(c),
             "scan_interval_choices": list(scheduler.INTERVAL_CHOICES_MIN),
             "next_scan_at": due.strftime("%Y-%m-%dT%H:%M:%SZ") if due else None,
@@ -754,10 +754,8 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                 if not _allowed_root(root.resolve()):
                     raise HTTPException(400, "folder is outside the folders shared with Trailbook")
                 db.set_setting(c, "root", str(root.resolve()))
-            if "data_source" in body:
-                if body["data_source"] not in importer.DATA_SOURCES:
-                    raise HTTPException(400, "unknown data source")
-                db.set_setting(c, "data_source", body["data_source"])
+            if "folder_watch" in body:
+                db.set_setting(c, "folder_watch", "on" if body["folder_watch"] else "off")
             if "person_mode" in body:
                 if body["person_mode"] not in importer.PERSON_MODES:
                     raise HTTPException(400, "unknown person mode")
@@ -1566,8 +1564,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             ).fetchone()[0]
             last = c.execute("SELECT * FROM import_runs ORDER BY id DESC LIMIT 1").fetchone()
             progress = jobs.read_progress(c)
-            root = db.get_setting(c, "root")
-            source = db.get_setting(c, "data_source") or "folder"
+            root = importer.folder_root(c)
             due = scheduler.next_scan_at(c)
             interval = scheduler.interval_min(c)
             garmin_connected = c.execute(
@@ -1580,7 +1577,6 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         return JSONResponse(
             {
                 "root": root,
-                "data_source": source,
                 "running": running,
                 "progress": progress,
                 "files": counts,
@@ -1836,6 +1832,25 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                     cur = known[k][1]
                     k += 1
                 d[f"vo2_{g}"] = round(cur, 1) if cur is not None else None
+        # what the optional Garmin sign-in keeps of the person: race predictions, cycling FTP
+        # and the lactate threshold (the pace and the heart rate), each standing until the next
+        # one, None before the first
+        with closing(conn()) as c:
+            kept = garminweb.thresholds(c, pid)
+        days = [d["date"] for d in series]
+        fields = {
+            "ftp_w": kept["ftp"], "lt_speed": kept["lactate_speed"], "lt_hr": kept["lactate_hr"],
+        }  # fmt: skip
+        fields |= {
+            name: {day: v[key] for day, v in kept["race"].items() if key in v}
+            for name, key in (
+                ("race_5k", "time5K"), ("race_10k", "time10K"),
+                ("race_half", "timeHalfMarathon"), ("race_marathon", "timeMarathon"),
+            )
+        }  # fmt: skip
+        for name, by_day in fields.items():
+            for d, v in zip(series, garminweb.fill_forward(days, by_day), strict=True):
+                d[name] = v
         return JSONResponse(
             {
                 "series": shown,
@@ -1865,7 +1880,12 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             days = wellbeing.movement_days(c, pid, start, end) if start <= end else []
         if years:
             days = [d for d in days if d["day"][:4] in years]
-        return JSONResponse({"from": start, "to": end, "first": first, "days": days})
+        # the steps of an average day by quarter of an hour (the optional Garmin sign-in)
+        with closing(conn()) as c:
+            quarters = garminweb.steps_quarters(c, pid, start, end, years) if start <= end else None
+        return JSONResponse(
+            {"from": start, "to": end, "first": first, "days": days, "steps_quarters": quarters}
+        )
 
     async def wellbeing_sleep(request: Request):
         """Sleep overview and Sleep tiles: the nights of the time filter."""
@@ -3154,10 +3174,6 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         return JSONResponse({"started": True, "manifest": backup.summary(manifest)}, 202)
 
     async def import_scan(request: Request):
-        with closing(conn()) as c:
-            source = db.get_setting(c, "data_source") or "folder"
-            if source == "folder" and not db.get_setting(c, "root"):
-                raise HTTPException(409, "root folder is not configured")
         if not job.start(trigger="manual"):
             reason = "already running" if job.running_kind() == "scan" else "another job is running"
             return JSONResponse({"started": False, "reason": reason}, status_code=409)

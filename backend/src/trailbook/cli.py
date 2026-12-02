@@ -53,14 +53,13 @@ def _fmt_km(metres: float | None) -> str:
 def cmd_scan(conn, args) -> int:
     out = (lambda *a, **k: None) if args.quiet else print
     uploads_dir = Path(args.db).resolve().parent / "uploads"
-    # The folder is scanned only when it is the data source (or given explicitly); queued
-    # uploads are processed in any case.
-    source = db.get_setting(conn, "data_source") or "folder"
-    root = args.root or (db.get_setting(conn, "root") if source == "folder" else None)
+    # The folder is scanned when one is set (or given explicitly); queued uploads are
+    # processed in any case.
+    root = args.root or importer.folder_root(conn)
     if root:
         root = str(Path(root).resolve())
         db.set_setting(conn, "root", root)
-    elif args.root is None and source == "folder" and not args.quiet:
+    elif args.root is None and not args.quiet:
         print("No folder configured: only queued uploads are processed.")
 
     if args.low_priority:
@@ -100,7 +99,7 @@ def cmd_scan(conn, args) -> int:
         if archived:
             out(f"Archived {archived} folder files.")
 
-        if source == "garmin" and not args.no_garmin:
+        if not args.no_garmin and conn.execute("SELECT 1 FROM garmin_accounts").fetchone():
             jobs.write_progress(conn, state="running", phase="garmin", started_at=started, done=0)
 
             def garmin_progress(person, downloaded, name, sleep_days=0):

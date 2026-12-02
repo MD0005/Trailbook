@@ -104,3 +104,51 @@ def test_refused_server_cools_down(monkeypatch):
         surface.compute(Conn(), 1)
     assert calls == [surface.CHUNK, surface.CHUNK // 2]
     reset()
+
+
+def test_a_busy_server_falls_back_to_a_mirror(monkeypatch):
+    import io
+    import urllib.error
+
+    import pytest
+
+    surface._good.update(url=None, at=0.0)
+    asked = []
+
+    class Answer(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def fake(req, timeout):
+        asked.append(req.full_url)
+        if req.full_url in (surface.OVERPASS_URL, surface.OVERPASS_MIRRORS[0]) and len(asked) < 3:
+            raise urllib.error.HTTPError(req.full_url, 502, "Bad Gateway", {}, None)
+        return Answer(b'{"elements": [{"type": "way", "id": 7}]}')
+
+    monkeypatch.setattr(surface.urllib.request, "urlopen", fake)
+    monkeypatch.setattr(surface.db, "get_setting", lambda c, k: None)
+    monkeypatch.setattr(surface.time, "sleep", lambda s: None)
+    points = [(50, 20, 0), (50.001, 20, 111)]
+    urls = surface.servers(None)
+    assert urls == [surface.OVERPASS_URL, *surface.OVERPASS_MIRRORS]
+    assert [w["id"] for w in surface.fetch_ways(points, urls)] == [7]
+    assert asked == [surface.OVERPASS_URL, surface.OVERPASS_MIRRORS[0], surface.OVERPASS_MIRRORS[1]]
+    # the one that answered is asked first for a while
+    assert surface.servers(None)[0] == surface.OVERPASS_MIRRORS[1]
+    # every server busy: the last refusal is raised
+    monkeypatch.setattr(
+        surface.urllib.request,
+        "urlopen",
+        lambda req, timeout: (_ for _ in ()).throw(
+            urllib.error.HTTPError(req.full_url, 504, "Gateway Timeout", {}, None)
+        ),
+    )
+    with pytest.raises(surface.Refused, match="504"):
+        surface.fetch_ways(points, urls)
+    # the person's own server is the only one asked
+    monkeypatch.setattr(surface.db, "get_setting", lambda c, k: "https://own.example/api")
+    assert surface.servers(None) == ["https://own.example/api"]
+    surface._good.update(url=None, at=0.0)

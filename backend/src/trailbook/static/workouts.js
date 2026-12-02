@@ -137,7 +137,7 @@ async function settingsWorkouts(el) {
   const rowHtml = (p) => {
     const a = accounts[p.id];
     const st = a ? ST[a.status] || [a.status, ""] : ["not connected", "muted"];
-    return `<div class="garmin-person" data-iperson="${esc(p.id)}">
+    return `<div class="garmin-person ${a?.key_hint ? "on" : ""}" data-iperson="${esc(p.id)}">
       <div class="garmin-head"><span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span>${state(st[0], st[1])}
         ${a?.athlete ? `<span class="hint">intervals.icu: ${esc(a.athlete)}</span>` : ""}</div>
       ${a?.last_error ? `<div class="hint garmin-err">${esc(a.last_error)}</div>` : ""}
@@ -152,15 +152,17 @@ async function settingsWorkouts(el) {
       </div>
     </div>`;
   };
-  el.innerHTML = `<div class="card">
-      <h3>Send workouts to a Garmin watch <span class="title-note">(through intervals.icu, free)</span></h3>
+  el.innerHTML = `<div class="card gen-card">
+      <h3>Send workouts to a Garmin watch</h3>
+      <div class="hint">Through intervals.icu, free.</div>
+      <div>Instructions:</div>
       <ol class="plain steps">
         <li>Create an account on <b>intervals.icu</b> and connect Garmin Connect there (Settings › Connections › Garmin).</li>
         <li>In that Garmin connection turn on <b>Upload planned workouts</b>.</li>
         <li>In intervals.icu set your <b>threshold heart rate (LTHR)</b> for running and cycling, and the <b>threshold pace</b> for running (pace targets).</li>
         <li>intervals.icu › Settings › Developer settings › <b>API key</b>: copy it and paste it below.</li>
       </ol>
-      <div class="garmin-people">${people.map(rowHtml).join("") || hint("Add people first (Settings › People).")}</div>
+      <div class="garmin-people half">${people.map(rowHtml).join("") || hint("Add people first (Settings › People).")}</div>
     </div>`;
   const reload = () => settingsWorkouts(el);
   el.querySelectorAll("[data-iperson]").forEach((box) => {

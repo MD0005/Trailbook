@@ -685,6 +685,10 @@ to the day you wake up, and times are the watch's local time.
   bedtime = the value at wake-up less what was charged. Where a Body Battery reading does not
   fall on the first or last minute of the night, that point lies on the line between the readings
   on both sides.
+- **With the Garmin Connect sign-in**: the stages come as stretches of deep, light, REM or awake
+  (their totals equal Garmin's), drawn as a column a minute; the breathing is a reading about every
+  2 minutes (0 and below are not shown); the stress through the night about every 3 minutes
+  (unmeasured stretches are left out).
 - Garmin keeps the curves (heart rate, HRV, Body Battery) only for the last months; older nights
   show the tiles without them. Stress, breathing and the sleep stages over the night are not
   available from Garmin Connect.
@@ -717,11 +721,37 @@ local days.
   least the upper quartile of all falls while awake (at least 8 falls are needed); *Peak hour* and *Calmest hour* count the awake hours only (hours inside a sleep window
   are left out); an hour needs readings on a quarter of the rows. The sleep frames are Garmin's
   sleep windows (the evening part on the row before); on weeks and months the average window.
+- **Stress by hour** (with the Garmin Connect sign-in): Garmin measures stress about every 3 minutes;
+  the readings of an hour are averaged (activity and other times it could not tell are left out).
+  *Most stressful hour* and *Calmest hour* count the awake hours only; *Heaviest hours* marks the
+  awake cells in the top quarter of all of them (at least 8 are needed).
+- **Training readiness** (with the sign-in): Garmin's score of the morning (else the first of the day);
+  the levels are Garmin's (Prime from 95, High from 75, Moderate from 50, Low from 25). The parts in
+  the tooltip are Garmin's percentages (sleep, HRV, stress history, load, recovery time, sleep
+  history). *Recovery time* is read as minutes from the day's last entry and shown in hours; the
+  meaning was guessed from the values, compare it with Garmin Connect.
+- **Steps by time of day** (with the sign-in): Garmin gives the steps of a day by quarter of an hour;
+  the strip shows the average of the days of the period that have them. The quarter data is
+  downloaded from the first sign-in on, 90 days a day, so older days fill in over the next days; until
+  then the strip counts fewer days than the Steps a day chart does.
 - **Training load** (Additional series): Fitness's daily load, the average over the days of the
   column (rest days count as 0). The load of a day is felt in the nights after it, so it may show
   one column before an HRV dip - a coincidence in time, not proof of a cause.
 - Not available: training readiness and recovery time (not imported), stress and steps by hour
   (not in Garmin Connect's API).
+
+## Fitness › FTP, lactate threshold, race predictions
+
+With the Garmin Connect sign-in, from what Garmin keeps itself (the history is read back to the
+*Download from* date, then a day at a time). Each value stands until the next one Garmin gives.
+
+- **FTP**: Garmin's cycling functional threshold power.
+- **Lactate threshold**: Garmin's running threshold, shown as pace (min/km) with the heart rate at
+  the threshold. Garmin keeps the speed tenfold (0,4 for 4,0 m/s); it was checked against the
+  pace of the runs.
+- **Race predictions**: the time Garmin predicts for 5 km, 10 km, a half marathon and a marathon
+  from your recent training and fitness; Garmin gives one for every day. The trend is the same fit as
+  the weight's. *Progress* is the change of the predicted time over the period (negative: faster).
 
 ## Wellbeing › Body
 

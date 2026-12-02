@@ -139,10 +139,21 @@ class _Unavailable(Exception):
     """Garmin does not give this to the key (or has nothing): skipped, the run goes on."""
 
 
+class _Transient(Exception):
+    """Garmin answered with a server error (after the client asked again): this one is skipped,
+    its day is asked again later, and the run goes on - until MAX_BAD of them."""
+
+
+MAX_BAD = 3  # server errors of one run (days or windows) before it stops
+
+
 def _ask(client: garmin.Client, path: str, params: dict | None = None):
     try:
         return json.loads(client.get(path, params) or b"null")
     except garmin.GarminError as exc:
+        if exc.status is not None and exc.status >= 500:
+            log.warning("Garmin %s: %s", path, exc)
+            raise _Transient from None
         # 403: this resource is not allowed (a refused key fails with 401)
         if exc.stop_run or (isinstance(exc, garmin.AuthError) and exc.status != 403):
             raise
@@ -184,6 +195,22 @@ def _todo(conn: sqlite3.Connection, pid: str, floor: date, today: date) -> list[
     return out
 
 
+def _mark_asked(conn: sqlite3.Connection, pid: str, days: list[date]) -> None:
+    """Days that could not be asked for now: left alone for LATE_WAIT_H hours, not done."""
+    for d in days:
+        conn.execute(
+            """INSERT INTO garmin_sleep_days (person_id, day, asked_at, done) VALUES (?, ?, ?, 0)
+               ON CONFLICT(person_id, day) DO UPDATE SET asked_at = excluded.asked_at""",
+            (pid, d.isoformat(), importer.now_iso()),
+        )
+
+
+def _too_many(stats: dict) -> garmin.GarminError:
+    return garmin.GarminError(
+        "Garmin keeps answering with server errors (sleep and night data)", 504, True
+    )
+
+
 def fetch(
     conn: sqlite3.Connection,
     client: garmin.Client,
@@ -191,36 +218,57 @@ def fetch(
     today: date | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> int:
-    """One run for one person; returns the days that gave data. Refusals and server errors
-    stop the run (the days not finished stay to do). A key without access to the sleep data
-    is skipped quietly."""
+    """One run for one person; returns the days that gave data. Refusals stop the run (the days
+    not finished stay to do), so do MAX_BAD server errors; fewer of them only leave their day
+    for later. A key without access to the sleep data is skipped quietly."""
     today = today or date.today()
     floor = date.fromisoformat(garmin.history_floor(conn, pid, today))
     n = 0
+    stats = {"bad": 0}  # server errors of this run
     for window in _windows(_todo(conn, pid, floor, today)):
         span = {"startDate": window[-1].isoformat(), "endDate": window[0].isoformat()}
+        incomplete = False
         try:
             nights = _ask(client, SLEEP_PATH, span)
         except _Unavailable:
             return n
+        except _Transient:  # these days wait; the next ones go on
+            _mark_asked(conn, pid, window)
+            stats["bad"] += 1
+            if stats["bad"] >= MAX_BAD:
+                raise _too_many(stats) from None
+            continue
         try:
             battery = _ask(client, BATTERY_PATH, {**span, "chunks": BATTERY_CHUNKS})
         except _Unavailable:
             battery = None
+        except _Transient:  # without its curve a day is not settled
+            battery, incomplete = None, True
+            stats["bad"] += 1
         ranged = {
             "sleep": {x.get("calendarDate"): x for x in nights or [] if isinstance(x, dict)},
             "body_battery": {x.get("date"): x for x in battery or [] if isinstance(x, dict)},
         }
         for d in window:
-            n += _fetch_day(conn, client, pid, d, today, ranged)
+            n += _fetch_day(conn, client, pid, d, today, ranged, stats, incomplete)
             if progress:
                 progress(d.isoformat())
     return n
 
 
-def _fetch_day(conn, client, pid: str, d: date, today: date, ranged: dict) -> int:
+def _fetch_day(
+    conn,
+    client,
+    pid: str,
+    d: date,
+    today: date,
+    ranged: dict,
+    stats: dict,
+    incomplete: bool = False,
+) -> int:
     day = d.isoformat()
     got = {kind: store(conn, pid, day, kind, items.get(day)) for kind, items in ranged.items()}
+    failed = incomplete
     for kind, path, params in (
         ("heart_rate", HEART_PATH, {"date": day}),
         ("hrv", HRV_PATH.format(day=day), None),
@@ -231,14 +279,23 @@ def _fetch_day(conn, client, pid: str, d: date, today: date, ranged: dict) -> in
             got[kind] = store(conn, pid, day, kind, _ask(client, path, params))
         except _Unavailable:
             got[kind] = False
+        except _Transient:  # the rest of the day is asked for; this one again later
+            got[kind] = False
+            failed = True
+            stats["bad"] += 1
+            if stats["bad"] >= MAX_BAD:
+                break
     night = any(got[k] for k in KINDS if k != "day")
-    # settled: no longer one of the recent days, and it gave a night or is too old to get one
+    # settled: no longer one of the recent days, it gave a night or is too old to get one, and
+    # Garmin did not fail on it
     age = (today - d).days
-    done = age >= RECENT - 1 and (night or age >= LATE_DAYS)
+    done = age >= RECENT - 1 and (night or age >= LATE_DAYS) and not failed
     conn.execute(
         """INSERT INTO garmin_sleep_days (person_id, day, asked_at, done) VALUES (?, ?, ?, ?)
            ON CONFLICT(person_id, day) DO UPDATE SET asked_at = excluded.asked_at,
                done = MAX(done, excluded.done)""",
         (pid, day, importer.now_iso(), int(done)),
     )
+    if stats["bad"] >= MAX_BAD:
+        raise _too_many(stats)
     return int(night)

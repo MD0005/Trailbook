@@ -19,56 +19,57 @@ async function settingsMcp(el) {
   let data = await api("mcp");
   PERSONS = await api("persons");
   let shown = false; // the token, hidden on every visit
-  let confirming = false; // Home Assistant app: the port note waits for OK before MCP is on
   const people = realPeople();
   const toggle = (attr, on) => `<button class="badge ${on ? "on" : ""}" ${attr} aria-pressed="${on}">${on ? "On" : "Off"}</button>`;
+  const fit = (box) => box.replace('class="ha-copy"', 'class="ha-copy fit"');
 
   const paint = () => {
     const url = mcpAddress(data);
-    const portNote = `<p><b>The port is closed at first: enter ${data.port || 8100} in Home Assistant › Apps › Trailbook › Configuration › Network, save and restart the app.</b></p>`;
-    const access = `<div class="card">
-      <div class="card-head"><h3>MCP <span class="title-note">(read-only access for an AI assistant in your local network)</span></h3>
-        <span class="spacer"></span><div class="badges">${toggle("data-mcp-on", data.enabled)}</div></div>
-      ${hint("What the assistant reads is sent to its provider, for example Anthropic.")}
+    const on = data.enabled;
+    // The connection steps: the switch is the first one, the rest appears once MCP is on.
+    const steps = `<div>Instructions:</div>
+        <ol class="plain steps">
+          <li>Switch MCP on.
+            <div class="badges mcp-below">${toggle("data-mcp-on", on)}</div></li>
+          ${data.addon ? `<li>Open the port: enter <b>${data.port || 8100}</b> in Home Assistant › Apps › Trailbook › Configuration › Network, save and restart the app.</li>` : ""}
+          ${on ? `<li>Download the extension.
+            <div class="badges mcp-below"><button class="badge" data-mcp-download>Download extension</button></div></li>
+          <li>Claude Desktop › Settings › Extensions › Advanced settings › Install extension: pick the file (not <b>Connectors</b>, they cannot reach a local address).</li>
+          <li>Check the address, paste the token (both are below), switch the extension on.</li>
+          <li>Ask, for example: “Compare my marathon preparations of the last 5 years.”</li>` : ""}
+        </ol>`;
+    const access = `<div class="card gen-card">
+      <h3>MCP</h3>
+      <div class="hint">Read-only access for an AI assistant in your local network. What it reads is sent to its provider, for example Anthropic.</div>
+      <div class="hint">Trailbook must be running and reachable from the computer with Claude Desktop.</div>
+      ${steps}
     </div>`;
-    if (!data.enabled) {
-      el.innerHTML = access + (confirming
-        ? `<div class="card">${portNote}<div class="badges"><button class="badge" data-mcp-ok>OK</button></div></div>`
-        : "");
+    if (!on) {
+      el.innerHTML = access;
       return bind();
     }
-    const person = (p) => `<tr><td><span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span></td>
-      <td class="actions">${toggle(`data-mcp-person="${esc(p.id)}"`, data.persons.includes(p.id))}</td></tr>`;
+    const person = (p) => `<div class="garmin-person mcp-person ${data.persons.includes(p.id) ? "on" : ""}"><span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span>
+      ${toggle(`data-mcp-person="${esc(p.id)}"`, data.persons.includes(p.id))}</div>`;
     el.innerHTML = `${access}
-      <div class="card">
+      <div class="card gen-card">
         <h3>Shared people</h3>
-        <div class="table-wrap"><table class="ha-sensors"><tbody>${people.map(person).join("")}</tbody></table></div>
+        <div class="hint">The assistant sees only the people switched on.</div>
+        <div class="garmin-people half">${people.map(person).join("")}</div>
         ${data.persons.length ? "" : state("Switch on at least one person.", "warn")}
       </div>
-      <div class="card">
+      <div class="card gen-card">
         <h3>Connection</h3>
+        <div class="hint">Paste both into the extension.</div>
         <div class="panel-title">Address</div>
-        ${haCopyBox(url)}
+        ${fit(haCopyBox(url))}
         ${url.startsWith("http://") && !url.startsWith("http://127.0.0.1") ? hint("Not encrypted: use it only in a network you trust.") : ""}
-        ${data.addon ? portNote : ""}
         <div class="panel-title">Token</div>
-        <div class="ha-copy"><pre class="ha-yaml" data-mcp-token>${shown ? esc(data.token) : "•".repeat(24)}</pre>
+        <div class="ha-copy fit"><pre class="ha-yaml" data-mcp-token>${shown ? esc(data.token) : "•".repeat(24)}</pre>
           <button type="button" class="ha-copy-btn" title="Copy" aria-label="Copy" data-mcp-copy>${ICON_COPY}</button></div>
         <div class="badges">
           <button class="badge" data-mcp-show>${shown ? "Hide token" : "Show token"}</button>
           <button class="badge danger" data-mcp-new>New token</button>
         </div>
-      </div>
-      <div class="card">
-        <h3>Claude Desktop</h3>
-        <ol class="plain steps">
-          <li>Download the extension.</li>
-          <li>Claude Desktop › Settings › Extensions › Advanced settings › Install extension: pick the file (not <b>Connectors</b>, they cannot reach a local address).</li>
-          <li>Check the address, paste the token, switch the extension on.</li>
-          <li>Ask, for example: “Compare my marathon preparations of the last 5 years.”</li>
-        </ol>
-        <div class="badges"><button class="badge" data-mcp-download>Download extension</button></div>
-        ${hint(`Trailbook must be running and reachable from that computer.`)}
       </div>`;
     bind();
   };
@@ -84,18 +85,7 @@ async function settingsMcp(el) {
 
   const bind = () => {
     bindCopy(el);
-    el.querySelector("[data-mcp-on]").onclick = () => {
-      if (!data.enabled && data.addon) {
-        confirming = !confirming;
-        return paint();
-      }
-      save({ enabled: !data.enabled });
-    };
-    const ok = el.querySelector("[data-mcp-ok]");
-    if (ok) ok.onclick = () => {
-      confirming = false;
-      save({ enabled: true });
-    };
+    el.querySelector("[data-mcp-on]").onclick = () => save({ enabled: !data.enabled });
     el.querySelectorAll("[data-mcp-person]").forEach((b) => b.onclick = () => {
       const id = b.dataset.mcpPerson;
       save({ persons: data.persons.includes(id) ? data.persons.filter((p) => p !== id) : [...data.persons, id] });
