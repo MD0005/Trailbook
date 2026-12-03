@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.38
+
+### Added
+- Activity thumbnails are kept ready (the newest 100 of each person), so map and shading show at
+  once.
+- Settings › General: choose the thumbnails' map, colours and relief, for light and dark theme.
+- Settings › General › Storage: how many records are stored for each person, and their source.
+- Map: hovering a line highlights the whole activity.
+- Gear › Equipment has a Time filter.
+
+### Changed
+- Garmin Connect sign-in: one "Download now" and one download schedule for everyone signed in.
+
+### Fixed
+- The route coloured by speed, heart rate, power etc. stays visible when zoomed out.
+- A one-day period no longer ends in an error on Wellbeing; the Time filter says that trends need
+  a longer period.
+
 ## 0.1.37
 
 ### Added
