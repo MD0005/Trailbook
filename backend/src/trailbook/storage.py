@@ -1,4 +1,5 @@
-"""Settings › General › Storage: how many files Trailbook keeps, where, and their size.
+"""Settings › General › Storage: how many files Trailbook keeps, where, and their size, and
+how many records the database holds per person.
 
 Counted when the page asks, nothing stored. Only the standard library.
 """
@@ -6,10 +7,11 @@ Counted when the page asks, nothing stored. Only the standard library.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable
+import sqlite3
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from . import backup
+from . import backup, garminweb
 
 
 def _walk(folder: Path, skip: Iterable[Path] = ()) -> tuple[int, int]:
@@ -36,6 +38,196 @@ def _walk(folder: Path, skip: Iterable[Path] = ()) -> tuple[int, int]:
     return files, size
 
 
+def _by_person(table: str, where: str = "1", count: str = "COUNT(*)") -> str:
+    return f"SELECT person_id, {count} FROM {table} WHERE {where} GROUP BY person_id"
+
+
+def _of_activity(table: str, where: str = "1") -> str:
+    return (
+        f"SELECT a.person_id, COUNT(*) FROM {table} t JOIN activities a ON a.id = t.activity_id "
+        f"WHERE {where} GROUP BY a.person_id"
+    )
+
+
+def _of_file(table: str, where: str, count: str) -> str:
+    return (
+        f"SELECT f.person_id, {count} FROM {table} t JOIN files f ON f.id = t.file_id "
+        f"WHERE {where} GROUP BY f.person_id"
+    )
+
+
+# The history Home Assistant gave of the equipment's sensors, by whose Equipment list names them.
+_EQUIPMENT_DAYS = """SELECT u.person_id, COUNT(*) FROM ui_settings u
+    JOIN json_each(u.value) j ON j.type = 'object'
+    JOIN equipment_days d ON d.entity = json_extract(j.value, '$.entity')
+    WHERE u.key = 'equipment' GROUP BY u.person_id"""
+
+
+def _garmin_gear(count: Callable[[sqlite3.Connection, str], int]):
+    """Garmin's gear is one packed record per person, so it is unpacked to be counted."""
+
+    def query(conn: sqlite3.Connection):
+        people = conn.execute("SELECT DISTINCT person_id FROM garmin_web_data").fetchall()
+        return [(row[0], count(conn, row[0])) for row in people]
+
+    return query
+
+
+# Where a row's records come from (the table's Source column).
+WATCH = "Watch files"
+ALL = "All sources"
+API = "Garmin API"
+WEB = "Garmin sign-in"
+HA = "Home Assistant"
+OWN = "Trailbook, computed"
+OWN_IN = "Entered in Trailbook"
+
+
+# Where an activity came from, read off its file: the first one it was imported from. A member
+# named like Strava's export, a download by the Garmin API key, the watched folder (also once
+# its files are archived under `_folder`), else an upload.
+_ORIGIN = """CASE
+    WHEN f.zip_member LIKE 'activities/%' OR f.zip_member LIKE '%/activities/%'
+        OR f.zip_member LIKE 'activities.csv#%' THEN 'strava'
+    WHEN f.rel_path LIKE '@uploads/%/garmin-%' THEN 'api'
+    WHEN substr(f.rel_path, 1, 17) = '@uploads/_folder/' OR f.rel_path NOT LIKE '@uploads/%'
+        THEN 'folder'
+    ELSE 'upload' END"""
+
+
+def _activities_from(origin: str) -> str:
+    return f"""SELECT a.person_id, COUNT(*) FROM activities a
+        JOIN files f ON f.id = (SELECT MIN(id) FROM files WHERE activity_id = a.id)
+        WHERE {_ORIGIN} = '{origin}' GROUP BY a.person_id"""
+
+
+# What Settings counts, by group: one row = one plain count per person (SQL, or a function of
+# the connection giving the same pairs). A new kind of data gets a line here.
+RECORDS: list[tuple[str, list[tuple]]] = [
+    (
+        "Activities (count)",
+        [
+            ("Activities", ALL, _by_person("activities")),
+            ("Activities", API, _activities_from("api")),
+            ("Activities", "Strava export", _activities_from("strava")),
+            ("Activities", "Watched folder", _activities_from("folder")),
+            ("Activities", "Upload", _activities_from("upload")),
+            ("With a GPS route", ALL, _by_person("activities", "has_gps = 1")),
+            ("Laps", ALL, _of_activity("laps")),
+            ("Data streams", ALL, _of_activity("streams")),
+            ("Best efforts", OWN, _of_activity("best_efforts")),
+            ("Segment efforts", OWN, _of_activity("segment_efforts")),
+            ("Visited tiles by activity", OWN, _of_activity("activity_tiles")),
+            ("Records for notifications", OWN, _by_person("record_events")),
+            ("Garmin Connect activities", API, _by_person("garmin_activities")),
+            ("Garmin Connect data streams", API, _of_activity("connect_streams")),
+        ],
+    ),
+    (
+        "Sleep and night (days)",
+        [
+            ("Sleep", API, _by_person("garmin_sleep", "kind = 'sleep'")),
+            ("HRV", API, _by_person("garmin_sleep", "kind = 'hrv'")),
+            ("Heart rate", API, _by_person("garmin_sleep", "kind = 'heart_rate'")),
+            ("Body Battery", API, _by_person("garmin_sleep", "kind = 'body_battery'")),
+            ("Pulse Ox", API, _by_person("garmin_sleep", "kind = 'spo2'")),
+            ("Sleep stages and night stress", WEB, _by_person("garmin_web_data", "kind = 'sleep'")),
+        ],
+    ),
+    (
+        "Daily (days)",
+        [
+            ("Daily summaries", API, _by_person("garmin_days")),
+            (
+                "Steps from watch files",
+                WATCH,
+                _of_file("daily_parts", "t.metric LIKE 'steps:%'", "COUNT(DISTINCT t.day)"),
+            ),
+            (
+                "Stress from watch files",
+                WATCH,
+                _of_file("daily_parts", "t.metric = 'stress'", "COUNT(DISTINCT t.day)"),
+            ),
+            ("Steps by quarter hour", WEB, _by_person("garmin_web_data", "kind = 'steps'")),
+            ("Stress through the day", WEB, _by_person("garmin_web_data", "kind = 'stress'")),
+            ("Training readiness", WEB, _by_person("garmin_web_data", "kind = 'readiness'")),
+            ("Race predictions", WEB, _by_person("garmin_web_data", "kind = 'race'")),
+        ],
+    ),
+    (
+        "Body (weigh-ins)",
+        [
+            ("From files", WATCH, _of_file("body_parts", "1", "COUNT(*)")),
+            ("From Garmin Connect", API, _by_person("garmin_weights")),
+        ],
+    ),
+    (
+        "Fitness markers, Garmin (entries)",
+        [
+            ("FTP", WEB, _by_person("garmin_web_data", "kind = 'ftp'")),
+            (
+                "Lactate threshold heart rate",
+                WEB,
+                _by_person("garmin_web_data", "kind = 'lactate_hr'"),
+            ),
+            (
+                "Lactate threshold pace",
+                WEB,
+                _by_person("garmin_web_data", "kind = 'lactate_speed'"),
+            ),
+            ("Endurance score", WEB, _by_person("garmin_web_data", "kind = 'endurance'")),
+            ("Training status", WEB, _by_person("garmin_web_data", "kind = 'training_status'")),
+        ],
+    ),
+    (
+        "Gear (count)",
+        [
+            ("Devices", WATCH, _by_person("devices")),
+            ("Equipment history, Home Assistant (days)", HA, _EQUIPMENT_DAYS),
+            ("Garmin gear", WEB, _garmin_gear(lambda c, p: len(garminweb.gear_list(c, p)))),
+            (
+                "Activities with Garmin gear",
+                WEB,
+                _garmin_gear(
+                    lambda c, p: len(
+                        {i for g in garminweb.gear_use(c, p).values() for i in g.get("ids") or []}
+                    )
+                ),
+            ),
+        ],
+    ),
+    (
+        "Other (count)",
+        [
+            ("Files read", ALL, _by_person("files")),
+            ("Planned workouts", OWN_IN, _by_person("planned_workouts")),
+            ("Workout templates", OWN_IN, _by_person("workout_templates")),
+        ],
+    ),
+]
+
+
+def records(conn: sqlite3.Connection) -> dict:
+    """{persons: [{id, label}], groups: [{title, rows: [{label, source, counts: {person: n}}]}]};
+    rows and groups without any record are left out, as are people without one."""
+    groups, seen = [], set()
+    for title, rows in RECORDS:
+        found = []
+        for label, source, query in rows:
+            found_rows = query(conn) if callable(query) else conn.execute(query)
+            counts = {pid: n for pid, n in found_rows if pid and n}
+            if counts:
+                seen |= set(counts)
+                found.append({"label": label, "source": source, "counts": counts})
+        if found:
+            groups.append({"title": title, "rows": found})
+    persons = conn.execute("SELECT id, label FROM persons ORDER BY sort_order, label")
+    return {
+        "persons": [{"id": i, "label": n or i} for i, n in persons if i in seen],
+        "groups": groups,
+    }
+
+
 def usage(db_path: str | Path, root: str | None = None) -> dict:
     """{items: [{key, path, files, bytes}], files, bytes}: the database (with its journal
     and copies), the files uploaded or downloaded, the watched folder `root`, the exports, the
@@ -45,6 +237,7 @@ def usage(db_path: str | Path, root: str | None = None) -> dict:
     uploads = backup.uploads_dir(db_path)
     exports = backup.exports_dir(db_path).resolve()
     tiles = data / "tilecache"
+    pictures = data / "thumbs"
 
     database = [p for p in data.glob(f"{db_path.name}*") if p.is_file()]
     found = [("database", data, (len(database), sum(p.stat().st_size for p in database)))]
@@ -55,7 +248,8 @@ def usage(db_path: str | Path, root: str | None = None) -> dict:
         found.append(("folder", folder, _walk(folder, [exports])))
     found.append(("exports", exports, _walk(exports)))
     found.append(("tiles", tiles, _walk(tiles)))
-    files, size = _walk(data, [uploads, exports, tiles])
+    found.append(("thumbs", pictures, _walk(pictures)))
+    files, size = _walk(data, [uploads, exports, tiles, pictures])
     found.append(("other", data, (files - len(database), size - found[0][2][1])))
 
     items = [

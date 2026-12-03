@@ -472,6 +472,12 @@ def test_garmin_gear_without_home_assistant(tmp_path, monkeypatch):
     assert equipment.activity_ids(c, "ann", "gear:z")[1] == [2]
     assert [x["key"] for x in equipment.of_activity(c, 2)] == ["gear:z"]
     assert [i[0]["key"] for i in equipment.stored(c, "ann")] == ["gear:z"]
+    # a period: only what was used then; equipment not used in it is left out
+    inside = equipment.summary(c, "ann", "2026-05-01", "2026-05-31")["items"]
+    assert [(x["key"], x["activities"], x["limit_km"], x["uses"]) for x in inside] == [
+        ("gear:z", 1, None, 1)
+    ]
+    assert equipment.summary(c, "ann", "2026-06-01", "2026-06-30")["items"] == []
 
 
 def test_garmin_numbers_win_over_a_sensor_with_the_same_gear(tmp_path, ha):

@@ -154,10 +154,7 @@ th, td { text-align: left; padding: 6px 10px; white-space: nowrap; }
 td { border-top: 1px solid var(--line); }
 td.wrap { white-space: normal; overflow-wrap: anywhere; min-width: 160px; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-/* Settings › Imported: one line per row; the file name only (full path on hover) */
-.file-short { display: inline-block; max-width: 220px; overflow: hidden; text-overflow: ellipsis;
-              vertical-align: middle; }
-td.content-cell { max-width: 520px; overflow: hidden; text-overflow: ellipsis; }
+td.content-cell { min-width: 280px; max-width: 720px; overflow: hidden; text-overflow: ellipsis; }
 .day-parts { display: inline-flex; gap: 6px; margin-left: 10px; vertical-align: middle; }
 .day-part { display: inline-flex; cursor: default; }
 td.actions { text-align: right; width: 1%; }
@@ -249,12 +246,10 @@ header button.icon svg { width: 18px; height: 18px; }
 .tile-map { height: 160px; border-radius: 10px; background: var(--bg); display: flex;
             align-items: center; justify-content: center; overflow: hidden; }
 svg.tile-track { width: 100%; height: 100%; }
-/* Large tiles: static map in one style, Faded light, in both themes */
-.faded-tiles { filter: saturate(.2) contrast(.7) brightness(1.15); }
 .relief-tiles { opacity: .8; }
 :root[data-theme="dark"] .relief-tiles { opacity: .55; }
-/* dark theme: the tile maps dark too, like the segment maps */
-:root[data-theme="dark"] .faded-tiles { filter: grayscale(1) invert(1) brightness(.78) contrast(.82); }
+
+.thumb-badges { flex-wrap: wrap; }
 
 /* Settings tabs */
 .tabs { display: flex; gap: 4px; margin-bottom: 16px; padding: 4px; border-radius: 12px;
@@ -517,9 +512,21 @@ tr.filters-row input, tr.filters-row select { background: var(--surface); }
 }
 @media (max-width: 560px) { .garmin-people.half .garmin-form:not(.one) { grid-template-columns: 1fr; } }
 table.storage { width: auto; }
-table.storage th:first-child, table.storage td:first-child,
+/* Storage: two compact blocks side by side, everything in one size like the hint above */
+.storage-cols { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 24px; margin-top: 8px; }
+.storage-block { max-width: 100%; border-radius: 10px; } /* rounds the table's outer corners */
+table.storage { line-height: 1.45; font-variant-numeric: tabular-nums; }
+table.storage code, table.storage td.src { font: inherit; color: var(--muted); }
+table.storage td.src { font-size: 12px; }
 table.exports th:first-child, table.exports td:first-child { padding-left: 0; }
-table.storage td:nth-child(3), table.storage th:nth-child(3) { padding-right: 24px; }
+table.storage-files td:nth-child(3), table.storage-files th:nth-child(3) { padding-right: 16px; }
+/* both Storage tables alike; a group's name as a row of its own */
+/* white lines between rows and columns on a faint tint of the accent */
+table.data.storage th, table.storage td { padding: 2px 8px; border: 1px solid var(--surface); font-size: 12px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+table.data.storage thead th { position: static; background: color-mix(in srgb, var(--accent) 13%, var(--surface)); }
+table.storage .storage-group td, table.storage-files tbody tr:last-child td { font-weight: 700;
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface)); }
 .accent-pick { flex-direction: column; gap: 4px; padding: 2px; background: transparent; color: var(--muted); }
 .accent-pick span { width: 28px; height: 28px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0,0,0,.08);
                     transition: transform .1s; }
@@ -674,6 +681,7 @@ tr.filters-row .tpick { min-width: 150px; }
 .steps { margin: 8px 0 12px; padding-left: 20px; font-size: 13px; line-height: 1.6; }
 .garmin-people { display: grid; gap: 12px; margin-top: 14px; }
 .garmin-person { padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.garmin-head .day-parts { flex-basis: 100%; margin-left: 0; } /* the content icons on a row of their own */
 .garmin-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
 .garmin-who { display: inline-flex; align-items: center; gap: 8px; }
 .garmin-err { margin-top: 6px; color: var(--bad, #b91c1c); }

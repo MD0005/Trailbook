@@ -82,12 +82,15 @@ function eqBindOptions(panel, sensors, redraw) {
   });
 }
 
-async function renderEquipment(sw) {
-  view.innerHTML = `${pageHead("Gear", badgeHtml("eq-options", "Options", "", { panel: `<div class="opt-panel gear-panel">${loaderHtml()}</div>` }), sw)}<div class="page-loader">${loaderHtml()}</div>`;
+async function renderEquipment(sw, params = {}) {
+  const time = Object.fromEntries(Object.entries(filterQuery(params)).filter(([k]) => TIME_KEYS.includes(k)));
+  const window = Object.keys(time).length ? statWindow(params) : null;
+  view.innerHTML = `${pageHead("Gear", timeBadge(params) + badgeHtml("eq-options", "Options", "", { panel: `<div class="opt-panel gear-panel">${loaderHtml()}</div>` }), sw)}<div class="page-loader">${loaderHtml()}</div>`;
   const head = view.querySelector(".page-head");
   bindBadges(head);
   bindGearTabs(head);
-  const [data, found] = await Promise.all([api("equipment?" + new URLSearchParams({ person: CURRENT })), api("equipment/sensors?" + new URLSearchParams({ person: CURRENT }))]);
+  bindFilterBadges(head, "#/gear/equipment", params);
+  const [data, found] = await Promise.all([api("equipment?" + new URLSearchParams({ person: CURRENT, ...(window ? { from: window[0], to: window[1] } : {}) })), api("equipment/sensors?" + new URLSearchParams({ person: CURRENT }))]);
   const loader = view.querySelector(".page-loader");
   if (!loader || !head.isConnected) return; // another page meanwhile
   loader.remove();
@@ -97,6 +100,10 @@ async function renderEquipment(sw) {
   eqBindOptions(panel, found.sensors, () => redraw());
   const items = data.items;
   if (!items.length) {
+    if (window) {
+      view.insertAdjacentHTML("beforeend", `<div class="card">${hint("No equipment used in this period.")}</div>`);
+      return;
+    }
     view.insertAdjacentHTML("beforeend", `<div class="card">${hint(APP.ha ? "Add a shoe or bike sensor from Home Assistant, or a gear of the Garmin Connect sign-in, in Options." : "Add a gear of the Garmin Connect sign-in in Options.")}</div>`);
     return;
   }
@@ -106,7 +113,7 @@ async function renderEquipment(sw) {
     d.href = "#/activities?" + new URLSearchParams({ equipment: d.key });
     d.image = null;
   });
-  const days = data.first_day ? [data.first_day, todayDay()] : null;
+  const days = window || (data.first_day ? [data.first_day, todayDay()] : null);
   view.insertAdjacentHTML("beforeend", `<div class="gear-rings"></div>
     ${days ? `<div class="card gear-span-card"><h3 class="chart-title" data-tip="The days the sensor grew; a break of 30 days or more is left empty">${metricIcon("date", 18)}<span>In use</span></h3>${gearSpans(eqRows(items), days, eqBar)}</div>` : ""}
     <div class="card gear-table-card"><h3 class="chart-title" data-tip="The most distance first">${metricIcon("distance_total", 18)}<span>Equipment</span></h3>${eqTable(items)}

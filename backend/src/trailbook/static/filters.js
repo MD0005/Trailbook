@@ -85,6 +85,8 @@ const filterActions = (kind, active) => `<div class="panel-actions">
 
 // ---- Time --------------------------------------------------------------------------------
 
+const TREND_PAGES = /^#\/(fitness|stats|sleep|wellbeing|compare)/;
+
 function timeBadge(params) {
   const { first, n } = timeBounds();
   const lo = params.from ? Math.max(0, Math.min(n, Math.round((toDay(params.from) - toDay(first)) / DAY))) : 0;
@@ -98,6 +100,7 @@ function timeBadge(params) {
       <div class="tf-values"><span data-tf-date="lo"></span><span data-tf-date="hi"></span></div>
       <div class="chips tf-last"><button class="chip" data-tf-last="">All time</button>${LAST_PERIODS.map(([k, l]) => `<button class="chip" data-tf-last="${k}">${l}</button>`).join("")}</div>
       <div class="chips tf-years">${years.map((y) => `<button class="chip" data-tf-year="${y}">${y}</button>`).join("")}</div>
+      <div class="hint tf-short" data-tf-short hidden>One day only: trends and averages need a longer period.</div>
       ${filterActions("time", timeActive(params) && params.last !== "all")}</div>`;
   // last=all: All time on a page with a default period - no filter
   return badgeHtml("time", "Time", timeLabel(params), { panel, on: timeActive(params) && params.last !== "all" });
@@ -135,6 +138,8 @@ function bindTimePanel(root) {
     tf.querySelector(".tf-slider").classList.toggle("tf-split", split);
     tf.querySelector('[data-tf-date="lo"]').innerHTML = parts("lo");
     tf.querySelector('[data-tf-date="hi"]').innerHTML = split ? `${state.years.size} years selected` : parts("hi");
+    // said while choosing, on the pages whose charts need several days
+    tf.querySelector("[data-tf-short]").hidden = !(state.mode === "custom" && state.lo === state.hi && TREND_PAGES.test(location.hash));
     tf.querySelectorAll("[data-tf-last]").forEach((c) => {
       const on = c.dataset.tfLast ? state.mode === "last" && state.last === c.dataset.tfLast : state.mode === "all";
       c.classList.toggle("on", on);

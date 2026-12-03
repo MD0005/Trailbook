@@ -38,8 +38,10 @@ function worldPx(lat, lon, z) {
 
 // The background of a static map showing the points [lat, lon]: `svg` (base map, relief,
 // trails) and `at([lat, lon])` = where a point is on it.
-function staticBase(pts, { W, H, tiles: tileCls }) {
-  const { source, relief, trails } = loadMapSettings().map;
+// `thumb` (an activity's id, 0: none): an activity thumbnail, its background one image with the
+// thumbnail settings (thumbs.js).
+function staticBase(pts, { W, H, tiles: tileCls, thumb }) {
+  const { source, relief, trails } = thumb != null ? { source: "hot" } : loadMapSettings().map;
   const trail = trails && trails !== "none" ? trails : null;
   const src = baseSource(source);
   const maxZ = Math.min(16, src?.max_zoom ?? 16);
@@ -53,31 +55,36 @@ function staticBase(pts, { W, H, tiles: tileCls }) {
   const xs = px.map((p) => p[0]), ys = px.map((p) => p[1]);
   const x0 = (Math.min(...xs) + Math.max(...xs)) / 2 - W / 2, y0 = (Math.min(...ys) + Math.max(...ys)) / 2 - H / 2;
   const n = 2 ** z;
+  const at = ([lat, lon]) => { const [x, y] = worldPx(lat, lon, z); return [x - x0, y - y0]; };
+  if (thumb != null) {
+    setTimeout(fillThumbs, 0); // once the caller has put the map on the page
+    return { svg: `<image data-thumb="${[thumb, z, x0.toFixed(2), y0.toFixed(2), W, H].join(",")}" width="${W}" height="${H}"/>`, at };
+  }
   let tiles = "", shade = "", marked = "";
   if (src || relief === "on" || trail) {
     for (let tx = Math.floor(x0 / TILE_PX); tx <= Math.floor((x0 + W) / TILE_PX); tx++) {
       for (let ty = Math.floor(y0 / TILE_PX); ty <= Math.floor((y0 + H) / TILE_PX); ty++) {
         if (ty < 0 || ty >= n) continue;
         const wx = ((tx % n) + n) % n;
-        const at = `x="${tx * TILE_PX - x0}" y="${ty * TILE_PX - y0}" width="${TILE_PX}" height="${TILE_PX}"`;
-        if (src) tiles += `<image href="api/basemap/${src.key}/${z}/${wx}/${ty}.png" ${at}/>`;
-        if (relief === "on") shade += `<image data-relief="${z}/${wx}/${ty}" ${at}/>`; // filled by fillRelief
-        if (trail) marked += `<image href="api/basemap/trails-${trail}/${z}/${wx}/${ty}.png" ${at}/>`;
+        const box = `x="${tx * TILE_PX - x0}" y="${ty * TILE_PX - y0}" width="${TILE_PX}" height="${TILE_PX}"`;
+        if (src) tiles += `<image href="api/basemap/${src.key}/${z}/${wx}/${ty}.png" ${box}/>`;
+        if (relief === "on") shade += `<image data-relief="${z}/${wx}/${ty}" ${box}/>`; // filled by fillRelief
+        if (trail) marked += `<image href="api/basemap/trails-${trail}/${z}/${wx}/${ty}.png" ${box}/>`;
       }
     }
   }
   if (shade) setTimeout(fillRelief, 0); // once the caller has put the map on the page
   return {
     svg: `<g class="${tileCls}">${tiles}</g>${shade ? `<g class="relief-tiles">${shade}</g>` : ""}${marked ? `<g class="trail-tiles">${marked}</g>` : ""}`,
-    at: ([lat, lon]) => { const [x, y] = worldPx(lat, lon, z); return [x - x0, y - y0]; },
+    at,
   };
 }
 
 // `dashed`: a segment (not an activity) is drawn dashed; `twoWay`: both ends yellow.
-function staticMap(polyline, { W = 560, H = 230, cls = "seg-map", tiles = "seg-tiles", dashed = false, twoWay = false } = {}) {
+function staticMap(polyline, { W = 560, H = 230, cls = "seg-map", tiles = "seg-tiles", thumb, dashed = false, twoWay = false } = {}) {
   const pts = decodePolyline(polyline);
   if (pts.length < 2) return "";
-  const base = staticBase(pts, { W, H, tiles });
+  const base = staticBase(pts, { W, H, tiles, thumb });
   const px = pts.map(base.at);
   const d = px.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join("");
   const [sx, sy] = px[0], [ex, ey] = px[px.length - 1];

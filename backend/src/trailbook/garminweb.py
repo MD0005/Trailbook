@@ -812,10 +812,11 @@ def _due(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime, today: date)
 
 
 def run_due(
-    conn: sqlite3.Connection, progress=None, now=None, today=None, lib=None, gap=None
+    conn: sqlite3.Connection, progress=None, now=None, today=None, lib=None, gap=None, force=False
 ) -> int:
-    """One run for every person whose last one is a day old (or none): the days that gave data.
-    A person whose sign-in is refused or wants a code waits until they sign in again."""
+    """One run for every person whose last one is old enough (or none), one after another: the
+    days that gave data. `force`: everyone now (the Download now button). A person whose
+    sign-in is refused or wants a code waits until they sign in again."""
     now = now or datetime.now(UTC)
     gap = REQUEST_GAP_S if gap is None else gap
     rows = conn.execute(
@@ -824,7 +825,7 @@ def run_due(
     ).fetchall()
     total = 0
     for row in rows:
-        if not _due(conn, row, now, today or date.today()):
+        if not force and not _due(conn, row, now, today or date.today()):
             continue
         try:
             total += asyncio.run(

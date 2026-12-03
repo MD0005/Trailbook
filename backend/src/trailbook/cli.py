@@ -131,6 +131,7 @@ def cmd_scan(conn, args) -> int:
             try:
                 web = garminweb.run_due(
                     conn,
+                    force=getattr(args, "trigger", "") == "garmin-web-now",
                     progress=lambda person, day: jobs.write_progress(
                         conn,
                         state="running",

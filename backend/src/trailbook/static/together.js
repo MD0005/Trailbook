@@ -41,7 +41,7 @@ const PAIR_START = "#3ecf8e", PAIR_END = "#ff6b6b";
 function staticPairMap(lines, colors, { W = 400, H = 160 } = {}) {
   const tracks = lines.map(decodePolyline);
   if (tracks.some((t) => t.length < 2)) return "";
-  const base = staticBase(tracks.flat(), { W, H, tiles: "faded-tiles" });
+  const base = staticBase(tracks.flat(), { W, H, thumb: 0 });
   const px = tracks.map((t, k) => offsetRight(t.map(base.at), k ? 3.6 : 0));
   const d = (p) => p.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join("");
   const halo = px.map((p) => `<path d="${d(p)}" fill="none" style="stroke:var(--map-halo)" stroke-width="6" stroke-linejoin="round" stroke-linecap="round" opacity=".8"/>`).join("");

@@ -509,6 +509,7 @@ takes longer.
 
 ## Gear › Equipment (Home Assistant app, or the Garmin Connect sign-in)
 
+- **Time filter**: like Gear › Electronics. With a period, distance, activities, time, types and use are only those of the paired activities in it; the limit is not shown and equipment not used in the period is left out.
 - **Garmin gear**: with the sign-in (Settings › Data sources) Options › Add also lists the gear
   of your Garmin Connect account (shoes, bikes, other); add it by hand. If a Home Assistant
   sensor already brings the same gear it is one item and **Garmin's numbers win** (distance,

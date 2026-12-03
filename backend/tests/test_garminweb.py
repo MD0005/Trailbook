@@ -210,6 +210,19 @@ def test_a_run_stores_the_answers_once_a_day(conn, person):
     assert len(script.requests) == before
     garminweb.run_due(conn, now=NOW + timedelta(hours=4), today=TODAY, lib=lib, gap=0)
     assert len(script.requests) > before
+    # Download now: not waiting for the time
+    before = len(script.requests)
+    assert (
+        garminweb.run_due(
+            conn, now=NOW + timedelta(hours=4, minutes=1), today=TODAY, lib=lib, gap=0
+        )
+        == 0
+    )
+    assert len(script.requests) == before
+    garminweb.run_due(
+        conn, now=NOW + timedelta(hours=4, minutes=1), today=TODAY, lib=lib, gap=0, force=True
+    )
+    assert len(script.requests) > before
 
 
 def test_caught_up_is_asked_once_a_day_only(conn, person):

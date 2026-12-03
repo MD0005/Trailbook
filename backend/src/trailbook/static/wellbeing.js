@@ -700,6 +700,7 @@ function wbBody(box, data, by, redraw) {
       wpts.push({ x: t / 1000 + 43200, label: wbDayLabel(d), weight: on ? wbAvg(on, (q) => q.weight) : null, day: d });
     }
   }
+  if (!wpts.length) box.querySelector("[data-wb-weight]").innerHTML = `<div class="card">${hint("No weigh-in in this period.")}</div>`;
   if (wpts.length) {
     const xs = wpts.map((p) => p.x), values = wpts.map((p) => p.weight);
     const { values: trend, days: trendDays } = wbTrend(xs, values);
@@ -851,9 +852,9 @@ function wbFigure(el, full, last, fatGoal) {
 function wbLayersChart(el, pts, by, fatGoal, onHover) {
   if (!pts.length) {
     el.innerHTML = `<div class="card">${hint("No body composition in this period: only scales that measure it (fat, muscle, bone) fill this chart.")}</div>`;
-    return { show() {} };
+    return { show() {}, mark() {}, setEdges() {} };
   }
-  const only = () => WB_CHART_LAYERS.find(([k]) => k === TAB.wbLayerOnly)?.[0] || null; // the layer shown alone
+  const only =() => WB_CHART_LAYERS.find(([k]) => k === TAB.wbLayerOnly)?.[0] || null; // the layer shown alone
   const pct = pts.map((p) => { const kg = wbLayersKg(p); return Object.fromEntries(WB_LAYERS.map(([k]) => [k, (kg[k] / p.weight) * 100])); });
   const last = pct[pct.length - 1];
   const tip = "Each layer's share of the weight: fat (from the scale's fat %), muscle and bone (the scale's kg), stacked with fat at the bottom. Click a pill to see that layer alone.";

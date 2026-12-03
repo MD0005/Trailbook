@@ -796,6 +796,7 @@ async function renderActivities(params) {
   else if (params.person) q.person = params.person;
   if (mode === "large") q.track = "1";
   if (mode === "small") q.chart = "chart";
+  forgetThumbState();
   const fetchPage = (offset) => api("activities?" + new URLSearchParams({ ...q, offset }));
   const [data] = await Promise.all([fetchPage(0),
     mode === "large" ? (async () => { BASEMAPS ??= await api("basemaps"); })() : null]);
@@ -847,7 +848,7 @@ async function renderActivities(params) {
       ${head(a, true)}
     </a>` : `
     <a class="tile ${mode}" href="#/activity/${a.id}">
-      <div class="tile-map">${a.segment_count ? segBadge(a, "tile-seg") : ""}${a.polyline ? staticMap(a.polyline, { W: 400, H: 160, cls: "tile-track", tiles: "faded-tiles" }) : `<span class="hint">${a.indoor ? "indoor" : "no route"}</span>`}</div>
+      <div class="tile-map">${a.segment_count ? segBadge(a, "tile-seg") : ""}${a.polyline ? staticMap(a.polyline, { W: 400, H: 160, cls: "tile-track", thumb: a.id }) : `<span class="hint">${a.indoor ? "indoor" : "no route"}</span>`}</div>
       ${head(a, false)}
       <div class="tile-stats">${[ // only the values the activity has (a treadmill run: no ascent)
         a.distance_m && ["Distance", km(a.distance_m)], a.time_s && ["Time", dur(a.time_s)],
@@ -2028,7 +2029,7 @@ function setRouteOffset(on) {
   ROUTE_OFFSET_PX = on ? 2.2 : 0;
   const map = activeMap;
   if (!map?.getLayer) return;
-  ["route", "route-color", "effort-hl", "effort-hl-casing"].forEach((id) => { if (map.getLayer(id)) map.setPaintProperty(id, "line-offset", ROUTE_OFFSET_PX); });
+  ["route", "route-casing", "route-color", "effort-hl", "effort-hl-casing"].forEach((id) => { if (map.getLayer(id)) map.setPaintProperty(id, "line-offset", ROUTE_OFFSET_PX); });
 }
 
 // Weather widget: sky icon and temperature, wind arrow (pointing where the wind blows) with
@@ -2326,7 +2327,11 @@ function drawActivityRoute(route) {
     setTimeout(() => { map.getSource("route-color")?.setData(data); map.setPaintProperty("route-color", "line-opacity", 1); }, 180);
   }
   else {
-    map.addSource("route-color", { type: "geojson", data });
+    // tolerance 0: MapLibre drops line pieces shorter than its tolerance, which left gaps (or
+    // nothing) of the coloured route when zoomed out
+    map.addSource("route-color", { type: "geojson", data, tolerance: 0 });
+    map.addLayer({ id: "route-casing", type: "line", source: "route-color", layout: { "line-join": "round", "line-cap": "round" },
+                   paint: { "line-color": mapHalo(), "line-width": 6, "line-offset": ROUTE_OFFSET_PX } }, "ends");
     map.addLayer({ id: "route-color", type: "line", source: "route-color", layout: { "line-join": "round", "line-cap": "round" },
                    paint: { "line-color": ["get", "c"], "line-width": 3.5, "line-offset": ROUTE_OFFSET_PX,
                             "line-opacity": 1, "line-opacity-transition": { duration: 180 } } }, "ends");
@@ -2346,6 +2351,15 @@ function drawActivityRoute(route) {
       next += step;
     }
   }
+  crowdedMarkers(route, map);
+  if (!route.crowding) map.on("zoom", (route.crowding = () => crowdedMarkers(route, map)));
+}
+// Zoomed out far, the kilometre dots would cover the route: hidden while closer than their size.
+function crowdedMarkers(route, map) {
+  const px = (route.markers || []).map((m) => map.project(m.getLngLat()));
+  const gaps = px.slice(1).map((p, i) => Math.hypot(p.x - px[i].x, p.y - px[i].y)).sort((a, b) => a - b);
+  const crowded = gaps.length > 0 && gaps[gaps.length >> 1] < 26;
+  (route.markers || []).forEach((m) => { m.getElement().style.display = crowded ? "none" : ""; });
 }
 
 // ---- Maps (MapLibre GL, loaded on first use from the local vendor folder) -----------
@@ -2527,18 +2541,18 @@ const RELIEF_STEEP = 3;
 const RELIEF_URLS = new Map();
 function reliefUrl(z, x, y) {
   const key = `${z}/${x}/${y}`;
-  if (!RELIEF_URLS.has(key)) RELIEF_URLS.set(key, (async () => {
-    const dz = Math.min(z, RELIEF_MAX_Z), n = 2 ** (z - dz), px = Math.floor(x / n), py = Math.floor(y / n);
-    let cv = await reliefShade(dz, px, py);
-    if (n > 1) {
-      const part = document.createElement("canvas"), s = 256 / n;
-      part.width = part.height = 256;
-      part.getContext("2d").drawImage(cv, (x - px * n) * s, (y - py * n) * s, s, s, 0, 0, 256, 256);
-      cv = part;
-    }
-    return new Promise((resolve) => cv.toBlob((b) => resolve(URL.createObjectURL(b))));
-  })());
+  if (!RELIEF_URLS.has(key)) RELIEF_URLS.set(key, reliefCanvas(z, x, y).then((cv) =>
+    new Promise((resolve) => cv.toBlob((b) => resolve(URL.createObjectURL(b))))));
   return RELIEF_URLS.get(key);
+}
+async function reliefCanvas(z, x, y) {
+  const dz = Math.min(z, RELIEF_MAX_Z), n = 2 ** (z - dz), px = Math.floor(x / n), py = Math.floor(y / n);
+  const cv = await reliefShade(dz, px, py);
+  if (n === 1) return cv;
+  const part = document.createElement("canvas"), s = 256 / n;
+  part.width = part.height = 256;
+  part.getContext("2d").drawImage(cv, (x - px * n) * s, (y - py * n) * s, s, s, 0, 0, 256, 256);
+  return part;
 }
 // Fill the relief images of the static maps on the page (staticMap leaves them empty).
 function fillRelief() {
@@ -2586,7 +2600,7 @@ async function createMap(container, mapSettings, opts = {}) {
       const paint = toneOf(tone());
       TONE_PROPS.forEach((p) => map.setPaintProperty("base", p, paint[p] ?? TONE_DEFAULTS[p]));
     }
-    for (const [id, prop] of [["ends", "circle-stroke-color"], ["hover-pt", "circle-stroke-color"], ["effort-hl-casing", "line-color"],
+    for (const [id, prop] of [["ends", "circle-stroke-color"], ["hover-pt", "circle-stroke-color"], ["effort-hl-casing", "line-color"], ["route-casing", "line-color"],
       ["pair-casing-0", "line-color"], ["pair-casing-1", "line-color"], ["pair-pt-0", "circle-stroke-color"], ["pair-pt-1", "circle-stroke-color"], ["pair-ends", "circle-stroke-color"]]) {
       if (map.getLayer(id)) map.setPaintProperty(id, prop, mapHalo());
     }
@@ -2993,12 +3007,40 @@ async function renderHeatmap(params) {
       .setHTML(items.map((p) => `<a class="route-pop-row" href="#/activity/${p.id}">${typeIcon(p.at, 16)}<span>${esc(p.type)}</span><span class="hint">${esc(p.day)}${isAll ? ` · ${esc(p.person)}` : ""}</span></a>`).join(""))
       .addTo(map);
   });
-  map.on("mouseenter", "routes", () => { map.getCanvas().style.cursor = "pointer"; });
-  map.on("mouseleave", "routes", () => { map.getCanvas().style.cursor = ""; });
+  // the route under the pointer (a few pixels around it) stands out as a whole
+  map.on("mousemove", (e) => {
+    const { x, y } = e.point;
+    const hit = map.getLayer("routes") && map.queryRenderedFeatures([[x - 4, y - 4], [x + 4, y + 4]], { layers: ["routes"] })[0];
+    map.getCanvas().style.cursor = hit ? "pointer" : "";
+    hoverRoute(hit?.properties.id ?? null);
+  });
+  map.on("mouseout", () => hoverRoute(null));
   map.on("moveend", () => {
     const sel = view.querySelector('select[name="tiles.zoom"]');
     if (sel) [...sel.options].forEach((o) => { const z = Number(o.value); o.textContent = `${TILE_SIZES.find(([k]) => k === z)[1]} · ${num(tileWidthKm(z, map.getCenter().lat), 1)} km`; });
   });
+}
+
+// One route above all others, wider, with a halo; the others fade meanwhile.
+function hoverRoute(id) {
+  const map = heat?.map;
+  if (!map || heat.hovered === id) return;
+  const track = id != null && heat.tracks.find((t) => t.id === id);
+  heat.hovered = track ? id : null;
+  for (const layer of ["route-hover", "route-hover-halo"]) if (map.getLayer(layer)) map.removeLayer(layer);
+  if (map.getSource("route-hover")) map.removeSource("route-hover");
+  if (!map.getLayer("routes")) return;
+  if (!track) {
+    if (heat.routesOpacity != null) map.setPaintProperty("routes", "line-opacity", heat.routesOpacity);
+    heat.routesOpacity = null;
+    return;
+  }
+  heat.routesOpacity ??= map.getPaintProperty("routes", "line-opacity") ?? 1;
+  map.setPaintProperty("routes", "line-opacity", heat.routesOpacity * 0.45);
+  map.addSource("route-hover", { type: "geojson", tolerance: 0, data: { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: track.coords } } });
+  const layout = { "line-join": "round", "line-cap": "round" };
+  map.addLayer({ id: "route-hover-halo", type: "line", source: "route-hover", layout, paint: { "line-color": "#111318", "line-width": 9, "line-opacity": 0.85 } });
+  map.addLayer({ id: "route-hover", type: "line", source: "route-hover", layout, paint: { "line-color": "#ffe14d", "line-width": 4.5 } });
 }
 
 // The tone the options panel shows: of the page's theme, or of the theme a card creator previews.
@@ -3196,6 +3238,7 @@ const HEAT_SOURCES = ["routes", "route-points", "tiles", "cluster", "square"];
 function drawHeatLayers() {
   const map = heat.map, s = heat.settings;
   if (!map) return;
+  hoverRoute(null);
   for (const id of HEAT_LAYERS) if (map.getLayer(id)) map.removeLayer(id);
   for (const id of HEAT_SOURCES) if (map.getSource(id)) map.removeSource(id);
   const people = realPeople();
@@ -3455,7 +3498,7 @@ async function settingsLog(el) {
 // Settings › General › Storage: files and their size by place (GET /api/storage).
 const STORAGE_LABEL = {
   database: "Database", uploads: "Uploaded and downloaded files", folder: "Watched folder",
-  exports: "Exports", tiles: "Map tiles (cache)", other: "Other (logs, pictures…)",
+  exports: "Exports", tiles: "Map tiles (cache)", thumbs: "Activity thumbnails (cache)", other: "Other (logs, pictures…)",
 };
 async function showStorage(card) {
   const data = await api("storage").catch(() => null);
@@ -3464,12 +3507,22 @@ async function showStorage(card) {
   if (!data) { body.innerHTML = state("Not available", "bad"); return; }
   const line = (label, x, path = "") => `<tr><td>${label}</td><td class="num">${num(x.files)}</td>
     <td class="num">${fmtSize(x.bytes)}</td><td class="wrap">${path}</td></tr>`;
-  body.innerHTML = `<div class="scroll"><table class="data storage"><thead><tr><th>Content</th><th class="num">Files</th><th class="num">Size</th><th>Folder</th></tr></thead>
+  body.innerHTML = `<div class="storage-cols"><div class="scroll storage-block">${storageRecords(data.records)}</div>
+    <div class="scroll storage-block"><table class="data storage storage-files"><thead><tr><th>Content</th><th class="num">Files</th><th class="num">Size</th><th>Folder</th></tr></thead>
     <tbody>${data.items.map((x) => line(STORAGE_LABEL[x.key] || esc(x.key), x, `<code>${esc(x.path)}</code>`)).join("")}
-      ${line("Total", data)}</tbody></table></div>`;
+      ${line("Total", data)}</tbody></table></div></div>`;
+}
+// Records per person (storage.py › records): a group's name, then its rows.
+function storageRecords({ persons, groups }) {
+  if (!groups.length) return hint("No data yet.");
+  return `<table class="data storage storage-records"><thead><tr><th>Records in the database</th><th>Source</th>${persons.map((x) => `<th class="num">${esc(x.label)}</th>`).join("")}</tr></thead>
+    <tbody>${groups.map((g) => `<tr class="storage-group"><td colspan="${persons.length + 2}">${esc(g.title)}</td></tr>${g.rows.map((r) =>
+      `<tr><td>${esc(r.label)}</td><td class="src">${esc(r.source)}</td>${persons.map((x) => `<td class="num">${r.counts[x.id] ? num(r.counts[x.id]) : ""}</td>`).join("")}</tr>`).join("")}`).join("")}</tbody></table>`;
 }
 
 async function settingsGeneral(el, tab = "general") {
+  const thumbs = tab === "general" ? await api("thumbs") : null;
+  if (thumbs) BASEMAPS ??= await api("basemaps");
   const [s, devices, garminState, icuFiles, webState] = await Promise.all([api("settings"), api("devices"), api("garmin"),
     tab === "data" ? api("icu-files").catch(() => ({ persons: {} })) : { persons: {} },
     tab === "data" ? api("garmin-web").catch(() => ({ available: false, accounts: {} })) : { available: false, accounts: {} }]);
@@ -3621,11 +3674,11 @@ async function settingsGeneral(el, tab = "general") {
       ${a && a.last_error ? `<div class="hint garmin-err">${esc(a.last_error)}</div>` : ""}
       <div class="garmin-form">
         <label><span class="opt-label">E-mail</span>
-          <input type="email" name="wmail" autocomplete="off" spellcheck="false" value="${esc(a?.email || "")}" placeholder="Garmin Connect e-mail"></label>
+          <input type="email" name="wmail" autocomplete="off" spellcheck="false" value="${esc(a?.email || "")}" ></label>
         <label data-wpassbox><span class="opt-label">Password</span>
-          <input type="password" name="wpass" autocomplete="off" placeholder="${a ? "Stored — type to replace it" : "Garmin Connect password"}"></label>
+          <input type="password" name="wpass" autocomplete="off" placeholder="${a ? "Stored" : ""}"></label>
         <label data-wcode hidden><span class="opt-label">Code from Garmin</span>
-          <input type="text" name="wcode" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" placeholder="Code from the e-mail or app"></label>
+          <input type="text" name="wcode" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" placeholder="Code"></label>
         <div class="garmin-actions">
           <button class="primary small" data-wsave>${a ? "Sign in again" : "Sign in"}</button>
           <button class="primary small" data-wconfirm hidden>Confirm</button>
@@ -3635,19 +3688,26 @@ async function settingsGeneral(el, tab = "general") {
       </div>
     </div>`;
   };
+  // One download for everyone signed in (one after another): the next run is the first scan on
+  // or after the earliest due time; a due time already passed means the next scan.
+  const webSigned = Object.values(webAccounts).filter((a) => ["new", "ok", "error"].includes(a.status));
+  const webLast = webSigned.map((a) => a.last_run_at).filter(Boolean).sort().pop();
+  const webDue = webSigned.some((a) => !a.next_run_at) ? null : webSigned.map((a) => a.next_run_at).sort()[0];
+  const webNext = [webDue, s.next_scan_at].filter(Boolean).sort().pop();
+  const webTimes = webSigned.length ? `<div class="garmin-auto">
+          <div class="panel-title">Automatic download (${webNext ? `next download at ${browserTime(webNext)}` : "off"})</div>
+          <div class="hint">${webLast ? `Last download ${browserTime(webLast)}.` : "No download yet."}</div>
+          <div class="card-row" style="margin-top:12px">
+            <button data-wsync>Download now</button>
+            <span data-wsyncmsg></span>
+          </div>
+        </div>` : "";
   const garminWebCard = `
     <div class="card gen-card">
       <h3>Garmin Connect: extra data</h3>
       <div class="hint">Optional. Sign in with your Garmin Connect e-mail and password to also get what the API key does not give: stress through the day, the night in detail (sleep stages in time and breathing) and training readiness. Downloaded slowly. After you sign in the older days are fetched in batches, a few hours apart; once they are all in, it asks once a day. Everything is kept in Trailbook even when Garmin deletes it. The password stays on this device so Trailbook can sign in again by itself; Garmin asks for a code (MFA) only when you sign in yourself. If the sign-in stops working you get a notification, and the rest keeps working as before. Without signing in nothing changes. It feeds the stress map, the night in detail, training readiness and the gear in Gear › Equipment.</div>
       ${webState.available ? `<div class="garmin-people half">${people.map(webRow).join("") || hint("Add people first (Settings › People).")}</div>
-        ${people.some((p) => webAccounts[p.id]) ? `<div class="garmin-auto">
-          <div class="panel-title">Automatic download</div>
-          ${people.filter((p) => webAccounts[p.id]).map((p) => {
-            const a = webAccounts[p.id];
-            return `<div class="web-times"><span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span>
-              <span class="hint">${a.last_run_at ? `last download ${browserTime(a.last_run_at)}` : "no download yet"}${a.next_run_at ? ` · next ${browserTime(a.next_run_at)}` : ""}</span></div>`;
-          }).join("")}
-        </div>` : ""}`
+        ${webTimes}`
         : state("Not installed in this Trailbook", "bad")}
     </div>`;
 
@@ -3698,6 +3758,7 @@ async function settingsGeneral(el, tab = "general") {
         </div>
       </div>
     </div>
+    ${thumbSettingsHtml(thumbs)}
     <div class="card gen-card">
       <h3>Road surface</h3>
       <div class="hint">From OpenStreetMap: the route's area is sent to a public map server.</div>
@@ -3707,7 +3768,7 @@ async function settingsGeneral(el, tab = "general") {
     </div>
     <div class="card gen-card" data-storage>
       <h3>Storage</h3>
-      <div class="hint">Size of files stored.</div>
+      <div class="hint">Size of files stored and records in the database.</div>
       <div data-storage-body>${loaderHtml()}</div>
     </div>
     <div class="card gen-card">
@@ -3722,6 +3783,7 @@ async function settingsGeneral(el, tab = "general") {
   };
   bindBadges(el);
   bindUpdateCard(el);
+  if (thumbs) bindThumbSettings(el, thumbs, reload);
   const storage = el.querySelector("[data-storage]");
   if (storage) showStorage(storage); // counted apart: the page does not wait for it
   el.querySelectorAll("[data-accent]").forEach((b) => b.onclick = () => {
@@ -3846,6 +3908,14 @@ async function settingsGeneral(el, tab = "general") {
       reload();
     };
   });
+  const wsync = el.querySelector("[data-wsync]");
+  if (wsync) wsync.onclick = async () => {
+    const out = el.querySelector("[data-wsyncmsg]");
+    try {
+      await api("garmin-web/run", { method: "POST" });
+      out.innerHTML = state("Started — progress in Settings › Imported and the log", "ok");
+    } catch (e) { out.innerHTML = state(esc(e.message), "bad"); }
+  };
   const gsync = el.querySelector("[data-gsync]");
   if (gsync) gsync.onclick = async () => {
     const out = gsync.closest(".card").querySelector("[data-msg]");
@@ -4130,7 +4200,7 @@ function kindIcons(parts) {
 function apiKinds(k) {
   if (!k) return "";
   return kindIcons([
-    ...(k.types || []).map((t) => [t, typeLabel(t), typeIcon(t)]),
+    ...((k.types || []).length ? [["activities", "Activities", typeIcon("running")]] : []),
     ...(k.day || []).filter((x) => DAY_CONTENT[x]).map((x) => [x, DAY_CONTENT[x][0], DAY_CONTENT[x][2]()]),
     ...(k.sleep || []).filter((x) => SLEEP_CONTENT[x]).map((x) => [x, SLEEP_CONTENT[x][0], SLEEP_CONTENT[x][2]()]),
     ...(k.weight ? [["weight", "Weigh-in", metricIcon("weight", 16)]] : []),
@@ -4142,14 +4212,6 @@ function webKinds(k) {
 
 // Where an item came from (the Source column)
 const IMPORT_SOURCES = ["Garmin API", "Garmin extended", "Watched folder", "Upload"];
-
-// File column: only the file name; the full path (and the ZIP member) on hover.
-function fileShort(f) {
-  if (f.kind !== "file") return `<span class="file-short">${f.kind === "extended" ? "Garmin Connect sign-in" : "Garmin Connect"}</span>`;
-  const full = f.rel_path + (f.zip_member ? " › " + f.zip_member : "");
-  const name = f.zip_member || f.rel_path.split("/").pop();
-  return `<span class="file-short" title="${esc(full)}">${name !== full ? "…" : ""}${esc(name)}</span>`;
-}
 
 function fileContent(f) {
   if (f.kind === "day") return dayContent(f);
@@ -4220,7 +4282,7 @@ function scanCard(st) {
 async function settingsImport(el, params) {
   params = { sort: "processed", dir: "desc", ...params };
   const q = { limit: PAGE_SIZE, sort: params.sort, dir: params.dir };
-  for (const k of ["status", "source", "person", "file", "content", "recorded", "fit", "processed"]) if (params[k]) q[k] = params[k];
+  for (const k of ["status", "source", "person", "content", "recorded", "fit", "processed"]) if (params[k]) q[k] = params[k];
   const fetchPage = (offset) => api("import/files?" + new URLSearchParams({ ...q, offset }));
   const [st, files] = await Promise.all([api("import/status"), fetchPage(0)]);
   const columns = [
@@ -4228,8 +4290,7 @@ async function settingsImport(el, params) {
       filter: { type: "select", options: STATUSES.map((x) => [x, `${x} (${num(st.files[x] ?? 0)})`]) },
       render: (f) => state(f.status, STATUS_KIND[f.status] || "") +
         (f.status === "missing" && f.prev_status ? ` <span class="hint">was ${f.prev_status}</span>` : "") },
-    { key: "source", label: "Source", sort: true, filter: { type: "select", options: IMPORT_SOURCES.map((x) => [x, x]) }, render: (f) => esc(f.source || "") },
-    { key: "file", label: "File", sort: true, filter: { type: "text" }, render: fileShort },
+    { key: "source", label: "Source", sort: true, filter: { type: "select", options: IMPORT_SOURCES.map((x) => [x, x]) }, render: (f) => `<span${f.kind === "file" ? ` title="${esc(f.rel_path + (f.zip_member ? " › " + f.zip_member : ""))}"` : ""}>${esc(f.source || "")}</span>` },
     { key: "person", label: "Person", sort: true, filter: { type: "select", options: personOptions() },
       render: (f) => f.person_id ? `${avatar(person(f.person_id), 18)} ${esc(personLabel(f.person_id))}` : "" },
     { key: "content", label: "Activity / content", sort: true, cls: "content-cell", filter: { type: "text", placeholder: "walk, sleep…" },

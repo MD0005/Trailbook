@@ -69,6 +69,7 @@ from . import (
     streams,
     suggest,
     surface,
+    thumbs,
     tilechart,
     together,
     update,
@@ -2224,7 +2225,11 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
     async def equipment_get(request: Request):
         def work():
             with closing(conn()) as c:
-                return equipment.summary(c, _single_person(c, request))
+                q = request.query_params
+                days = [q.get(k) for k in ("from", "to")]
+                if any(d and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) for d in days):
+                    raise HTTPException(400, "from and to must be dates (YYYY-MM-DD)")
+                return equipment.summary(c, _single_person(c, request), *days)
 
         return JSONResponse(await run_in_threadpool(work))
 
@@ -3115,6 +3120,19 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         sched.settings_changed()
         return JSONResponse({"ok": True, "status": "ok", **_web_state()})
 
+    async def garmin_web_run(request: Request):
+        """Download now: everyone signed in, one after another, without waiting for the time."""
+        with closing(conn()) as c:
+            signed = c.execute(
+                "SELECT 1 FROM garmin_web WHERE status IN ('new', 'ok', 'error') LIMIT 1"
+            ).fetchone()
+        if not signed:
+            raise HTTPException(400, "nobody is signed in to Garmin Connect")
+        if not job.start(trigger="garmin-web-now"):
+            reason = "already running" if job.running_kind() == "scan" else "another job is running"
+            return JSONResponse({"started": False, "reason": reason}, status_code=409)
+        return JSONResponse({"started": True}, status_code=202)
+
     async def garmin_web_delete(request: Request):
         pid = request.path_params["id"]
 
@@ -3151,9 +3169,62 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         def collect():
             with closing(conn()) as c:
                 root = db.get_setting(c, "root")
-            return storage.usage(db_path, root)
+                counted = storage.records(c)
+            return {**storage.usage(db_path, root), "records": counted}
 
         return JSONResponse(await run_in_threadpool(collect))
+
+    # Activity thumbnails (thumbs.py): their look, and the images the browser drew
+    async def thumbs_get(request: Request):
+        def work():
+            with closing(conn()) as c:
+                return thumbs.status(c, db_path)
+
+        return JSONResponse(await run_in_threadpool(work))
+
+    async def thumbs_settings(request: Request):
+        body = await request.json()
+        with closing(conn()) as c:
+            try:
+                thumbs.save_settings(c, db_path, body)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+        return Response(status_code=204)
+
+    async def thumb_put(request: Request):
+        q = request.query_params
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > thumbs.MAX_BYTES:
+                raise HTTPException(413, "thumbnail too large")
+
+        def work():
+            with closing(conn()) as c:
+                thumbs.store(
+                    c,
+                    db_path,
+                    request.path_params["theme"],
+                    request.path_params["id"],
+                    q.get("v", ""),
+                    q.get("k", ""),
+                    bytes(data),
+                )
+
+        try:
+            await run_in_threadpool(work)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return Response(status_code=204)
+
+    async def thumb_get(request: Request):
+        p = request.path_params
+        path = thumbs.path_of(
+            db_path, p["theme"], p["id"], request.query_params.get("v", ""), p["key"]
+        )
+        if path is None or not path.is_file():
+            raise HTTPException(404, "no thumbnail")
+        return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000"})
 
     async def backup_status(request: Request):
         def collect():
@@ -3413,6 +3484,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         Route("/api/garmin", garmin_accounts),
         Route("/api/garmin/alerts", garmin_alerts),
         Route("/api/garmin-web", garmin_web_state),
+        Route("/api/garmin-web/run", garmin_web_run, methods=["POST"]),
         Route("/api/garmin-web/{id}/login", garmin_web_login, methods=["POST"]),
         Route("/api/garmin-web/{id}/mfa", garmin_web_mfa, methods=["POST"]),
         Route("/api/garmin-web/{id}", garmin_web_delete, methods=["DELETE"]),
@@ -3420,6 +3492,10 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         Route("/api/garmin/{id}", garmin_account_delete, methods=["DELETE"]),
         Route("/api/garmin/{id}/test", garmin_account_test, methods=["POST"]),
         Route("/api/storage", storage_usage),
+        Route("/api/thumbs", thumbs_get),
+        Route("/api/thumbs/settings", thumbs_settings, methods=["PUT"]),
+        Route("/api/thumbs/{theme}/{id:int}", thumb_put, methods=["PUT"]),
+        Route("/api/thumbs/{theme}/{id:int}/{key}.jpg", thumb_get),
         Route("/api/backup", backup_status),
         Route("/api/export", export_start, methods=["POST"]),
         Route("/api/export/{name}", export_download),

@@ -54,7 +54,7 @@ async function renderGearPage(tab, params) {
   if (!GEAR_TABS.some(([k]) => k === tab)) tab = GEAR_TABS.some(([k]) => k === UI.data[GEAR_TAB]) ? UI.data[GEAR_TAB] : "electronics";
   if (UI.data[GEAR_TAB] !== tab) saveUi(GEAR_TAB, tab);
   const sw = switchHtml("gtab", GEAR_TABS.map(([k, l, icon]) => [k, `${metricIcon(icon, 16)}<span>${l}</span>`]), tab);
-  if (tab === "equipment") await renderEquipment(sw);
+  if (tab === "equipment") await renderEquipment(sw, params);
   else await renderGear(params, sw);
 }
 const bindGearTabs = (head) => head.querySelectorAll("[data-switch=gtab]").forEach((b) => b.onclick = () => { location.hash = "#/gear/" + b.dataset.value; });

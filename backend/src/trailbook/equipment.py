@@ -624,13 +624,60 @@ def _read(c: sqlite3.Connection, person_id: str, chosen: list[dict], history: di
     return out
 
 
-def summary(c: sqlite3.Connection, person_id: str) -> dict:
-    """{addon, history, first_day, items}: the person's equipment, the most distance first."""
+def _in_window(c: sqlite3.Connection, item: dict, ids: set[int], start: str, end: str) -> dict:
+    """`item` as it was used from `start` to `end` (local days): its paired activities and use
+    marks in the period; the limit and the lifetime numbers do not apply to a period."""
+    rows = []
+    mine = sorted(ids)
+    for k in range(0, len(mine), 500):
+        part = mine[k : k + 500]
+        rows += c.execute(
+            f"""SELECT id, activity_type, distance_m, time_s, {analysis.LOCAL_DAY_SQL} AS day
+                FROM activities WHERE id IN ({",".join("?" for _ in part)})""",
+            part,
+        ).fetchall()
+    rows = sorted((r for r in rows if start <= r["day"] <= end), key=lambda r: (r["day"], r["id"]))
+    marks = [m for m in item.get("use_marks", []) if start <= m[0] <= end]
+    types = Counter(r["activity_type"] for r in rows)
+    use = lambda m: {"day": m[0], "activity_id": m[1]}  # noqa: E731
+    item.update({
+        "km": round(sum(r["distance_m"] or 0 for r in rows) / 1000, 1),
+        "limit_km": None,
+        "activities": len(rows),
+        "paired": len(rows),
+        "time_s": sum(r["time_s"] or 0 for r in rows),
+        "types": [
+            {"type": t, "activities": n}
+            for t, n in sorted(types.items(), key=lambda x: (-x[1], x[0]))
+        ],
+        "use_marks": marks,
+        "spans": gear.spans([date.fromisoformat(m[0]) for m in marks]) if marks else [],
+        "first": use(marks[0]) if marks else None,
+        "last": use(marks[-1]) if marks else None,
+        "uses": len(marks),
+        "data_from": marks[0][0] if marks else None,
+    })  # fmt: skip
+    return item
+
+
+def summary(
+    c: sqlite3.Connection, person_id: str, start: str | None = None, end: str | None = None
+) -> dict:
+    """{addon, history, first_day, items}: the person's equipment, the most distance first.
+    `start`/`end` (local days): only what was used in that period; equipment not used then is
+    left out."""
     chosen = tracked(c, person_id)
     if not homeassistant.available():
         chosen = [x for x in chosen if x["entity"].startswith(GEAR)]
     history, ok = _try_history(c, chosen)
-    items = [item for item, _ in _read(c, person_id, chosen, history)]
+    found = _read(c, person_id, chosen, history)
+    if start or end:
+        found = [
+            (_in_window(c, item, ids, start or "0000-01-01", end or "9999-12-31"), ids)
+            for item, ids in found
+        ]
+        found = [(item, ids) for item, ids in found if item["activities"] or item["uses"]]
+    items = [item for item, _ in found]
     for order, item in enumerate(items):
         item["order"] = order  # its colour: the order the equipment was added in
     items.sort(key=lambda x: (-(x["km"] or 0), x["order"]))
