@@ -927,6 +927,29 @@ off. The time can be corrected only by editing the file today.
   (more in small regions with long borders). Example: Poland has about 139 000 explorer tiles
   (zoom 14).
 
+## Travels (Google Maps Timeline)
+
+- **Distance and way of travel** are Google's. A trip faster on average than its way can be
+  (walk 15, run 25, cycling 60, car 220, bus 150, train 350 km/h, …) becomes a flight when it
+  is at least 150 km at 200 km/h or more, else "Other"; so is a trip Google does not name.
+- **Also a flight:** a trip at 150 km/h or more whose route is mostly (80 %) one straight leap
+  of 500 km or more.
+- **Day page, longer / shorter than:** against up to 30 days before and 30 after that have
+  the value.
+- **Public transport:** bus, train, tram, subway and ferry count as one way, except on the
+  page of a day.
+- **Day** of a trip or stay: the local day it started on.
+- **Distance totals and columns leave flights out**; flights are counted apart.
+- **Place names:** the nearest town of 1000 people or more within 20 km (data: GeoNames,
+  CC BY 4.0); further away only the country.
+- **Countries** come from where a trip starts and ends and where a stay was, never from the
+  line of a flight. A layover counts. UN countries: 193 members and 2 observer states; world
+  regions: the 22 UN sub-regions.
+- **Hours of the day:** each stay and trip split over the clock hours it covers; shares of the
+  recorded time only.
+- **Routes** are as dense as the phone recorded them; some trips are straight lines.
+- **Records:** sums per day, week (from Monday) and month for each way of travel.
+
 ## Corrections (activity › Edit)
 
 Both rewrite the stored streams: the values taken out are gone (a reimport of the file brings

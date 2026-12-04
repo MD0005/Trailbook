@@ -21,6 +21,8 @@ from .sports import classify
 
 CSV_NAME = "activities.csv"
 MANUAL_MARK = "#"  # zip member "activities.csv#123" = manual activity 123
+# A title some apps give bike trips whose files reach Strava marked as runs.
+RIDE_TITLE = "transport cycling"
 
 
 @dataclass
@@ -208,15 +210,25 @@ def is_manual(member: str) -> bool:
 
 
 def apply(parsed: fitfile.ParsedActivity, row: Row, *, from_file_only: bool) -> None:
-    """Fill a parsed activity with what the CSV knows: title and description always; the
-    sport when the file has none (GPX/TCX); totals only where the file has no value."""
+    """Fill a parsed activity with what the CSV knows: title and description always; for
+    GPX/TCX the Strava type when the file has no sport or one of another group (the type may
+    have been corrected on Strava, the file keeps the old one); totals only where the file
+    has no value. A GPX/TCX run titled RIDE_TITLE is a ride."""
     parsed.title = row.title or parsed.title
     parsed.description = row.description
     if from_file_only and row.kind:
         sport, sub_sport = trackfile.sport_of(row.kind)
-        if sport and (parsed.sport is None or parsed.activity_type == "other"):
-            parsed.sport, parsed.sub_sport = sport, sub_sport
-            parsed.category, parsed.activity_type, parsed.indoor = classify(sport, sub_sport)
+        if sport:
+            category, activity_type, indoor = classify(sport, sub_sport)
+            # The same group: the file's type stays, it may be the more specific one.
+            if parsed.activity_type == "other" or category != parsed.category:
+                parsed.sport, parsed.sub_sport = sport, sub_sport
+                parsed.category, parsed.activity_type = category, activity_type
+                parsed.indoor = indoor
+    title = (parsed.title or "").strip().lower()
+    if from_file_only and title == RIDE_TITLE and parsed.category == "run":
+        parsed.sport, parsed.sub_sport = "cycling", None
+        parsed.category, parsed.activity_type, parsed.indoor = classify("cycling", None)
     for key in ("calories", "avg_power", "max_power", "np_power"):
         if parsed.summary.get(key) is None and row.values.get(key) is not None:
             parsed.summary[key] = round(row.values[key])

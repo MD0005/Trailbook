@@ -788,13 +788,19 @@ def _backlog(conn: sqlite3.Connection, person_id: str, today: date) -> bool:
     return _remaining(conn, person_id, today) > 0
 
 
-def has_backlog(conn: sqlite3.Connection, today: date | None = None) -> bool:
-    """Is a signed-in person still catching up (their last run went well)?"""
-    today = today or date.today()
-    return any(
-        _backlog(conn, r[0], today)
-        for r in conn.execute("SELECT person_id FROM garmin_web WHERE status = 'ok'")
-    )
+def next_run_at(conn: sqlite3.Connection) -> datetime | None:
+    """When the next automatic download of the extra data is due (the earliest of the
+    signed-in people), or None with nobody to ask. It has its own times, apart from the scan
+    interval."""
+    now = datetime.now(UTC)
+    due = [
+        datetime.strptime(a["next_run_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        if a["next_run_at"]
+        else now
+        for a in accounts(conn).values()
+        if a["status"] in ("new", "ok", "error")
+    ]
+    return min(due, default=None)
 
 
 def _every_h(conn: sqlite3.Connection, row: sqlite3.Row, today: date) -> int:

@@ -1480,7 +1480,8 @@ async function renderRecords(params, sw) {
   bindBadges(head);
   bindFilterBadges(head, "#/stats", { ...params, tab: "records" }, { allTime: "all" });
   const tq = Object.fromEntries(Object.entries(filterQuery(params)).filter(([k]) => ["from", "to", "last", "years"].includes(k)));
-  const data = await api("stats/records?" + new URLSearchParams({ person: CURRENT, ...tq }));
+  const [data, travels] = await Promise.all([api("stats/records?" + new URLSearchParams({ person: CURRENT, ...tq })),
+    hasTravel() ? api("travel/records?" + new URLSearchParams({ person: CURRENT, ...tq })) : null]);
   const rangeLabel = timeLabel(params);
   RECORD_CHARTS.forEach((c) => c?.destroy());
   RECORD_CHARTS = [];
@@ -1495,9 +1496,12 @@ async function renderRecords(params, sw) {
     P.ride && pair(P.ride, find(ride, "ride").length > 1 && curveTile("ride", "Cycling speed curve", "speed")),
     sides && `<div class="rec-sides">${sides}</div>`,
   ].filter(Boolean);
+  const travelTiles = travels ? trRecordTiles(travels, rangeLabel) : "";
+  if (travelTiles) tiles.push(`<div class="rec-sides">${travelTiles}</div>`);
   view.querySelector(".page-loader")?.remove();
   view.insertAdjacentHTML("beforeend", tiles.length ? `<div class="rec-page">${tiles.join("")}</div>` : `<div class="card">${hint("No runs or rides with records yet.")}</div>`);
   fitRecordTables(view.querySelector(".rec-page"));
+  if (travelTiles) bindTrRecords(view, () => fitRecordTables(view.querySelector(".rec-page")));
   // the curves: the best in the Time filter (or of all time) and, filtered, the best of all time dashed
   const open = (p) => { if (p.activity_id) location.hash = `#/activity/${p.activity_id}`; };
   const pts = (rows, val) => rows.map((e) => { const m = filtered ? e.range : e.ever[0];
@@ -1848,11 +1852,13 @@ function tlBars({ items, every = 1, xTitle = "", yTitle = "Activities", oneColor
 // Slices under PIE_LABEL_MIN of the ring get no label (their tooltip still tells).
 const PIE_LABEL_MIN = 0.01;
 // middle: [count, word] in the ring (how many countries, types), or nothing (hours, days).
-function tlPie({ items, middle = null }, W = 480) {
+// Options: `full` a pie instead of a ring; `radius`, `height`; `lines(item, share)` the label
+// as short lines under each other (the last one muted), for narrow cards.
+function tlPie({ items, middle = null, full = false, radius = null, height = null, lines = null, inline = false, labelMin = PIE_LABEL_MIN }, W = 480) {
   const total = items.reduce((t, i) => t + i.value, 0) || 1;
   // higher with many labels: the small slices often sit on one side, one label line each
-  const H = Math.max(300, items.filter((i) => i.value / total >= PIE_LABEL_MIN).length * 17 + 30), cx = W / 2, cy = H / 2;
-  const R = Math.round(Math.min(96, Math.max(56, W * 0.17))), r = Math.round(R * 0.62); // narrow cards: room for the labels
+  const H = height || Math.max(300, items.filter((i) => i.value / total >= PIE_LABEL_MIN).length * 17 + 30), cx = W / 2, cy = H / 2;
+  const R = radius || Math.round(Math.min(96, Math.max(56, W * 0.17))), r = full ? 0 : Math.round(R * 0.62); // narrow cards: room for the labels
   // the biggest slice centred on the right: the rest fills the left from the bottom up, so
   // their labels spread down the left side instead of fanning out from one spot
   let a0 = -Math.PI * ((items.find((i) => i.value)?.value || 0) / total);
@@ -1866,20 +1872,33 @@ function tlPie({ items, middle = null }, W = 480) {
     return { it, d, mid, right: Math.cos(mid) >= 0 };
   });
   // labels at the slice's height, pushed apart (16 px) and kept inside the card on each side
-  const labelled = slices.filter((x) => x.it.value / total >= PIE_LABEL_MIN);
+  const labelled = slices.filter((x) => x.it.value / total >= labelMin);
   for (const side of [true, false]) {
     const list = labelled.filter((x) => x.right === side).sort((a, b) => pt(R, a.mid)[1] - pt(R, b.mid)[1]);
-    let y = -Infinity;
-    for (const x of list) { x.ly = Math.max(pt(R + 14, x.mid)[1], y + 16, 10); y = x.ly; }
-    const over = y - (H - 8);
+    let bottom = 0;
+    for (const x of list) {
+      x.lines = lines?.(x.it, x.it.value / total);
+      const h = x.lines ? (inline ? 14 : x.lines.length * 12 + 3) : 16; // `ly`: the middle of the label
+      x.ly = Math.max(pt(R + 14, x.mid)[1], bottom + h / 2 + 2); bottom = x.ly + h / 2;
+    }
+    const over = bottom - (H - 2);
     if (over > 0) for (const x of list) x.ly -= over;
   }
-  const labels = labelled.map(({ it, mid, right, ly }) => {
-    const [ax, ay] = pt(R + 2, mid), [ex, ey] = pt(R + 14, mid), lx = cx + (right ? 1 : -1) * (R + 30);
+  const labels = labelled.map(({ it, mid, right, ly, lines: own }) => {
+    const [ax, ay] = pt(R + 2, mid), [ex, ey] = pt(R + 11, mid), lx = cx + (right ? 1 : -1) * (R + (own ? 16 : 30));
+    const tx = (lx + (right ? 3 : -3)).toFixed(1), anchor = right ? "start" : "end";
+    if (own && inline) { // one line: the parts side by side, the last one muted
+      return `<path d="M${ax.toFixed(1)} ${ay.toFixed(1)}L${ex.toFixed(1)} ${ey.toFixed(1)}L${lx.toFixed(1)} ${ly.toFixed(1)}" class="tl-leader"/>
+        <text x="${tx}" y="${(ly + 4).toFixed(1)}" text-anchor="${anchor}" class="tl-plab small" data-tip-html="${esc(it.tip)}">${esc(own.slice(0, -1).join(" "))} <tspan class="tl-pval">${esc(own[own.length - 1])}</tspan></text>`;
+    }
+    if (own) {
+      return `<path d="M${ax.toFixed(1)} ${ay.toFixed(1)}L${ex.toFixed(1)} ${ey.toFixed(1)}L${lx.toFixed(1)} ${ly.toFixed(1)}" class="tl-leader"/>
+        <text y="${(ly + 4 - (own.length - 1) * 6).toFixed(1)}" text-anchor="${anchor}" class="tl-plab small" data-tip-html="${esc(it.tip)}">${own.map((t, i) => `<tspan x="${tx}" ${i ? 'dy="12"' : ""} ${i === own.length - 1 ? 'class="tl-pval"' : ""}>${esc(t)}</tspan>`).join("")}</text>`;
+    }
     return `<path d="M${ax.toFixed(1)} ${ay.toFixed(1)}L${ex.toFixed(1)} ${ey.toFixed(1)}L${lx.toFixed(1)} ${ly.toFixed(1)}" class="tl-leader"/>
       <text x="${(lx + (right ? 4 : -4)).toFixed(1)}" y="${(ly + 4).toFixed(1)}" text-anchor="${right ? "start" : "end"}" class="tl-plab" data-tip-html="${esc(it.tip)}">${esc(it.label)} <tspan class="tl-pval">${num((it.value / total) * 100)}% (${num(it.value)})</tspan></text>`;
   }).join("");
-  const arcs = slices.map(({ it, d }) => `<path d="${d}" class="tl-slice" style="--c:${it.color}" data-tip-html="${esc(it.tip)}"/>`).join("");
+  const arcs = slices.map(({ it, d }) => `<path d="${d}" class="tl-slice${lines && it.value / total < 0.02 ? " thin" : ""}" style="--c:${it.color}" data-tip-html="${esc(it.tip)}"/>`).join("");
   return `<svg class="tl-svg tl-pie" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${arcs}${labels}
 ${middle ? `<text x="${cx}" y="${cy + 2}" class="tl-pie-total">${num(middle[0])}</text><text x="${cx}" y="${cy + 20}" class="tl-pie-sub">${esc(middle[1])}</text>` : ""}</svg>`;
 }

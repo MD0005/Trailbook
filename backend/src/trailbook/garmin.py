@@ -345,6 +345,9 @@ DETAIL_CHANNELS = {"directBodyBattery": "body_battery", "directGradeAdjustedSpee
                    "directElevation": "altitude_connect"}  # fmt: skip
 # A local activity starting this close to a Connect one is the same activity.
 MATCH_S = importer.SAME_START_S
+# ... unless their durations are far apart: the shorter under half of the longer and more than
+# this apart (an accidental short recording just before the real one). Loose on purpose.
+MATCH_DURATION_S = 5 * 60
 
 
 def _summary(item: dict) -> str:
@@ -352,7 +355,9 @@ def _summary(item: dict) -> str:
 
 
 def _match_local(conn: sqlite3.Connection, person_id: str, item: dict) -> int | None:
-    """The local activity with the same start (± MATCH_S), e.g. imported from a folder.
+    """The local activity with the same start (± MATCH_S) and not a far different duration,
+    e.g. imported from a folder. A wrong "no" only costs a download: the importer knows the
+    recording again.
 
     Only activities recorded in a FIT file match: a GPX/TCX or manual copy (e.g. from a
     Strava export) is not, so the FIT is downloaded and replaces it on import.
@@ -368,14 +373,21 @@ def _match_local(conn: sqlite3.Connection, person_id: str, item: dict) -> int | 
     # a range on the stored text (always YYYY-MM-DDTHH:MM:SSZ) uses the (person, start) index
     lo = _iso(t - timedelta(seconds=MATCH_S))
     hi = _iso(t + timedelta(seconds=MATCH_S))
-    row = conn.execute(
-        f"""SELECT id FROM activities WHERE person_id = ? AND NOT {importer.COPY_UID_SQL}
-               AND start_time_utc BETWEEN ? AND ?
+    rows = conn.execute(
+        f"""SELECT id, timer_s FROM activities
+           WHERE person_id = ? AND NOT {importer.COPY_UID_SQL} AND start_time_utc BETWEEN ? AND ?
            ORDER BY ABS(CAST(strftime('%s', start_time_utc) AS INTEGER)
-                        - CAST(strftime('%s', ?) AS INTEGER)) LIMIT 1""",
+                        - CAST(strftime('%s', ?) AS INTEGER))""",
         (person_id, lo, hi, _iso(t)),
-    ).fetchone()
-    return row[0] if row else None
+    ).fetchall()
+    return next((r[0] for r in rows if _alike(r[1], item.get("duration"))), None)
+
+
+def _alike(a, b) -> bool:
+    """Could two durations (seconds) be one recording? Unknown counts as yes."""
+    if not a or not b:
+        return True
+    return abs(a - b) <= MATCH_DURATION_S or min(a, b) * 2 >= max(a, b)
 
 
 def _refresh_summary(conn: sqlite3.Connection, person_id: str, item: dict) -> None:

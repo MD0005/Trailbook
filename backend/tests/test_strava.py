@@ -342,3 +342,20 @@ def test_backfill_metrics_once_per_activity(conn, tmp_path):
         == 0
     )
     assert importer.backfill_metrics(conn, None, tmp_path / "uploads") == 0
+
+
+def test_strava_type_wins_over_another_sport_in_the_file():
+    row = strava.parse_csv(CSV)["activities/2.tcx"]  # a ride on Strava
+    run = trackfile.parse(gpx(sport="running"))
+    strava.apply(run, row, from_file_only=True)
+    assert (run.category, run.activity_type) == ("ride", "ride")
+    mtb = trackfile.parse(gpx(sport="mountain_biking"))
+    strava.apply(mtb, row, from_file_only=True)
+    assert mtb.activity_type == "mtb_ride"  # same group: the more specific type stays
+
+
+def test_transport_cycling_run_is_a_ride():
+    row = strava.parse_csv(CSV.replace("Park loop", "Transport cycling"))["activities/1.gpx.gz"]
+    p = trackfile.parse(gpx(sport="running"))
+    strava.apply(p, row, from_file_only=True)  # a run both in the file and on Strava
+    assert (p.category, p.activity_type) == ("ride", "ride")

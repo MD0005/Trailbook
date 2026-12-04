@@ -87,7 +87,8 @@ const filterActions = (kind, active) => `<div class="panel-actions">
 
 const TREND_PAGES = /^#\/(fitness|stats|sleep|wellbeing|compare)/;
 
-function timeBadge(params) {
+// `available`: the periods count back from the last day that has data (Travels).
+function timeBadge(params, { available = false } = {}) {
   const { first, n } = timeBounds();
   const lo = params.from ? Math.max(0, Math.min(n, Math.round((toDay(params.from) - toDay(first)) / DAY))) : 0;
   const hi = params.to ? Math.max(lo, Math.min(n, Math.round((toDay(params.to) - toDay(first)) / DAY))) : n;
@@ -103,7 +104,8 @@ function timeBadge(params) {
       <div class="hint tf-short" data-tf-short hidden>One day only: trends and averages need a longer period.</div>
       ${filterActions("time", timeActive(params) && params.last !== "all")}</div>`;
   // last=all: All time on a page with a default period - no filter
-  return badgeHtml("time", "Time", timeLabel(params), { panel, on: timeActive(params) && params.last !== "all" });
+  const label = available && mode === "last" ? `${timeLabel(params)} available` : timeLabel(params);
+  return badgeHtml("time", "Time", label, { panel, on: timeActive(params) && params.last !== "all" });
 }
 
 // The panel: the first row is one choice (All time or a period up to today), the years can be
@@ -352,7 +354,8 @@ function bindWorkoutPanel(root) {
 // kept. `drop` lists older parameters the new ones replace (year, type, range, page, …).
 // `allTime`: the page has a default period, so All time is kept as `last=<allTime>`.
 function bindFilterBadges(root, route, params, { drop = [], allTime = null } = {}) {
-  const readers = { time: bindTimePanel(root), type: bindTypePanel(root), workout: bindWorkoutPanel(root) };
+  const readers = { time: bindTimePanel(root), type: bindTypePanel(root), workout: bindWorkoutPanel(root),
+    travel: root.querySelector(".trf") ? bindTrPanel(root) : null };
   const old = ["page", "year", "type", "range", ...drop];
   const go = (changes) => {
     const next = { ...params, ...changes };
@@ -368,7 +371,7 @@ function bindFilterBadges(root, route, params, { drop = [], allTime = null } = {
     go(v);
   });
   root.querySelectorAll("[data-fclear]").forEach((b) => b.onclick = () => {
-    go({ time: { from: "", to: "", last: allTime || "", years: "" }, type: { types: "" }, workout: { workouts: "" } }[b.dataset.fclear]);
+    go({ time: { from: "", to: "", last: allTime || "", years: "" }, type: { types: "" }, workout: { workouts: "" }, travel: { modes: "" } }[b.dataset.fclear]);
   });
 }
 

@@ -237,7 +237,7 @@ def test_caught_up_is_asked_once_a_day_only(conn, person):
             " VALUES ('alice', ?, '2026-07-01T00:00:00Z', 1, 1)",
             ((TODAY - timedelta(days=k)).isoformat(),),
         )
-    assert not garminweb.has_backlog(conn, TODAY)
+    assert not garminweb._backlog(conn, "alice", TODAY)
     before = len(script.requests)
     assert garminweb.run_due(conn, now=NOW + timedelta(hours=23), today=TODAY, lib=lib, gap=0) == 0
     assert len(script.requests) == before

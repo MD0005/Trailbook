@@ -72,6 +72,7 @@ from . import (
     thumbs,
     tilechart,
     together,
+    travel,
     update,
     weather,
     wellbeing,
@@ -677,7 +678,9 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
     async def persons(request: Request):
         with closing(conn()) as c:
             rows = c.execute(
-                """SELECT p.*, COUNT(a.id) activities FROM persons p
+                """SELECT p.*, COUNT(a.id) activities,
+                          EXISTS (SELECT 1 FROM travel_segments t WHERE t.person_id = p.id) travel
+                   FROM persons p
                    LEFT JOIN activities a ON a.person_id = p.id
                    GROUP BY p.id ORDER BY p.sort_order, p.label"""
             ).fetchall()
@@ -1535,7 +1538,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             rows = c.execute(
                 f"""SELECT a.id, a.person_id, a.activity_type, a.category,
                            substr(a.start_time_utc, 1, 10) day, a.distance_m, a.time_s,
-                           a.ascent_m, t.polyline
+                           a.ascent_m, a.country, t.polyline
                     FROM activities a JOIN tracks t ON t.activity_id = a.id
                     WHERE {where} ORDER BY a.start_time_utc""",
                 params,
@@ -1681,11 +1684,15 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         the file sent before in parts (POST /api/uploads/part), the body is empty."""
         pid = request.query_params.get("person", "")
         name = Path(request.query_params.get("name", "")).name
+        timeline = request.query_params.get("source") == "google"  # a Google Maps Timeline
         # optional: of a Strava export only the activities of these days (both included)
         span = [request.query_params.get(k) or None for k in ("from", "to")]
         if any(d and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) for d in span):
             raise HTTPException(400, "dates as YYYY-MM-DD")
-        if not name.lower().endswith((".zip", *importer.ACTIVITY_SUFFIXES)):
+        if timeline:
+            if not name.lower().endswith(".json"):
+                raise HTTPException(400, "choose the Timeline .json file")
+        elif not name.lower().endswith((".zip", *importer.ACTIVITY_SUFFIXES)):
             raise HTTPException(
                 400, "only .zip, .fit, .gpx or .tcx files (also .gz) can be uploaded"
             )
@@ -1699,6 +1706,9 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         stamp = importer.now_iso().replace(":", "").replace("-", "")
         target = uploads_dir / re.sub(r"[^A-Za-z0-9._-]+", "_", pid) / f"{stamp}-{safe}"
         target.parent.mkdir(parents=True, exist_ok=True)
+        if timeline:  # only the last file is kept; written aside until it is whole
+            target = travel.timeline_file(uploads_dir, pid).with_suffix(".new")
+            target.unlink(missing_ok=True)
         n = 1
         while target.exists():  # several files with one name in the same second
             n += 1
@@ -1725,6 +1735,12 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         if size == 0:
             target.unlink(missing_ok=True)
             raise HTTPException(400, "empty file")
+        if timeline:
+            os.replace(target, travel.timeline_file(uploads_dir, pid))
+            with closing(conn()) as c:
+                travel.queue(c, pid)
+            started = job.start(trigger="upload")
+            return JSONResponse({"queued": 1, "started": started, "bytes": size}, status_code=202)
         try:
             with closing(conn()) as c:
                 queued = importer.register_upload(c, uploads_dir, pid, target, *span)
@@ -1733,6 +1749,93 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             raise HTTPException(400, "not a valid ZIP file") from exc
         started = job.start(trigger="upload")
         return JSONResponse({"queued": queued, "started": started, "bytes": size}, status_code=202)
+
+    # ---- travels (travel.py) -------------------------------------------------------------
+
+    def _travel_where(c: sqlite3.Connection, request: Request) -> tuple[str, list, dict]:
+        """The shared time filter on the person's travels; without one, the last half year
+        with data (`last=all`: everything). `modes`: comma list of ways of travel."""
+        q = request.query_params
+        pid = _single_person(c, request)
+        have = travel.info(c, pid)
+        where, params = ["person_id = ?"], [pid]
+        since, until, years = q.get("from"), q.get("to"), years_of(q)
+        for value in (since, until):
+            if value and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                raise HTTPException(400, "dates as YYYY-MM-DD")
+        last = q.get("last")
+        if not (since or until or years or last) and have["last"]:
+            since, until = travel.default_from(have["last"]), have["last"]
+        # the Travels tab counts its periods back from the last day that has data
+        end = date.fromisoformat(have["last"]) if q.get("anchor") and have["last"] else None
+        since = since or last_since(last, end)
+        for value, op in ((since, ">="), (until, "<=")):
+            if value:
+                where.append(f"day {op} ?")
+                params.append(value)
+        if years:
+            where.append(f"substr(day, 1, 4) IN ({','.join('?' for _ in years)})")
+            params += years
+        modes = [m for m in (q.get("modes") or "").split(",") if m]
+        if "transit" in modes:
+            modes += travel.PUBLIC
+        if modes:
+            where.append(f"(kind = 'visit' OR mode IN ({','.join('?' for _ in modes)}))")
+            params += modes
+        return " AND ".join(where), params, {**have, "from": since, "to": until}
+
+    async def travel_info(request: Request):
+        with closing(conn()) as c:
+            found = travel.info(c, _single_person(c, request))
+        # uploaded while another run was busy: its own run starts once that one is over
+        if found["pending"] and not job.running():
+            job.start(trigger="upload")
+        return JSONResponse(found)
+
+    async def travel_overview(request: Request):
+        def collect():
+            with closing(conn()) as c:
+                where, params, meta = _travel_where(c, request)
+                raw = bool(request.query_params.get("raw"))  # the day page: each way
+                return {**meta, **travel.overview(c, where, params, raw)}
+
+        return JSONResponse(await run_in_threadpool(collect))
+
+    async def travel_tracks(request: Request):
+        def collect():
+            with closing(conn()) as c:
+                where, params, meta = _travel_where(c, request)
+                found = travel.tracks(c, where, params)
+                if request.query_params.get("sports"):  # All tiles: the activities' countries
+                    codes = [
+                        r[0]
+                        for r in c.execute(
+                            "SELECT DISTINCT country FROM activities WHERE person_id = ?",
+                            (_single_person(c, request),),
+                        )
+                    ]
+                    found["visited"] = travel.visited([*found["codes"], *codes])
+                return {**meta, **found}
+
+        return JSONResponse(await run_in_threadpool(collect))
+
+    async def travel_day(request: Request):
+        when = request.path_params["day"]
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", when):
+            raise HTTPException(400, "date as YYYY-MM-DD")
+        with closing(conn()) as c:
+            return JSONResponse(travel.day(c, _single_person(c, request), when))
+
+    async def travel_records(request: Request):
+        q = request.query_params
+
+        def collect():
+            with closing(conn()) as c:
+                pid = _single_person(c, request)
+                since = q.get("from") or last_since(q.get("last"))
+                return travel.records(c, pid, since, q.get("to"), years_of(q))
+
+        return JSONResponse(await run_in_threadpool(collect))
 
     # ---- training: thresholds, fitness, calendar, statistics ---------------------------
 
@@ -3101,7 +3204,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             except garminweb.WebError as exc:
                 return JSONResponse({"ok": False, "error": str(exc), "kind": exc.kind})
         if status == "ok":
-            job.start(trigger="garmin-web")  # the first run at once (not when one is running)
+            job.request("garmin-web")  # the first run at once, or after the one running
         sched.settings_changed()
         return JSONResponse({"ok": True, "status": status, **_web_state()})
 
@@ -3116,7 +3219,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                 await garminweb.finish_mfa(c, pid, code)
             except garminweb.WebError as exc:
                 return JSONResponse({"ok": False, "error": str(exc), "kind": exc.kind})
-        job.start(trigger="garmin-web")
+        job.request("garmin-web")
         sched.settings_changed()
         return JSONResponse({"ok": True, "status": "ok", **_web_state()})
 
@@ -3128,10 +3231,22 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             ).fetchone()
         if not signed:
             raise HTTPException(400, "nobody is signed in to Garmin Connect")
-        if not job.start(trigger="garmin-web-now"):
-            reason = "already running" if job.running_kind() == "scan" else "another job is running"
-            return JSONResponse({"started": False, "reason": reason}, status_code=409)
-        return JSONResponse({"started": True}, status_code=202)
+        return _download_now("garmin-web-now")
+
+    def _download_now(trigger: str) -> JSONResponse:
+        """Run one download source now; behind a running import it waits for its turn."""
+        got = job.request(trigger)
+        if got in ("started", "queued"):
+            return JSONResponse({"started": True, "queued": got == "queued"}, status_code=202)
+        reason = "already running" if got == "running" else "another job is running"
+        return JSONResponse({"started": False, "reason": reason}, status_code=409)
+
+    async def garmin_run(request: Request):
+        """Download now of the Garmin API key: only that source."""
+        with closing(conn()) as c:
+            if not c.execute("SELECT 1 FROM garmin_accounts").fetchone():
+                raise HTTPException(400, "no Garmin account is connected")
+        return _download_now("garmin-api")
 
     async def garmin_web_delete(request: Request):
         pid = request.path_params["id"]
@@ -3169,7 +3284,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         def collect():
             with closing(conn()) as c:
                 root = db.get_setting(c, "root")
-                counted = storage.records(c)
+                counted = storage.with_new(c, storage.records(c))
             return {**storage.usage(db_path, root), "records": counted}
 
         return JSONResponse(await run_in_threadpool(collect))
@@ -3483,6 +3598,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         Route("/api/icu-files/{id}/{aid}", icu_file_download),
         Route("/api/garmin", garmin_accounts),
         Route("/api/garmin/alerts", garmin_alerts),
+        Route("/api/garmin/run", garmin_run, methods=["POST"]),
         Route("/api/garmin-web", garmin_web_state),
         Route("/api/garmin-web/run", garmin_web_run, methods=["POST"]),
         Route("/api/garmin-web/{id}/login", garmin_web_login, methods=["POST"]),
@@ -3492,6 +3608,11 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         Route("/api/garmin/{id}", garmin_account_delete, methods=["DELETE"]),
         Route("/api/garmin/{id}/test", garmin_account_test, methods=["POST"]),
         Route("/api/storage", storage_usage),
+        Route("/api/travel/info", travel_info),
+        Route("/api/travel/overview", travel_overview),
+        Route("/api/travel/tracks", travel_tracks),
+        Route("/api/travel/day/{day}", travel_day),
+        Route("/api/travel/records", travel_records),
         Route("/api/thumbs", thumbs_get),
         Route("/api/thumbs/settings", thumbs_settings, methods=["PUT"]),
         Route("/api/thumbs/{theme}/{id:int}", thumb_put, methods=["PUT"]),
@@ -3684,9 +3805,25 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             await run_in_threadpool(_publish_sensors)
             await asyncio.sleep(HA_RECORDS_RETRY_S)
 
+    async def counts_loop():
+        """The record counts of Settings › Storage, noted a few times a day (storage.py)."""
+
+        def note():
+            with closing(conn()) as c:
+                storage.snapshot(c)
+
+        await asyncio.sleep(60)
+        while True:
+            try:
+                await run_in_threadpool(note)
+            except Exception:  # noqa: BLE001 - tried again next time
+                log.exception("Counting the records failed")
+            await asyncio.sleep(storage.SNAPSHOT_EVERY_S)
+
     @asynccontextmanager
     async def lifespan(app):
         sched.start()
+        counts_task = asyncio.create_task(counts_loop(), name="trailbook-record-counts")
         surface_task = asyncio.create_task(surface_loop(), name="trailbook-surface")
         weather_task = asyncio.create_task(weather_loop(), name="trailbook-weather")
         plan_task = asyncio.create_task(plan_loop(), name="trailbook-plans")
@@ -3703,6 +3840,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         weather_task.cancel()
         plan_task.cancel()
         files_task.cancel()
+        counts_task.cancel()
         if ha_task:
             ha_task.cancel()
         await sched.stop()

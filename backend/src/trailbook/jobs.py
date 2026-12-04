@@ -19,6 +19,13 @@ from . import db
 
 PROGRESS_KEY = "import_progress"
 
+# What a run does besides importing the queue, by its trigger (see cli.cmd_scan). Each
+# download source has its own runs; runs of other triggers (upload, retry…) download nothing.
+FOLDER_ONLY_SKIPPED = frozenset({"garmin-api", "garmin-web", "garmin-web-now",
+                                 "garmin-web-schedule"})  # fmt: skip
+API_TRIGGERS = frozenset({"schedule", "manual", "cli", "garmin-api"})
+WEB_TRIGGERS = frozenset({"manual", "cli", "garmin-web", "garmin-web-now", "garmin-web-schedule"})
+
 
 class ImportJob:
     """Starts at most one background process at a time: import, export or restore."""
@@ -27,6 +34,8 @@ class ImportJob:
         self.db_path = str(db_path)
         self._proc: subprocess.Popen | None = None
         self._kind: str | None = None
+        self._trigger: str | None = None
+        self._queue: list[str] = []  # triggers of runs waiting for the current one
         self._lock = threading.Lock()
 
     def running(self) -> bool:
@@ -41,7 +50,40 @@ class ImportJob:
 
     def start(self, trigger: str = "api") -> bool:
         """Start scan + import of the stored root folder. False if a job is already running."""
-        return self._spawn("scan", ["--trigger", trigger])
+        started = self._spawn("scan", ["--trigger", trigger])
+        if started:
+            self._trigger = trigger
+        return started
+
+    def request(self, trigger: str) -> str:
+        """Start a run, or queue it behind the import running now: 'started', 'queued',
+        'running' (the same run is already under way) or 'busy' (export or restore)."""
+        if self.start(trigger):
+            return "started"
+        with self._lock:
+            if self._kind not in ("scan", "match-segments"):
+                return "busy"
+            if self._kind == "scan" and self._trigger == trigger:
+                return "running"
+            if trigger not in self._queue:
+                self._queue.append(trigger)
+                if len(self._queue) == 1:
+                    threading.Thread(target=self._drain, daemon=True).start()
+            return "queued"
+
+    def _drain(self) -> None:
+        """Start the queued runs one after another (the thread sleeps while one runs)."""
+        while True:
+            self.wait()
+            with self._lock:
+                if not self._queue:
+                    return
+                trigger = self._queue[0]
+            if self.start(trigger):
+                with self._lock:
+                    self._queue.remove(trigger)
+                    if not self._queue:
+                        return
 
     def start_segments(self) -> bool:
         """Match new segments / activities only (no scan, no downloads)."""

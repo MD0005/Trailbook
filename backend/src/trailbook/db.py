@@ -905,6 +905,32 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE garmin_sleep_days ADD COLUMN failed INTEGER NOT NULL DEFAULT 0;
     """,
+    # v56 — travels from a Google Maps Timeline file (travel.py): one row per move and stay.
+    # `day` / `minute`: the local start; `lat`, `lon`: the start of a move or the place of a
+    # stay; `country`, `end_country`: ISO 3166 alpha-3 as in static/regions.
+    """
+    CREATE TABLE travel_segments (
+        id          INTEGER PRIMARY KEY,
+        person_id   TEXT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+        kind        TEXT NOT NULL,              -- move | visit
+        start_utc   TEXT NOT NULL,
+        end_utc     TEXT NOT NULL,
+        day         TEXT NOT NULL,
+        minute      INTEGER NOT NULL,
+        seconds     INTEGER NOT NULL,
+        mode        TEXT,
+        distance_m  REAL,
+        lat         REAL NOT NULL,
+        lon         REAL NOT NULL,
+        polyline    TEXT,
+        semantic    TEXT,
+        place       TEXT,
+        country     TEXT,
+        end_country TEXT,
+        town        TEXT                        -- stays: the nearest town (GeoNames)
+    );
+    CREATE INDEX ix_travel_day ON travel_segments(person_id, day);
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

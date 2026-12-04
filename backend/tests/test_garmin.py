@@ -472,6 +472,29 @@ def test_activities_already_here_are_matched_not_downloaded(conn, tmp_path):
     assert not any("/download-service/files/activity/1001" in c for c in fake.calls)
 
 
+@pytest.mark.parametrize(
+    ("local_s", "connect_s", "same"),
+    [
+        (20, 3600, False),  # an accidental short recording does not stand for the real one
+        (3600, 20, False),
+        (3000, 3600, True),  # loose: sources count pauses differently
+        (20, 200, True),  # both short: under the 5 min floor
+        (None, 3600, True),
+        (3600, None, True),
+    ],
+)
+def test_match_needs_a_roughly_alike_duration(conn, local_s, connect_s, same):
+    conn.execute("INSERT INTO persons (id, label) VALUES ('anna', 'Anna')")
+    conn.execute(
+        """INSERT INTO activities (person_id, fit_uid, start_time_utc, category, activity_type,
+                                   timer_s, importer_version)
+           VALUES ('anna', 'x1', '2026-01-02T07:00:40Z', 'run', 'run', ?, 1)""",
+        (local_s,),
+    )
+    item = {"startTimeGMT": "2026-01-02 07:00:00", "duration": connect_s}
+    assert (garmin._match_local(conn, "anna", item) is not None) is same
+
+
 def test_strava_copy_does_not_block_the_garmin_download(conn, tmp_path, monkeypatch):
     fake = FakeGarmin(1)
     fake.activities[0]["startTimeGMT"] = "2026-01-01 07:00:00"

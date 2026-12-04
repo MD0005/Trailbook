@@ -254,6 +254,7 @@ function avatar(p, size = 26) {
 
 const NAV = [
   { key: "activities", label: "Activities" },
+  { key: "travels", label: "Travels", single: true, travel: true },
   { key: "calendar", label: "Calendar" },
   { key: "heatmap", label: "Map" },
   { key: "segments", label: "Segments" },
@@ -294,7 +295,7 @@ function keepSelection() {
 function renderHeader(section) {
   const isAll = CURRENT === "all";
   document.getElementById("nav").innerHTML = NAV
-    .filter((n) => (PAIR ? PAIR_PAGES.includes(n.key) : !(n.single && isAll)))
+    .filter((n) => (PAIR ? PAIR_PAGES.includes(n.key) : !(n.single && isAll) && (!n.travel || person(CURRENT)?.travel)))
     .map((n) => `<a href="#/${n.key}" class="${section === n.key ? "active" : ""}">${n.label}</a>`).join("");
   const cur = isAll ? null : person(CURRENT);
   const options = realPeople().map((p) => `<button class="menu-item ${p.id === CURRENT ? "active" : ""}" data-person="${esc(p.id)}">${avatar(p, 22)} ${esc(p.label)}</button>`).join("");
@@ -2732,11 +2733,15 @@ function computeTiles(tracks, z) {
       if (cur) { cur.visits += 1; if (t.day < cur.first) cur.first = t.day; }
       else tiles.set(k, { x: tx, y: ty, visits: 1, first: t.day });
     };
-    for (const [lon, lat] of t.coords) {
-      const p = tileXY(lat, lon, z);
-      if (prev) walkTiles(prev, p, z, add); // every tile on the way, corners included
-      else add(Math.floor(p[0]), Math.floor(p[1]));
-      prev = p;
+    // travels: the stretches with a recorded route (tileParts), nothing filled in between
+    for (const part of t.tileParts || [t.coords]) {
+      prev = null;
+      for (const [lon, lat] of part) {
+        const p = tileXY(lat, lon, z);
+        if (prev) walkTiles(prev, p, z, add); // every tile on the way, corners included
+        else add(Math.floor(p[0]), Math.floor(p[1]));
+        prev = p;
+      }
     }
   }
   return tiles;
@@ -2826,9 +2831,9 @@ function noteTrail(hash) {
   if (i < 0) TRAIL.push(hash); else TRAIL.length = i + 1;
 }
 // the page of one night is a level of its own below the Sleep tabs
-const pageKind = (hash) => (hash.startsWith("#/sleep/night/") ? "night" : hash.replace(/^#\//, "").split(/[/?]/)[0]);
+const pageKind = (hash) => (hash.startsWith("#/sleep/night/") ? "night" : hash.startsWith("#/travels/day/") ? "tday" : hash.replace(/^#\//, "").split(/[/?]/)[0]);
 const PAGE_NAMES = { segment: "Segment", settings: "Settings", manual: "Manual", ha: "Home Assistant" };
-const TAB_NAMES = [["#/sleep/list", "Sleep list"], ["#/sleep", "Sleep overview"], ["#/wellbeing/recovery", "Stress & recovery"]];
+const TAB_NAMES = [["#/travels/list", "Travels list"], ["#/travels", "Travels"], ["#/sleep/list", "Sleep list"], ["#/sleep", "Sleep overview"], ["#/wellbeing/recovery", "Stress & recovery"]];
 // A back link to where the person came from: the latest page of the trail of another kind than
 // `own` (Previous / Next stay on one level); none (a direct link, a reload): `href`.
 function backFrom(own, href, label) {
@@ -2953,6 +2958,27 @@ let heat = null; // { settings, tracks, years, tileCache, params, isAll, map }
 const ICON_HEAT = svg(`<path d="M3 17c3-1 4-6 7-6s3 4 6 4 3-6 5-8"/><path d="M3 21c3-1 4-4 7-4s3 2 6 2 3-3 5-4" opacity=".5"/>`);
 const ICON_GRID = svg(`<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7" opacity=".4"/>`);
 
+// Map layers: lines or tiles, of the activities or of the travels (Google Timeline; All tiles
+// takes both). The travel layers only for a person who has travels.
+const isTileLayer = (layer) => layer === "tiles" || layer === "alltiles";
+const isTravelLayer = (layer) => layer === "travel" || layer === "alltiles";
+
+function heatLayerTracks() {
+  const layer = heat.settings.layer;
+  heat.tracks = layer === "travel" ? heat.travel.tracks : layer === "alltiles" ? [...heat.sports, ...heat.travel.tracks] : heat.sports;
+  heat.tileCache = new Map();
+  heat.glowPoints = null;
+}
+
+// The travels of the filter, fetched when a travel layer is first shown.
+async function loadHeatTravel(params) {
+  if (heat.travel) return;
+  const q = trQuery({ ...params, ...(timeActive(params) ? {} : { last: "all" }) });
+  q.set("sports", "1");
+  const found = await api("travel/tracks?" + q);
+  heat.travel = { visited: found.visited, codes: found.codes, tracks: trTracks(found.items).map((t) => ({ ...t, tileParts: t.mode === "flight" ? [] : trParts(t.coords) })) };
+}
+
 async function renderHeatmap(params) {
   const isAll = CURRENT === "all";
   const q = {};
@@ -2960,17 +2986,30 @@ async function renderHeatmap(params) {
   Object.assign(q, filterQuery(params));
   const [data] = await Promise.all([api("heatmap/tracks?" + new URLSearchParams(q)), (async () => { BASEMAPS ??= await api("basemaps"); })()]);
   const tracks = data.items.map((t) => ({ ...t, coords: lonLat(t.polyline) }));
-  heat = { settings: loadMapSettings(), tracks, years: data.years, tileCache: new Map(), params, isAll, map: null };
-  const s = heat.settings;
+  heat = { settings: loadMapSettings(), tracks, sports: tracks, travel: null, years: data.years, tileCache: new Map(), params, isAll, map: null, byType: TAB.byType || false, countries: TAB.mapCountries || false };
+  const s = heat.settings, travels = hasTravel();
+  if (!travels && isTravelLayer(s.layer)) s.layer = s.layer === "alltiles" ? "tiles" : "heatmap";
+  let trCounts = {};
+  if (travels) {
+    const have = await api("travel/info?" + new URLSearchParams({ person: CURRENT }));
+    if (have.first && (!TIME_RANGE.first || have.first < TIME_RANGE.first)) TIME_RANGE = { ...TIME_RANGE, first: have.first };
+    trCounts = have.modes;
+    TIME_RANGE = { ...TIME_RANGE, years: [...new Set([...(TIME_RANGE.years || []), ...have.years])].sort().reverse() };
+    if (isTravelLayer(s.layer)) { await loadHeatTravel(params); heatLayerTracks(); }
+  }
+  const layers = [["heatmap", `${ICON_HEAT}<span>Sports heatmap</span>`], ["tiles", `${ICON_GRID}<span>Sports tiles</span>`],
+    ...(travels ? [["travel", `${ICON_HEAT}<span>Travel map</span>`], ["alltiles", `${ICON_GRID}<span>All tiles</span>`]] : [])];
 
   view.innerHTML = `<div class="heat-wrap">
       <div id="map" class="heat-map"></div>
       <div class="heat-overlay"><div class="heat-column">
         <div class="float-bar">${pageHead("Map", `
-          ${timeBadge(params)}${typeBadge(params)}
+          ${timeBadge(params)}<span data-for="heatmap tiles">${typeBadge(params)}</span>${travels ? `<span data-for="travel">${trModeBadge(params, trCounts)}</span>` : ""}
           ${badgeHtml("settings", "Options", "", { panel: "<div data-settings></div>" })}
-          <button class="badge ${s.kpis ? "on" : ""}" data-kpis>Summary</button>`,
-          switchHtml("layer", [["heatmap", `${ICON_HEAT}<span>Heatmap</span>`], ["tiles", `${ICON_GRID}<span>Explorer tiles</span>`]], s.layer))}</div>
+          <button class="badge ${s.kpis ? "on" : ""}" data-kpis>Summary</button>
+          <button class="badge ${heat.countries ? "on" : ""}" data-countries title="Colour the visited countries">Countries</button>
+          ${travels ? `<button class="badge ${heat.byType ? "on" : ""}" data-for="travel" data-bytype title="A colour for each way of travel">Colour by type</button>` : ""}`,
+          switchHtml("layer", layers, s.layer))}</div>
         <div id="heat-kpis" ${s.kpis ? "" : "hidden"}></div>
       </div></div>
     </div>`;
@@ -2978,12 +3017,30 @@ async function renderHeatmap(params) {
   const head = view.querySelector(".float-bar");
   bindBadges(head);
   renderSettingsPanel();
-  head.querySelectorAll("[data-switch=layer]").forEach((b) => b.onclick = () => {
+  const showFor = () => head.querySelectorAll("[data-for]").forEach((x) => { x.style.display = x.dataset.for.split(" ").includes(s.layer) ? "" : "none"; });
+  showFor();
+  head.querySelectorAll("[data-switch=layer]").forEach((b) => b.onclick = async () => {
     if (s.layer === b.dataset.value) return;
     s.layer = b.dataset.value; saveMapSettings(s);
     head.querySelectorAll("[data-switch=layer]").forEach((x) => x.classList.toggle("on", x === b));
+    showFor();
+    if (isTravelLayer(s.layer)) await loadHeatTravel(params);
+    if (travels) heatLayerTracks();
     drawHeatLayers();
   });
+  if (travels) {
+    head.querySelector("[data-bytype]").onclick = (e) => {
+      heat.byType = TAB.byType = !heat.byType;
+      e.currentTarget.classList.toggle("on", heat.byType);
+      hoverRoute(null);
+      updatePaint();
+    };
+  }
+  head.querySelector("[data-countries]").onclick = (e) => {
+    heat.countries = TAB.mapCountries = !heat.countries;
+    e.currentTarget.classList.toggle("on", heat.countries);
+    drawHeatCountries();
+  };
   head.querySelector("[data-kpis]").onclick = (e) => {
     s.kpis = !s.kpis; saveMapSettings(s);
     e.currentTarget.classList.toggle("on", s.kpis);
@@ -3004,7 +3061,7 @@ async function renderHeatmap(params) {
     const items = [...new Map(e.features.map((f) => [f.properties.id, f.properties])).values()].slice(0, 6);
     // one flat row per activity: its type icon, type and day (and who, for everyone)
     new maplibregl.Popup({ closeButton: false, maxWidth: "300px", className: "route-pop" }).setLngLat(e.lngLat)
-      .setHTML(items.map((p) => `<a class="route-pop-row" href="#/activity/${p.id}">${typeIcon(p.at, 16)}<span>${esc(p.type)}</span><span class="hint">${esc(p.day)}${isAll ? ` · ${esc(p.person)}` : ""}</span></a>`).join(""))
+      .setHTML(items.map((p) => `<a class="route-pop-row" href="${p.travel ? trDayHref(p.day) : `#/activity/${p.id}`}">${p.travel ? trIcon(p.mode) : typeIcon(p.at, 16)}<span>${esc(p.type)}</span><span class="hint">${esc(p.day)}${isAll ? ` · ${esc(p.person)}` : ""}</span></a>`).join(""))
       .addTo(map);
   });
   // the route under the pointer (a few pixels around it) stands out as a whole
@@ -3021,7 +3078,8 @@ async function renderHeatmap(params) {
   });
 }
 
-// One route above all others, wider, with a halo; the others fade meanwhile.
+// One route above all others, in its own colour and a little wider, with a soft halo; the
+// others fade a little meanwhile.
 function hoverRoute(id) {
   const map = heat?.map;
   if (!map || heat.hovered === id) return;
@@ -3036,12 +3094,19 @@ function hoverRoute(id) {
     return;
   }
   heat.routesOpacity ??= map.getPaintProperty("routes", "line-opacity") ?? 1;
-  map.setPaintProperty("routes", "line-opacity", heat.routesOpacity * 0.45);
-  map.addSource("route-hover", { type: "geojson", tolerance: 0, data: { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: track.coords } } });
+  map.setPaintProperty("routes", "line-opacity", heat.routesOpacity * 0.65);
+  const s = heat.settings, H = s.heatmap, dark = routesOnDark();
+  const color = isTileLayer(s.layer) ? (dark ? "#ffffff" : "#1b1e25")
+    : H.style === "glow" ? (RAMPS[H.ramp] || RAMPS.fire)[2]
+    : (s.layer === "travel" ? heat.byType : heat.isAll && H.perPerson) ? track.color : H.color;
+  const coords = [track.coords];
+  map.addSource("route-hover", { type: "geojson", tolerance: 0, data: { type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: coords } } });
   const layout = { "line-join": "round", "line-cap": "round" };
-  map.addLayer({ id: "route-hover-halo", type: "line", source: "route-hover", layout, paint: { "line-color": "#111318", "line-width": 9, "line-opacity": 0.85 } });
-  map.addLayer({ id: "route-hover", type: "line", source: "route-hover", layout, paint: { "line-color": "#ffe14d", "line-width": 4.5 } });
+  map.addLayer({ id: "route-hover-halo", type: "line", source: "route-hover", layout, paint: { "line-color": dark ? "#000000" : "#ffffff", "line-width": 6.5, "line-opacity": 0.6 } });
+  map.addLayer({ id: "route-hover", type: "line", source: "route-hover", layout, paint: { "line-color": color, "line-width": 3.5 } });
 }
+
+const routesOnDark = () => DARK_TONES.has(mapTone(heat.settings.map)) || (heat.settings.map.source === "none" && document.documentElement.dataset.theme === "dark");
 
 // The tone the options panel shows: of the page's theme, or of the theme a card creator previews.
 function heatTone(M) {
@@ -3101,7 +3166,7 @@ function bindSettingsPanel(el) {
     else if (b === undefined) s[a] = value; else s[a][b] = value;
     (heat.save || saveMapSettings)(s);
   };
-  const shown = (path) => path.startsWith("map.") || path.startsWith(s.layer + ".");
+  const shown = (path) => path.startsWith("map.") || path.startsWith((isTileLayer(s.layer) ? "tiles" : "heatmap") + ".");
   const refresh = (path, kind) => {
     if (path === "map.source" || path === "map.relief" || path === "map.trails") return applyBase(true);
     if (path === "map.tone") return applyBase(false);
@@ -3171,14 +3236,14 @@ function applyBase(newSource) {
 }
 
 const heatRadius = (w) => ["interpolate", ["linear"], ["zoom"], 6, 2 * w, 12, 6 * w, 16, 14 * w];
-const lineWidth = (w) => ["interpolate", ["linear"], ["zoom"], 8, w * 0.5, 13, w, 16, w * 2];
+const lineWidth = (w) => ["interpolate", ["linear"], ["zoom"], 3, w * 1.12, 6, w * 1.08, 9, w * 1.04, 13, w, 16, w * 2];
 const rampExpr = (r, input) => ["interpolate", ["linear"], input, 0, r[0], 0.25, r[1], 0.5, r[2], 0.75, r[3], 1, r[4]];
 
 // Colour / width / strength: update paint properties only (instant, no data rebuild).
 function updatePaint() {
   const map = heat.map, s = heat.settings;
   if (!map) return;
-  if (s.layer === "heatmap") {
+  if (!isTileLayer(s.layer)) {
     const H = s.heatmap;
     if (map.getLayer("routes-glow")) {
       const r = RAMPS[H.ramp] || RAMPS.fire;
@@ -3186,9 +3251,9 @@ function updatePaint() {
       map.setPaintProperty("routes-glow", "heatmap-weight", 0.15 * H.intensity);
       map.setPaintProperty("routes-glow", "heatmap-color", ["interpolate", ["linear"], ["heatmap-density"], 0, "rgba(0,0,0,0)", 0.08, r[0], 0.3, r[1], 0.55, r[2], 0.8, r[3], 1, r[4]]);
     } else if (map.getLayer("routes")) {
-      map.setPaintProperty("routes", "line-width", lineWidth(H.width));
+      map.setPaintProperty("routes", "line-width", s.layer === "travel" ? trLineWidth(H.width) : lineWidth(H.width));
       map.setPaintProperty("routes", "line-opacity", H.style === "coverage" ? 1 : H.intensity);
-      map.setPaintProperty("routes", "line-color", heat.isAll && H.perPerson ? ["get", "pcolor"] : H.color);
+      map.setPaintProperty("routes", "line-color", (s.layer === "travel" ? heat.byType : heat.isAll && H.perPerson) ? ["get", "pcolor"] : H.color);
     }
   } else {
     const T = s.tiles;
@@ -3219,13 +3284,16 @@ function renderHeatKpis() {
     ["Distance", km(sum("distance_m")), ""],
     ["Time", hours(sum("time_s")), ""],
   ];
-  if (heat.settings.layer === "tiles") {
+  if (isTravelLayer(heat.settings.layer)) items.splice(0, items.length,
+    [heat.settings.layer === "travel" ? "Trips" : "Trips and activities", num(t.length), `${num(days)} active days`],
+    ["Distance", km(sum("distance_m")), ""], ["Time", hours(sum("time_s")), ""], ...trVisitedItems(heat.travel.visited));
+  if (isTileLayer(heat.settings.layer)) {
     const { tiles, square, cluster } = heatTiles();
     items.push(["Tiles", num(tiles.size), TILE_SIZES.find(([z]) => z === heat.settings.tiles.zoom)?.[1] || ""],
       ["Max square", square.size ? `${square.size} × ${square.size}` : "–", ""],
       ["Cluster", `${num(cluster.length)} tiles`, ""],
       ...regionSummaryItems(heat.settings.tiles.regions, heat.settings.tiles.zoom, tiles, renderHeatKpis));
-  } else {
+  } else if (heat.settings.layer !== "travel") {
     items.push(["Elevation gain", meters(sum("ascent_m")), ""]);
   }
   el.innerHTML = statStrip(items, "floating");
@@ -3235,6 +3303,27 @@ const HEAT_LAYERS = ["routes-glow", "tiles-fill", "tiles-line", "cluster", "squa
 const HEAT_SOURCES = ["routes", "route-points", "tiles", "cluster", "square"];
 
 // Rebuild the data layers (mode, style, tile size, display or highlights changed).
+// The countries of what the layer shows (activities: where they started; travels: trips and
+// stays; All tiles: both), filled under the routes or tiles. Outlines: static/regions/.
+async function drawHeatCountries() {
+  const map = heat.map, layer = heat.settings.layer;
+  if (!map) return;
+  for (const id of ["visited-fill", "visited-line"]) if (map.getLayer(id)) map.removeLayer(id);
+  if (map.getSource("visited")) map.removeSource("visited");
+  if (!heat.countries) return;
+  const sports = layer === "travel" ? [] : heat.sports.map((t) => t.country);
+  const codes = [...new Set([...sports, ...(isTravelLayer(layer) ? heat.travel?.codes || [] : [])])].filter(Boolean);
+  const files = await Promise.all(codes.map((c) => loadRegionFile(c).catch(() => null)));
+  // switched off, another layer or another page while the outlines were loading
+  if (map !== heat.map || !heat.countries || layer !== heat.settings.layer || map.getSource("visited")) return;
+  const features = files.filter(Boolean).flatMap((f) => f.g.map((poly) => ({ type: "Feature", properties: {},
+    geometry: { type: "Polygon", coordinates: decodeRings([poly]) } })));
+  const under = HEAT_LAYERS.find((id) => map.getLayer(id));
+  map.addSource("visited", { type: "geojson", data: { type: "FeatureCollection", features } });
+  map.addLayer({ id: "visited-fill", type: "fill", source: "visited", paint: { "fill-color": "#2f9e6b", "fill-opacity": 0.22 } }, under);
+  map.addLayer({ id: "visited-line", type: "line", source: "visited", paint: { "line-color": "#2f9e6b", "line-width": 1.2, "line-opacity": 0.8 } }, under);
+}
+
 function drawHeatLayers() {
   const map = heat.map, s = heat.settings;
   if (!map) return;
@@ -3247,15 +3336,15 @@ function drawHeatLayers() {
   // People later in the order are drawn first, so the first person ends up on top.
   const routes = [...heat.tracks].sort((a, b) => order(b.person_id) - order(a.person_id)).map((t) => ({
     type: "Feature",
-    properties: { id: t.id, day: t.day, at: t.activity_type, type: typeLabel(t.activity_type), person: personLabel(t.person_id), pcolor: colorFor(t.person_id) },
+    properties: { id: t.id, day: t.day, mode: t.mode || "", at: t.activity_type, type: t.travel ? trLabel(t.mode) : typeLabel(t.activity_type), person: personLabel(t.person_id), pcolor: t.travel ? t.color : colorFor(t.person_id), travel: !!t.travel },
     geometry: { type: "LineString", coordinates: t.coords },
   }));
   map.addSource("routes", { type: "geojson", data: { type: "FeatureCollection", features: routes } });
 
-  if (s.layer === "heatmap") {
+  if (!isTileLayer(s.layer)) {
     const H = s.heatmap;
     if (H.style === "glow") {
-      heat.glowPoints ??= densify(heat.tracks).map((c) => ({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: c } }));
+      heat.glowPoints ??= densify(heat.tracks.filter((t) => t.mode !== "flight")).map((c) => ({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: c } }));
       map.addSource("route-points", { type: "geojson", data: { type: "FeatureCollection", features: heat.glowPoints } });
       map.addLayer({ id: "routes-glow", type: "heatmap", source: "route-points", paint: {
         "heatmap-intensity": ["interpolate", ["linear"], ["zoom"], 6, 0.5, 14, 1], "heatmap-opacity": 0.9 } });
@@ -3286,10 +3375,11 @@ function drawHeatLayers() {
     // Routes on top of the tiles, so they stay visible.
     map.addLayer({ id: "routes", type: "line", source: "routes", layout: { "line-join": "round", "line-cap": "round", visibility: T.routes ? "visible" : "none" },
       paint: { "line-color": DARK_TONES.has(mapTone(s.map)) || s.map.source === "none" && document.documentElement.dataset.theme === "dark" ? "#ffffff" : "#1b1e25",
-               "line-opacity": 0.7, "line-width": ["interpolate", ["linear"], ["zoom"], 8, 0.6, 14, 1.6] } });
+               "line-opacity": 0.7, "line-width": ["interpolate", ["linear"], ["zoom"], 3, 1.5, 8, 1.1, 14, 1.6] } });
   }
   updatePaint();
   renderHeatKpis();
+  drawHeatCountries();
 }
 
 // Activity › New tiles: the tiles of each size this activity visited before any earlier
@@ -3515,9 +3605,9 @@ async function showStorage(card) {
 // Records per person (storage.py › records): a group's name, then its rows.
 function storageRecords({ persons, groups }) {
   if (!groups.length) return hint("No data yet.");
-  return `<table class="data storage storage-records"><thead><tr><th>Records in the database</th><th>Source</th>${persons.map((x) => `<th class="num">${esc(x.label)}</th>`).join("")}</tr></thead>
-    <tbody>${groups.map((g) => `<tr class="storage-group"><td colspan="${persons.length + 2}">${esc(g.title)}</td></tr>${g.rows.map((r) =>
-      `<tr><td>${esc(r.label)}</td><td class="src">${esc(r.source)}</td>${persons.map((x) => `<td class="num">${r.counts[x.id] ? num(r.counts[x.id]) : ""}</td>`).join("")}</tr>`).join("")}`).join("")}</tbody></table>`;
+  return `<table class="data storage storage-records"><thead><tr><th>Records in the database</th><th>Source</th>${persons.map((x) => `<th class="num" colspan="2">${esc(x.label)}</th>`).join("")}</tr></thead>
+    <tbody>${groups.map((g) => `<tr class="storage-group"><td colspan="${persons.length * 2 + 2}">${esc(g.title)}</td></tr>${g.rows.map((r) =>
+      `<tr><td>${esc(r.label)}</td><td class="src">${esc(r.source)}</td>${persons.map((x) => `<td class="num">${r.counts[x.id] ? num(r.counts[x.id]) : ""}</td><td class="num rec-new" title="New in the last 24 hours">${r.new?.[x.id] ? `+${num(r.new[x.id])}` : ""}</td>`).join("")}</tr>`).join("")}`).join("")}</tbody></table>`;
 }
 
 async function settingsGeneral(el, tab = "general") {
@@ -3610,6 +3700,21 @@ async function settingsGeneral(el, tab = "general") {
       <div data-strava-msg style="margin-top:8px"></div>
     </div>`;
 
+  const timelineCard = `
+    <div class="card gen-card">
+      <h3>Google Maps: upload a Timeline file</h3>
+      <div class="hint">Trips and places for Travels and the travel maps. Upload a newer file any time: nothing is doubled or removed.</div>
+      <div>Instructions:</div>
+      <ol class="plain steps"><li>Android phone › Settings › Location › Location services › <b>Timeline</b> › Export Timeline data.</li><li>Upload the .json file.</li></ol>
+      <div class="hint">Town names: <a href="https://www.geonames.org/" target="_blank" rel="noopener">GeoNames</a> (CC BY 4.0).</div>
+      <div class="upload-row">
+        <select name="timeline-person"><option value="">Choose a person…</option>${people.map((p) => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("")}</select>
+        ${filePicker("timeline-file", ".json")}
+        <button class="primary" data-timeline-upload>Upload and import</button>
+      </div>
+      <div data-timeline-msg style="margin-top:8px"></div>
+    </div>`;
+
   // intervals.icu: on/off per person with a key, and the files waiting for their download.
   const ON_OFF = [["on", "On"], ["off", "Off"]];
   const icuRow = (p) => {
@@ -3688,14 +3793,14 @@ async function settingsGeneral(el, tab = "general") {
       </div>
     </div>`;
   };
-  // One download for everyone signed in (one after another): the next run is the first scan on
-  // or after the earliest due time; a due time already passed means the next scan.
+  // One download for everyone signed in (one after another), on its own times: the earliest due
+  // one; never asked yet or already passed means now.
   const webSigned = Object.values(webAccounts).filter((a) => ["new", "ok", "error"].includes(a.status));
   const webLast = webSigned.map((a) => a.last_run_at).filter(Boolean).sort().pop();
   const webDue = webSigned.some((a) => !a.next_run_at) ? null : webSigned.map((a) => a.next_run_at).sort()[0];
-  const webNext = [webDue, s.next_scan_at].filter(Boolean).sort().pop();
+  const webNext = webDue && Date.parse(webDue) > Date.now() ? browserTime(webDue) : "";
   const webTimes = webSigned.length ? `<div class="garmin-auto">
-          <div class="panel-title">Automatic download (${webNext ? `next download at ${browserTime(webNext)}` : "off"})</div>
+          <div class="panel-title">Automatic download (${webNext ? `next download at ${webNext}` : "due now"})</div>
           <div class="hint">${webLast ? `Last download ${browserTime(webLast)}.` : "No download yet."}</div>
           <div class="card-row" style="margin-top:12px">
             <button data-wsync>Download now</button>
@@ -3740,7 +3845,7 @@ async function settingsGeneral(el, tab = "general") {
     ${garminWebCard}
     ${uploadCard}
     ${folderCards}
-    ${otherSourcesCard}
+    ${otherSourcesCard}${timelineCard}
     ${icuCard}` : `
     ${updateCardHtml(s.desktop ? UPDATE || await api("update").catch(() => null) : null)}
     <div class="card appearance gen-card">
@@ -3912,16 +4017,16 @@ async function settingsGeneral(el, tab = "general") {
   if (wsync) wsync.onclick = async () => {
     const out = el.querySelector("[data-wsyncmsg]");
     try {
-      await api("garmin-web/run", { method: "POST" });
-      out.innerHTML = state("Started — progress in Settings › Imported and the log", "ok");
+      const r = await api("garmin-web/run", { method: "POST" });
+      out.innerHTML = state(r.queued ? "Queued — starts after the current run" : "Started — progress in Settings › Imported and the log", "ok");
     } catch (e) { out.innerHTML = state(esc(e.message), "bad"); }
   };
   const gsync = el.querySelector("[data-gsync]");
   if (gsync) gsync.onclick = async () => {
     const out = gsync.closest(".card").querySelector("[data-msg]");
     try {
-      await api("import/scan", { method: "POST" });
-      out.innerHTML = state("Started — progress in Settings › Imported", "ok");
+      const r = await api("garmin/run", { method: "POST" });
+      out.innerHTML = state(r.queued ? "Queued — starts after the current run" : "Started — progress in Settings › Imported", "ok");
     } catch (e) { out.innerHTML = state(esc(e.message), "bad"); }
   };
   el.querySelectorAll("[data-iperson]").forEach((box) => {
@@ -3956,6 +4061,28 @@ async function settingsGeneral(el, tab = "general") {
       out.innerHTML = state(`Uploaded · ${num(r.queued)} activities queued${r.failed ? ` · ${num(r.failed)} files refused` : ""} — progress in Settings › Imported`, r.failed ? "warn" : "ok");
     } catch (e) { out.innerHTML = state(esc(e.message), "bad"); }
     sup.disabled = false;
+  };
+  const tup = el.querySelector("[data-timeline-upload]");
+  if (tup) tup.onclick = async () => {
+    const out = el.querySelector("[data-timeline-msg]");
+    const pid = el.querySelector("[name=timeline-person]").value;
+    const file = el.querySelector("[name=timeline-file]").files[0];
+    if (!pid || !file) { out.innerHTML = state("Choose a person and a file", "warn"); return; }
+    tup.disabled = true;
+    try {
+      await uploadOne({ person: pid, name: file.name, source: "google" }, file,
+        (share) => { out.innerHTML = state(`Uploading · ${num(share * 100)} %…`); });
+      out.innerHTML = state("Uploaded, reading…");
+      let found;
+      do {
+        await new Promise((r) => setTimeout(r, 2000));
+        found = await api("travel/info?" + new URLSearchParams({ person: pid }));
+      } while (found.pending && out.isConnected);
+      out.innerHTML = found.error ? state(esc(found.error), "bad") : state(`Imported: ${found.first} – ${found.last}`, "ok");
+      PERSONS = await api("persons");
+      renderHeader("settings");
+    } catch (e) { out.innerHTML = state(esc(e.message), "bad"); }
+    tup.disabled = false;
   };
   const up = el.querySelector("[data-upload]");
   if (up) up.onclick = async () => {
@@ -4531,6 +4658,7 @@ async function route() {
     else if (section === "ha") await renderHa(parts[1], params);
     else if (section === "manual") await renderManual(parts[1]);
     else if (section === "heatmap") await renderHeatmap(params);
+    else if (section === "travels") await renderTravels(parts[1], parts[1] === "day" ? { day: parts[2] } : params);
     else if (section === "calendar") await renderCalendar(params);
     else if (section === "fitness") await renderFitness(params);
     else if (section === "stats") await renderStats(params);

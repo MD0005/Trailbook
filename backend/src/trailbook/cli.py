@@ -25,6 +25,7 @@ from . import (
     records,
     segments,
     sports,
+    travel,
     workout,
 )
 
@@ -55,6 +56,8 @@ def cmd_scan(conn, args) -> int:
     uploads_dir = Path(args.db).resolve().parent / "uploads"
     # The folder is scanned when one is set (or given explicitly); queued uploads are
     # processed in any case.
+    trigger = getattr(args, "trigger", "cli")
+    scan_folder = trigger not in jobs.FOLDER_ONLY_SKIPPED
     root = args.root or importer.folder_root(conn)
     if root:
         root = str(Path(root).resolve())
@@ -67,10 +70,12 @@ def cmd_scan(conn, args) -> int:
 
     started = importer.now_iso()
     jobs.write_progress(conn, state="running", phase="scan", started_at=started)
-    log.info("Import run started (%s)", getattr(args, "trigger", "manual"))
+    log.info("Import run started (%s)", trigger)
     try:
+        for line in travel.run_pending(conn, uploads_dir):
+            log.info("Travels %s", line)
         t0 = time.monotonic()
-        scan = importer.scan(conn, root) if root else importer.ScanResult()
+        scan = importer.scan(conn, root) if root and scan_folder else importer.ScanResult()
         out(
             f"Scanned {scan.scanned} files in {time.monotonic() - t0:.2f} s: "
             f"{scan.new} new, {scan.changed} changed, {scan.missing} missing, "
@@ -93,13 +98,17 @@ def cmd_scan(conn, args) -> int:
 
         # Also when the source is no longer the folder: files imported from it earlier are
         # archived as long as the folder is still there.
-        archived = importer.archive_folder(
+        archived = scan_folder and importer.archive_folder(
             conn, root or db.get_setting(conn, "root"), uploads_dir, progress=archive_progress
         )
         if archived:
             out(f"Archived {archived} folder files.")
 
-        if not args.no_garmin and conn.execute("SELECT 1 FROM garmin_accounts").fetchone():
+        if (
+            not args.no_garmin
+            and trigger in jobs.API_TRIGGERS
+            and conn.execute("SELECT 1 FROM garmin_accounts").fetchone()
+        ):
             jobs.write_progress(conn, state="running", phase="garmin", started_at=started, done=0)
             logging.getLogger("trailbook.garmin-api").info(
                 "Download started for %s account(s)",
@@ -125,13 +134,13 @@ def cmd_scan(conn, args) -> int:
                 + (f" (stopped: {synced.stopped})" if synced.stopped else "")
             )
 
-        if not args.no_garmin:
+        if not args.no_garmin and trigger in jobs.WEB_TRIGGERS:
             # the optional Garmin Connect sign-in (extra data); a person is asked for at most
             # once a day, so most runs do nothing here
             try:
                 web = garminweb.run_due(
                     conn,
-                    force=getattr(args, "trigger", "") == "garmin-web-now",
+                    force=trigger == "garmin-web-now",
                     progress=lambda person, day: jobs.write_progress(
                         conn,
                         state="running",

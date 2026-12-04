@@ -120,7 +120,8 @@ with the Wellbeing stage, the full set of lifestyle data (steps, sleep, stress, 
      (newest first, 50 per page) and `GET /download-service/files/activity/{id}` (original
      file, a ZIP with the FIT).
    - Runs inside the normal low-priority import process (phase `garmin` before the queue),
-     on the same schedule as folder scans (`scan_interval_min`) or with *Download now*.
+     on the same schedule as folder scans (`scan_interval_min`) or with *Download now* of the API
+     card (`POST /api/garmin/run`, trigger `garmin-api`: no folder scan, no sign-in download).
    - Slow on purpose: one request every 3 s, at most 60 downloads per run. A run first fetches
      the new activities of the first list page, then continues the history from a stored
      offset (`backfill_offset`, re-reading 10 rows) until the end (`backfill_done`).
@@ -198,7 +199,7 @@ with the Wellbeing stage, the full set of lifestyle data (steps, sleep, stress, 
      much longer), so older days store the summaries only. A refused key stops the run; a server
      error (after the retries) leaves only that day for later (not settled, left alone for 12 h) and stops the run at the third one; 403 / 404 / 204 skip that kind quietly. Not in the API: stress,
      respiration and sleep stages over the night. Sleep FIT files are not read.
-   - **Garmin Connect sign-in (optional, extra data)** (`garminweb.py`, Settings › Data sources, its own card between Garmin Connect and Other sources; per person). The personal API key does not give stress through the day, the night in detail (stages in time, breathing) or training readiness; a person who signs in with the e-mail and password of Garmin Connect (and the code, when Garmin asks for one: MFA) gets them too. Not an official interface (it works like Garmin's own apps; the library is the optional extra `web`, imported only here), so it is asked for as little as possible: **at most once a day per person** (`RUN_EVERY_H`), but every 3 h (`BACKLOG_EVERY_H`) while older days are still to be fetched (and the automatic run comes round at least that often then: `scheduler.next_scan_at`), one request every 2 s, the last 3 days again and 90 older days a run, newest first, down to the same start as the API key (*Download from*, else the first activity, else a year) - the history fills over hours (about 90 days a run). Garmin's answers (`/sleep-service/sleep/dailySleepData`, `/wellness-service/wellness/dailyStress/{day}`, `/metrics-service/metrics/trainingreadiness/{day}`) are kept as they came in `garmin_web_data` (zlib JSON, merged by `merge.keep_best`, per person, day and kind; `garmin_web_days` marks the days asked for), so they stay when Garmin deletes them and when the person signs out. Tokens and the password are stored (`garmin_web`, like the API key); the library renews the tokens on every run and they are saved, so the person signs in once; the password only signs in again when Garmin refuses the tokens. Status: `ok`, `error` (a failed run or a limit: tried again tomorrow), `auth_error` (e-mail or password refused) and `mfa` (Garmin wants a code, which cannot be given by itself): the last two wait for the person, are shown in the card and as a banner, and create a Home Assistant notification (dismissed once fixed); the API key's data goes on as before. The run is part of the import run (`cli.py`, after the Garmin download) and also starts right after a sign-in. Exports leave the tokens out and the password unless asked for. The card has one automatic download for everyone signed in (the people one after another; no interval choice, no times per person) and a **Download now** button (`POST /api/garmin-web/run`: a scan with trigger `garmin-web-now`, which asks everyone at once, whatever the time). Endpoints: `GET /api/garmin-web`, `POST /api/garmin-web/{id}/login` and `/mfa`, `DELETE /api/garmin-web/{id}`; `/api/garmin/alerts` also lists the sign-ins that need the person (`web`). The data feeds the stress layer of the day by hour and the training readiness chart on Stress & recovery, and the stages, the stress and the breathing of the night page. Once a run it keeps the person's own numbers: the training status (VO2 max, load balance), the endurance score and the gear list under that day, and the histories Garmin keeps itself - race predictions, cycling FTP and the lactate threshold (pace and heart rate), the last 14 days every run and a year further back each run until the start of the days (`garmin_web_data`, kinds `race`, `ftp`, `lactate_speed`, `lactate_hr`; the profile only as the two ids the requests need). Every day also asks for the steps by quarter of an hour (kind `steps`, `garmin_web_days.extra`: days settled before it existed get only that request, 90 a run). They feed Fitness (FTP, Lactate threshold, Race predictions: `/api/fitness` adds `ftp_w`, `lt_speed`, `lt_hr`, `race_5k`/`race_10k`/`race_half`/`race_marathon` to each day, each standing until the next) and Movement (`/api/wellbeing/movement` adds `steps_quarters`: the average day by quarter of an hour); the training status, endurance score and gear list are kept, nothing shows them yet.
+   - **Garmin Connect sign-in (optional, extra data)** (`garminweb.py`, Settings › Data sources, its own card between Garmin Connect and Other sources; per person). The personal API key does not give stress through the day, the night in detail (stages in time, breathing) or training readiness; a person who signs in with the e-mail and password of Garmin Connect (and the code, when Garmin asks for one: MFA) gets them too. Not an official interface (it works like Garmin's own apps; the library is the optional extra `web`, imported only here), so it is asked for as little as possible: **at most once a day per person** (`RUN_EVERY_H`), but every 3 h (`BACKLOG_EVERY_H`) while older days are still to be fetched, one request every 2 s, the last 3 days again and 90 older days a run, newest first, down to the same start as the API key (*Download from*, else the first activity, else a year) - the history fills over hours (about 90 days a run). Garmin's answers (`/sleep-service/sleep/dailySleepData`, `/wellness-service/wellness/dailyStress/{day}`, `/metrics-service/metrics/trainingreadiness/{day}`) are kept as they came in `garmin_web_data` (zlib JSON, merged by `merge.keep_best`, per person, day and kind; `garmin_web_days` marks the days asked for), so they stay when Garmin deletes them and when the person signs out. Tokens and the password are stored (`garmin_web`, like the API key); the library renews the tokens on every run and they are saved, so the person signs in once; the password only signs in again when Garmin refuses the tokens. Status: `ok`, `error` (a failed run or a limit: tried again tomorrow), `auth_error` (e-mail or password refused) and `mfa` (Garmin wants a code, which cannot be given by itself): the last two wait for the person, are shown in the card and as a banner, and create a Home Assistant notification (dismissed once fixed); the API key's data goes on as before. It has runs of its own, apart from the API key and the folder scan: its own times (`garminweb.next_run_at`, whatever the scan interval, also when that is off; trigger `garmin-web-schedule`) and a run right after a sign-in; such a run asks only this source and imports the queue. Runs never overlap: a *Download now* or a sign-in during another import waits for its turn (`jobs.ImportJob.request`). Exports leave the tokens out and the password unless asked for. The card has one automatic download for everyone signed in (the people one after another; no interval choice, no times per person) and a **Download now** button (`POST /api/garmin-web/run`: a run with trigger `garmin-web-now`, which asks only this source, everyone at once, whatever the time). Endpoints: `GET /api/garmin-web`, `POST /api/garmin-web/{id}/login` and `/mfa`, `DELETE /api/garmin-web/{id}`; `/api/garmin/alerts` also lists the sign-ins that need the person (`web`). The data feeds the stress layer of the day by hour and the training readiness chart on Stress & recovery, and the stages, the stress and the breathing of the night page. Once a run it keeps the person's own numbers: the training status (VO2 max, load balance), the endurance score and the gear list under that day, and the histories Garmin keeps itself - race predictions, cycling FTP and the lactate threshold (pace and heart rate), the last 14 days every run and a year further back each run until the start of the days (`garmin_web_data`, kinds `race`, `ftp`, `lactate_speed`, `lactate_hr`; the profile only as the two ids the requests need). Every day also asks for the steps by quarter of an hour (kind `steps`, `garmin_web_days.extra`: days settled before it existed get only that request, 90 a run). They feed Fitness (FTP, Lactate threshold, Race predictions: `/api/fitness` adds `ftp_w`, `lt_speed`, `lt_hr`, `race_5k`/`race_10k`/`race_half`/`race_marathon` to each day, each standing until the next) and Movement (`/api/wellbeing/movement` adds `steps_quarters`: the average day by quarter of an hour); the training status, endurance score and gear list are kept, nothing shows them yet.
    - **Nothing is lost** (`merge.py`): daily summaries, sleep and night data and the activity
      list entry are merged over what is stored. A value Garmin no longer sends (missing,
      empty, −1 / −2 = not measured) keeps the stored one, a series with fewer measurements
@@ -250,7 +251,8 @@ gzipped (`.gz`); the content decides the parser (`trackfile.kind`), not the name
   over a 5 s window); TCX laps, calories and totals; title (GPX `name`, TCX `Notes`), sport
   (GPX `type`, TCX `Sport`). Ascent/descent from altitude with a 3 m dead band.
 - Strava ZIP (`strava.py`): `activities.csv` gives each file its title, description
-  (`activities.description`) and — for GPX/TCX without a sport — the Strava type; totals the
+  (`activities.description`) and — for GPX/TCX without a sport or with one of
+  another group — the Strava type (a run titled "Transport cycling" is a ride); totals the
   file lacks (calories, power) are taken from it. Activities entered by hand on Strava have
   only a CSV row: imported as activities without a route (file row `activities.csv#<id>`,
   id `strava:<id>`). Photos and other files in the ZIP are ignored. Optional **From / To**
@@ -1111,6 +1113,46 @@ segment* and no segment cards (a pair has no segment pages).
 
 ---
 
+## 11c. Travels (Google Maps Timeline)
+
+- **Source** (`travel.py`): the Timeline export of an Android phone (`Timeline.json`), uploaded
+  in Settings › Data sources › Google Maps for one person. Only `semanticSegments` is read
+  (moves, stays at hierarchy level 0, route points); raw signals and Wi-Fi scans never are.
+  The file is read a segment at a time. Only the last file is kept
+  (`uploads/<person>/google-timeline.json`); the importer process reads it.
+- **Merging:** by local day. Days in the new file replace the stored ones, other days stay. A
+  file that cannot be read changes nothing.
+- **Storage:** `travel_segments` (migration v56), one row per move or stay.
+- **One colour and icon per way of travel**, everywhere (walk, run, cycle, ski: the activity
+  icons).
+- **Travels tab** (only for a person with such data; not for Everyone or pairs), between
+  Activities and Calendar: Overview and List. Time counts back from the last day with data
+  ("Last 6 months available", the default). Header: Measure (distance or time) and Summary.
+  Overview: rings of ways of travel (the total km or hours inside) and countries (biggest
+  first, none put together, labels from 0,5 %), one narrow column of where the time goes
+  (home / work / other places / on the way), hours of the day, then distance or time
+  per column (stacked by way of travel, a pill per way; by distance flights only as a plane
+  with their number) and the map. Columns are days up to five months, then weeks, months,
+  years; a day opens its page, a longer column offers its days to pick from.
+- **Day page:** first row distance, time and Garmin steps (without them: trips), each against
+  up to 30 days before and after; second a pie of the time by way, places visited and
+  activities (both always shown); third a small tile per way with every other day as dots.
+  Then the day hour by hour and the routes.
+- **Public transport:** bus, train, tram, subway and ferry are one way ("transit") in the
+  overview, the list, the map and the records; the day page shows each, in shades of its
+  colour. Stored as Google names them.
+- **Map:** Sports heatmap · Sports tiles · Travel map · All tiles (the last two only with
+  travel data; All tiles takes activities and travels). Travel map has Type (grouped, all
+  ticked until narrowed) and Colour by type (off by default). Countries (every layer, off on
+  each visit) fills the countries visited in what the layer shows. Flights are drawn
+  thinner. Tiles take no flights and fill nothing across gaps over 2 km.
+- **Statistics › Records:** one table, days / weeks / months by a switch: the longest
+  distances per way of travel
+  ("Other" left out).
+- **Town names:** the nearest GeoNames town of 1000+ people within 20 km, set at import for
+  stays (`static/places.tsv.gz`, `tools/build_places.py`).
+- **Not yet:** Everyone, MCP, Home Assistant cards.
+
 ## 11a. Segments
 
 A segment is a piece of route (a climb, a sprint, a lap of the park). Every activity that
@@ -1322,6 +1364,9 @@ workouts* on. Code: `planner.py` (workouts, estimates, text), `icu.py` (key, syn
   value beside it; hovering: done, planned, target and the share done (with the plan).
   Without a target: the activity count with the day dots, sports only as icon + time side by
   side (planned time in the plan colour), steps and floors as compact icons, as before.
+
+- **Settings › General › Storage:** `+x` next to a record count = more than a day ago; the
+  counts are noted every 6 h (setting `record_snapshots`), no migration.
 
 ## 12. Add-on packaging
 
@@ -1802,7 +1847,8 @@ after Joe Friel). Trailbook uses its own names for them: "load", "weighted power
 ### Garmin Connect data beyond the FIT file
 
 Activities already here from a FIT file (e.g. from a folder) are matched to Connect activities
-by start time (±120 s) and not downloaded again; a GPX/TCX or manual copy (e.g. from Strava)
+by start time (±120 s) and not downloaded again, unless the durations are far apart (the shorter
+under half of the longer and more than 5 min apart; an unknown duration does not count); a GPX/TCX or manual copy (e.g. from Strava)
 is not matched, so the FIT is downloaded and replaces it (5.3). The activity-list entry is
 kept (`garmin_activities.summary`): title (becomes the name only when the activity has no
 title of its own, see Activity name), location, training effect (aerobic /
@@ -1871,3 +1917,4 @@ or more.
 Small cards, final order: column 1 Distance, Time, Calories; column 2 Training type (the
 workout kind, no longer in the page title), Effect (only Garmin's primary benefit, e.g. "Tempo"; the tooltip
 explains just that benefit and gives the aerobic and anaerobic scores), Body Battery.
+- Town names: [GeoNames](https://www.geonames.org/) cities1000, CC BY 4.0.

@@ -1,11 +1,13 @@
 import json
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from conftest import make_fit
 from starlette.testclient import TestClient
 
-from trailbook import db, importer, jobs, scheduler
+from trailbook import db, garminweb, importer, jobs, scheduler
 from trailbook.api import create_app
 
 T0 = 1_100_000_000  # FIT time
@@ -79,6 +81,34 @@ def test_next_scan_time(conn, tmp_path):
     assert scheduler.next_scan_at(conn) is None
 
 
+def test_run_waits_for_the_running_one(tmp_path, monkeypatch):
+    job = jobs.ImportJob(tmp_path / "t.db")
+    started, done = [], threading.Event()
+
+    class Proc:
+        def poll(self):
+            return 0 if done.is_set() else None
+
+        def wait(self, timeout=None):
+            done.wait(5)
+
+    def popen(cmd, **kwargs):
+        started.append(cmd[cmd.index("--trigger") + 1])
+        return Proc()
+
+    monkeypatch.setattr(jobs.subprocess, "Popen", popen)
+    assert job.request("garmin-api") == "started"
+    assert job.request("garmin-api") == "running"
+    assert job.request("garmin-web-now") == "queued"
+    assert started == ["garmin-api"]
+    done.set()
+    for _ in range(100):
+        if len(started) == 2:
+            break
+        time.sleep(0.02)
+    assert started == ["garmin-api", "garmin-web-now"]
+
+
 def test_next_scan_with_only_garmin_connect(conn):
     assert scheduler.next_scan_at(conn) is None
     conn.execute("INSERT INTO persons (id, label) VALUES ('alice', 'Alice')")
@@ -86,9 +116,12 @@ def test_next_scan_with_only_garmin_connect(conn):
         "INSERT INTO garmin_web (person_id, email, status, created_at) "
         "VALUES ('alice', 'a@example.com', 'auth_error', '2026-01-01T00:00:00Z')"
     )
-    assert scheduler.next_scan_at(conn) is None  # sign-in refused: nothing to run
+    assert garminweb.next_run_at(conn) is None  # sign-in refused: nothing to run
     conn.execute("UPDATE garmin_web SET status = 'ok'")
-    assert scheduler.next_scan_at(conn) <= datetime.now(UTC)
+    assert garminweb.next_run_at(conn) <= datetime.now(UTC)
+    db.set_setting(conn, "scan_interval_min", "0")  # its own times, whatever the interval
+    assert garminweb.next_run_at(conn) is not None
+    assert scheduler.next_scan_at(conn) is None  # nothing for the scan schedule
 
 
 @pytest.fixture

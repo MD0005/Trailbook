@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.39
+
+### Added
+- Travels: upload your Google Maps Timeline in Settings › Data sources and get a new Travels tab
+  with an overview, a list and a page for every day.
+- Map: Travel map and All tiles; a Countries button colours the countries you visited.
+- Statistics › Records: the longest travel distances in a day, week and month.
+- Settings › General › Storage: shows how many records arrived in the last day.
+- Settings › Data sources: Download now for the Garmin API key.
+
+### Changed
+- Map: hovering a line highlights it in its own colour; lines are a bit thicker when zoomed out.
+- The Garmin sources download on their own, each only its own data; the Connect sign-in keeps
+  its own times.
+- Strava GPX/TCX imports follow the sport set on Strava; "Transport cycling" runs become rides.
+
+### Fixed
+- A short accidental recording no longer stops the real activity from being downloaded from
+  Garmin.
+
 ## 0.1.38
 
 ### Added

@@ -1,17 +1,24 @@
 """Settings › General › Storage: how many files Trailbook keeps, where, and their size, and
 how many records the database holds per person.
 
-Counted when the page asks, nothing stored. Only the standard library.
+Counted when the page asks. A few times a day the record counts alone are noted down
+(`snapshot`), so the table can say how many are new. Only the standard library.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
+import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from . import backup, garminweb
+from . import backup, db, garminweb
+
+SNAPSHOTS_KEY = "record_snapshots"
+SNAPSHOT_EVERY_S = 6 * 3600
+_DAY_S = 24 * 3600
 
 
 def _walk(folder: Path, skip: Iterable[Path] = ()) -> tuple[int, int]:
@@ -197,6 +204,13 @@ RECORDS: list[tuple[str, list[tuple]]] = [
         ],
     ),
     (
+        "Travels (count)",
+        [
+            ("Trips", "Google Timeline", _by_person("travel_segments", "kind = 'move'")),
+            ("Places visited", "Google Timeline", _by_person("travel_segments", "kind = 'visit'")),
+        ],
+    ),
+    (
         "Other (count)",
         [
             ("Files read", ALL, _by_person("files")),
@@ -205,6 +219,39 @@ RECORDS: list[tuple[str, list[tuple]]] = [
         ],
     ),
 ]
+
+
+def _counts(groups: list[dict]) -> dict[str, dict[str, int]]:
+    return {
+        f"{g['title']}|{r['label']}|{r['source']}": r["counts"] for g in groups for r in g["rows"]
+    }
+
+
+def _snapshots(conn: sqlite3.Connection) -> list[dict]:
+    return json.loads(db.get_setting(conn, SNAPSHOTS_KEY) or "[]")
+
+
+def snapshot(conn: sqlite3.Connection, now: float | None = None) -> None:
+    """Note the record counts down; kept as long as one of them can be the day-old base."""
+    now = time.time() if now is None else now
+    kept = [s for s in _snapshots(conn) if now - s["at"] < _DAY_S + 2 * SNAPSHOT_EVERY_S]
+    kept.append({"at": now, "counts": _counts(records(conn)["groups"])})
+    db.set_setting(conn, SNAPSHOTS_KEY, json.dumps(kept, separators=(",", ":")))
+
+
+def with_new(conn: sqlite3.Connection, counted: dict, now: float | None = None) -> dict:
+    """Add `new` = {person: records more than a day ago} to the rows of `records`. The base is
+    the newest snapshot at least 24 h old (and no older than 36 h); without one, nothing."""
+    now = time.time() if now is None else now
+    base = [s for s in _snapshots(conn) if _DAY_S <= now - s["at"] <= _DAY_S * 1.5]
+    if not base:
+        return counted
+    before = max(base, key=lambda s: s["at"])["counts"]
+    for g in counted["groups"]:
+        for r in g["rows"]:
+            old = before.get(f"{g['title']}|{r['label']}|{r['source']}", {})
+            r["new"] = {p: n - old.get(p, 0) for p, n in r["counts"].items() if n > old.get(p, 0)}
+    return counted
 
 
 def records(conn: sqlite3.Connection) -> dict:

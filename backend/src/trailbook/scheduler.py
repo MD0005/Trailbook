@@ -1,10 +1,11 @@
-"""Periodic folder scan inside the API process.
+"""Automatic runs inside the API process.
 
-One asyncio task that sleeps until the next scan is due; it costs no CPU while waiting.
-The interval comes from the `scan_interval_min` setting (0 = off) and is counted from
-the end of the last import run, so restarting the server does not trigger extra scans -
-except after an update with a newer analysis or newer values to read from the files again:
-that run starts right away.
+One asyncio task that sleeps until the next run is due; it costs no CPU while waiting. There
+are two schedules: the scan run (folder and Garmin API key) and the run of the Garmin Connect
+sign-in (extra data, see `garminweb.next_run_at`). The interval of the scan run comes from the
+`scan_interval_min` setting (0 = off) and is counted from the end of the last such run, so
+restarting the server does not trigger extra scans - except after an update with a newer
+analysis or newer values to read from the files again: that run starts right away.
 """
 
 from __future__ import annotations
@@ -21,6 +22,10 @@ log = logging.getLogger("trailbook.scheduler")
 DEFAULT_INTERVAL_MIN = 60
 INTERVAL_CHOICES_MIN = (0, 15, 30, 60, 180, 360, 720, 1440)
 NOTIFY_RETRY_MIN = 10  # next try when Home Assistant did not take a notification
+# A sign-in run that failed before it could note its time is not repeated sooner than this.
+WEB_RETRY_MIN = 60
+# Runs the scan interval is counted from (the others download nothing the interval is for).
+SCAN_TRIGGERS = ("schedule", "manual", "cli", "garmin-api")
 
 
 def interval_min(conn) -> int:
@@ -33,22 +38,21 @@ def interval_min(conn) -> int:
 
 
 def next_scan_at(conn) -> datetime | None:
-    """When the next automatic run is due (folder scan or Garmin download), or None."""
+    """When the next automatic scan run is due (folder scan or Garmin API download), or
+    None."""
     minutes = interval_min(conn)
     if minutes == 0:
         return None
-    # Nothing to run on a schedule without a watched folder, a Garmin Personal API entry or a
-    # Garmin Connect sign-in (one that still needs the person's action does not count).
+    # Nothing to run on this schedule without a watched folder or a Garmin Personal API entry.
     if (
         not importer.folder_root(conn)
         and not conn.execute("SELECT 1 FROM garmin_accounts").fetchone()
-        and not conn.execute(
-            "SELECT 1 FROM garmin_web WHERE status IN ('new', 'ok', 'error')"
-        ).fetchone()
     ):
         return None
     row = conn.execute(
-        "SELECT finished_at FROM import_runs WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1"
+        f"""SELECT finished_at FROM import_runs WHERE finished_at IS NOT NULL
+            AND trigger IN ({", ".join("?" * len(SCAN_TRIGGERS))}) ORDER BY id DESC LIMIT 1""",
+        SCAN_TRIGGERS,
     ).fetchone()
     ends = [row["finished_at"]] if row else []
     # A failed run leaves no import_runs row; count it too, or the run would be due again
@@ -67,9 +71,6 @@ def next_scan_at(conn) -> datetime | None:
     ).fetchone():
         return datetime.now(UTC)
     last = max(_parse(t) for t in ends)
-    # a signed-in person still catching up on older days: the run comes round at least that often
-    if minutes > garminweb.BACKLOG_EVERY_H * 60 and garminweb.has_backlog(conn):
-        minutes = garminweb.BACKLOG_EVERY_H * 60
     return last + timedelta(minutes=minutes)
 
 
@@ -85,6 +86,7 @@ class Scheduler:
         self._task: asyncio.Task | None = None
         self._notify_retry_at = datetime.min.replace(tzinfo=UTC)
         self._last_run_end = datetime.min.replace(tzinfo=UTC)
+        self._last_web_end = datetime.min.replace(tzinfo=UTC)
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._run(), name="trailbook-scheduler")
@@ -108,6 +110,12 @@ class Scheduler:
                 if due is not None:
                     # Also when a run died without a trace: never more often than the interval.
                     due = max(due, self._last_run_end + timedelta(minutes=interval_min(c)))
+                web_due = garminweb.next_run_at(c) if garminweb.available() else None
+                if web_due is not None:
+                    web_due = max(web_due, self._last_web_end + timedelta(minutes=WEB_RETRY_MIN))
+                trigger = "schedule"
+                if web_due is not None and (due is None or web_due < due):
+                    due, trigger = web_due, "garmin-web-schedule"
                 notify_at = garmin.next_ha_notification_at(c)
             if notify_at is not None and notify_at < self._notify_retry_at:
                 notify_at = self._notify_retry_at  # Home Assistant did not answer: wait a bit
@@ -133,12 +141,16 @@ class Scheduler:
             if self.job.running():
                 await asyncio.sleep(60)
                 continue
-            log.info("starting scheduled import run")
-            self.job.start(trigger="schedule")
+            log.info("starting scheduled import run (%s)", trigger)
+            if not self.job.start(trigger=trigger):
+                continue
             # Wait for the run to finish so the next due time is based on it.
             while self.job.running():
                 await asyncio.sleep(5)
-            self._last_run_end = datetime.now(UTC)
+            if trigger == "schedule":
+                self._last_run_end = datetime.now(UTC)
+            else:
+                self._last_web_end = datetime.now(UTC)
             await asyncio.sleep(1)
 
     def _notify(self) -> None:
