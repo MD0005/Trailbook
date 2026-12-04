@@ -3,11 +3,11 @@
 
 // [key, label, colour], in the order of the stacks and legends. A way of travel has this one
 // colour and this one icon everywhere.
-// "transit" is bus, train, tram, subway and ferry together (overviews, map, records); the page
-// of a day shows each of them, in shades of its colour.
+// "transit" is bus, train, tram, subway and ferry together, "foot" walking, running and skiing
+// (overviews, map, records); the page of a day shows each of them.
 const TR_MODES = [["car", "Car", "#5b8def"], ["motorcycle", "Motorcycle", "#c2552f"], ["transit", "Public transport", "#e0ac1f"],
   ["bus", "Bus", "#e0ac1f"], ["train", "Train", "#a87708"], ["tram", "Tram", "#f2cb45"], ["subway", "Subway", "#c99200"], ["ferry", "Ferry", "#8c7a24"],
-  ["flight", "Flight", "#e5546c"], ["cycle", "Cycling", "#c06bd0"],
+  ["flight", "Flight", "#e5546c"], ["cycle", "Cycling", "#c06bd0"], ["foot", "On foot", "#3f9f5f"],
   ["walk", "Walking", "#3f9f5f"], ["run", "Running", "#f08c2e"], ["ski", "Skiing", "#6cc4e8"], ["other", "Other", "#8d99ae"]];
 const trMode = (k) => TR_MODES.find(([m]) => m === k) || TR_MODES[TR_MODES.length - 1];
 const trLabel = (k) => trMode(k)[1];
@@ -16,7 +16,7 @@ const TR_PARTS = [["home", "Home", "#7a9cc6"], ["work", "Work", "#b5a33b"], ["ot
 const PLANE = "M21 15.5v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0v5l-8 5v2l8-2.5v5l-2 1.5v1.5l3.5-1 3.5 1v-1.5l-2-1.5v-5z";
 
 // walking, running, cycling, skiing: the activities' own icons; the vehicles drawn to match
-const TR_SPORT_ICON = { walk: "walk", run: "run", cycle: "ride", ski: "ski_alpine" };
+const TR_SPORT_ICON = { foot: "walk", walk: "walk", run: "run", cycle: "ride", ski: "ski_alpine" };
 const trWheels = `<circle cx="7.5" cy="17.5" r="2"/><circle cx="16.5" cy="17.5" r="2"/>`;
 const TR_DRAWN = {
   car: `<path d="M4 17v-4.5L6.2 7h11.6l2.2 5.5V17H4ZM4 12.5h16"/>${trWheels}`,
@@ -71,7 +71,7 @@ function trTimeBadge(params, data) {
 
 // Type (Travel map): as the Type filter of activities - grouped, with counts, everything ticked
 // until something is chosen, so leaving one way out is one click.
-const TR_GROUPS = [["active", "On foot and active", ["walk", "run", "cycle", "ski"]], ["road", "Vehicles", ["car", "motorcycle", "transit"]],
+const TR_GROUPS = [["active", "Active", ["foot", "cycle"]], ["road", "Vehicles", ["car", "motorcycle", "transit"]],
   ["far", "Air", ["flight"]], ["rest", "Other", ["other"]]];
 
 // `counts`: {way: trips}, the ways the person has.
@@ -165,7 +165,7 @@ function trPieHeight(items) {
 function trPie(el, items, middle, height) {
   if (!items.length) { el.innerHTML = hint("Nothing in this period."); return; }
   const W = Math.round(el.clientWidth) || 300;
-  el.innerHTML = tlPie({ items, middle, radius: Math.round(Math.min(108, Math.max(56, W / 2 - 112))), height, lines: trPieLines, inline: true, labelMin: TR_LABEL_MIN }, W);
+  el.innerHTML = tlPie({ items, middle, radius: Math.round(Math.min(105, Math.max(52, (W - 164) / 2))), height, lines: trPieLines, inline: true, aside: true, labelMin: TR_LABEL_MIN }, W);
 }
 
 // One column cut into its parts, each named beside it with its share.
@@ -253,7 +253,7 @@ const TR_COL_MIN = 4, TR_L = 48;
 // Distance or time per column, stacked by the way of travel. By distance, flights are not
 // stacked: a plane over the column with their number. Right: the key figures and a pill per way
 // (pointing shows it alone, a click keeps it). on(days | null, mode | null): what is pointed at.
-function trPerChart(card, days, from, to, byTime, height, on) {
+function trPerChart(card, days, from, to, byTime, height, on, zoom) {
   const plot = card.querySelector(".chart-plot-box");
   const W = Math.max(280, plot.clientWidth), H = height, T = 24, B = 34, R = 6, ph = H - T - B, pw = W - TR_L - R;
   const page = trColumns(days, from, to, Math.max(8, Math.floor(pw / TR_COL_MIN)));
@@ -294,12 +294,12 @@ function trPerChart(card, days, from, to, byTime, height, on) {
 
   const svgEl = plot.querySelector("svg");
   let pinned = card.trPinned || null;
-  const mark = (set, mode = null) => {
+  const mark = (set, mode = null, own = null) => {
     svgEl.classList.toggle("marking", !!set);
     svgEl.classList.toggle("only-mode", !!mode);
     svgEl.querySelectorAll(".tr-col").forEach((g) => g.classList.toggle("mark", !!set && page.cols[+g.dataset.i].days.some((d) => set.has(d.day))));
     svgEl.querySelectorAll("[data-part]").forEach((r) => r.classList.toggle("on", r.dataset.part === mode));
-    on(set, mode);
+    on(set, mode, own);
   };
   const sums = trAdd(days);
   const total = days.reduce((a, d) => a + sizeOf(d.m), 0) * per;
@@ -308,7 +308,7 @@ function trPerChart(card, days, from, to, byTime, height, on) {
     { label: "Total", value: byTime ? durMin(total) : `${num(total / 1000)} km`, color: "#8d99ae", tip: byTime ? "Time on the way" : "Distance without flights" },
     { label: "Avg per day", value: fmt(total / Math.max(1, days.length)), color: "#8d99ae", tip: "Over the days with data" },
     ...(best ? [{ label: "Max day", value: fmt(sizeOf(best.m) * per), color: "#8d99ae", tip: wbDayLabel(best.day), set: new Set([best.day]) }] : []),
-    ...TR_MODES.filter(([k]) => sums[k]).map(([k, label, color]) => ({ label, color, mode: k, set: new Set(days.filter((d) => d.m[k]).map((d) => d.day)),
+    ...TR_MODES.filter(([k]) => sums[k]).sort((a, b) => sums[a[0]][at] - sums[b[0]][at]).map(([k, label, color]) => ({ label, color, mode: k, set: new Set(days.filter((d) => d.m[k]).map((d) => d.day)),
       value: byTime ? durMin(sums[k][1]) : `${num(sums[k][0] / 1000, sums[k][0] < 10000 ? 1 : 0)} km`, tip: `${label}: ${trKm(sums[k][0])} · ${durMin(sums[k][1])} · ${num(sums[k][2])} trip(s)` })),
   ];
   const kept = () => stats.find((s) => s.label === card.trPinned);
@@ -324,7 +324,7 @@ function trPerChart(card, days, from, to, byTime, height, on) {
     if (!c?.days.length) return;
     // a day: its page; a longer column: its days to pick from
     if (page.step === 1) location.hash = trDayHref(c.from);
-    else trDaysPopup(e, c);
+    else trDaysPopup(e, c, zoom);
   };
   const side = card.querySelector(".chart-stats");
   side.innerHTML = stats.map((s) => `<div class="chart-stat${s.label === pinned ? " pinned" : ""}" data-tip="${esc(s.tip)}"><span class="chart-stat-label">${s.label}</span><span class="chart-ribbon" style="--c:${s.color}">${s.value}</span></div>`).join("");
@@ -339,16 +339,19 @@ function trPerChart(card, days, from, to, byTime, height, on) {
       rest();
     };
   });
+  card.trShow = mark;
+  card.trRest = rest;
   if (pinned) rest();
 }
 
 // The days of a column of weeks, months or years, each a link to its page.
-function trDaysPopup(event, column) {
+function trDaysPopup(event, column, zoom) {
   document.querySelector(".tr-pop")?.remove();
   const pop = Object.assign(document.createElement("div"), { className: "tr-pop" });
-  pop.innerHTML = `<b>${esc(column.label)}</b><div>${column.days.map((d) => `<a class="plain-link" href="${trDayHref(d.day)}"><span>${wbDayLabel(d.day)}</span>
+  pop.innerHTML = `<header><b>${esc(column.label)}</b><button class="badge" data-zoom>Show on chart</button></header><div>${column.days.map((d) => `<a class="plain-link" href="${trDayHref(d.day)}"><span>${wbDayLabel(d.day)}</span>
     <span class="tr-ways">${TR_MODES.filter(([k]) => d.m[k]).map(([k]) => trIcon(k, 15)).join("")}</span><span>${trKm(trGround(d.m))}</span></a>`).join("")}</div>`;
   document.body.appendChild(pop);
+  pop.querySelector("[data-zoom]").onclick = () => { pop.remove(); zoom(column); };
   const { width, height } = pop.getBoundingClientRect();
   pop.style.left = `${Math.max(8, Math.min(innerWidth - width - 8, event.clientX - width / 2))}px`;
   pop.style.top = `${Math.max(8, Math.min(innerHeight - height - 8, event.clientY + 12))}px`;
@@ -454,20 +457,21 @@ async function renderTravels(tab, params) {
   const timeRing = () => {
     const parts = TR_PARTS.map(([k, name, color]) => ({ name, color, seconds: data.hours.reduce((a, h) => a + h[k], 0) }))
       .filter((p) => p.seconds).sort((a, b) => b.seconds - a.seconds);
-    return parts.map((p) => ({ label: p.name, color: p.color, value: p.seconds, tip: `<b>${p.name}</b>\n${num(p.seconds / 3600)} h` }));
+    return parts.map((p) => ({ label: p.name, color: p.color, value: p.seconds,
+      tip: `<b>${p.name}</b>\n${num(p.seconds / 3600)} h\n${durMin(p.seconds / days.length)} a day on average` }));
   };
   const modesRing = () => {
     const at = byTime() ? 1 : 0, per = byTime() ? 3600 : 1000;
     const found = TR_MODES.filter(([k]) => sums[k]?.[at]).sort((a, b) => sums[b[0]][at] - sums[a[0]][at]);
     const total = found.reduce((a, [k]) => a + sums[k][at], 0);
-    return [found.map(([k, name, color]) => ({ label: name, color, value: sums[k][at],
+    return [found.map(([k, name, color]) => ({ key: k, label: name, color, value: sums[k][at],
       tip: `<b>${name}</b>\n${trKm(sums[k][0])}\n${durMin(sums[k][1])}\n${num(sums[k][2])} trip(s)` })), [Math.round(total / per), byTime() ? "hours" : "km"]];
   };
   const countriesRing = () => {
     const count = {};
     for (const d of days) for (const c of d.c) count[c] = (count[c] || 0) + 1;
     const found = Object.entries(count).sort((a, b) => b[1] - a[1]);
-    return [found.map(([c, v], i) => ({ label: data.names[c], value: v, color: SERIES_COLORS[i % SERIES_COLORS.length], tip: `<b>${esc(data.names[c])}</b>\n${num(v)} day(s)` })),
+    return [found.map(([c, v], i) => ({ key: c, label: data.names[c], value: v, color: SERIES_COLORS[i % SERIES_COLORS.length], tip: `<b>${esc(data.names[c])}</b>\n${num(v)} day(s)` })),
       [found.length, found.length === 1 ? "country" : "countries"]];
   };
   const drawRings = () => {
@@ -480,8 +484,34 @@ async function renderTravels(tab, params) {
 
   let map = null;
   const card = view.querySelector('[data-tr="per"]');
-  const paint = () => trPerChart(card, days, from, to, byTime(), TAB.trHeight || 440,
-    (set, mode) => map?.trMark(set && (mode ? ["==", ["get", "mode"], mode] : ["in", ["get", "day"], ["literal", [...set]]])));
+  // pointing at the chart lights the rings, pointing at a ring marks the chart (and the map)
+  const lightRings = (set, mode, own) => {
+    const marked = set ? days.filter((d) => set.has(d.day)) : [];
+    for (const [ring, has] of [["modes", (k) => (mode ? k === mode : marked.some((d) => d.m[k]))], ["countries", (c) => marked.some((d) => d.c.includes(c))]]) {
+      body(ring).classList.toggle("tr-marking", !!set);
+      body(ring).querySelectorAll("[data-key]").forEach((el) => el.classList.toggle("on", own?.ring === ring ? el.dataset.key === own.key : has(el.dataset.key)));
+    }
+  };
+  for (const [ring, has, mode] of [["modes", (d, k) => d.m[k], true], ["countries", (d, k) => d.c.includes(k), false]]) {
+    body(ring).onmouseover = (e) => {
+      const key = e.target.closest("[data-key]")?.dataset.key;
+      if (key) card.trShow(new Set(days.filter((d) => has(d, key)).map((d) => d.day)), mode ? key : null, { ring, key });
+      else card.trRest();
+    };
+    body(ring).onmouseleave = () => card.trRest();
+  }
+  // one column of the chart opened alone; "Whole period" brings all of it back
+  let zoomed = null;
+  card.querySelector(".card-head").insertAdjacentHTML("beforeend", `<span class="spacer"></span><button class="badge" data-unzoom hidden>Whole period</button>`);
+  const unzoom = card.querySelector("[data-unzoom]");
+  const paint = () => {
+    const a = zoomed ? zoomed.from : from, b = zoomed ? zoomed.to : to;
+    unzoom.hidden = !zoomed;
+    trPerChart(card, zoomed ? days.filter((d) => d.day >= a && d.day <= b) : days, a, b, byTime(), TAB.trHeight || 440,
+      (set, mode, own) => { lightRings(set, mode, own); map?.trMark(set && (mode ? ["==", ["get", "mode"], mode] : ["in", ["get", "day"], ["literal", [...set]]])); },
+      (c) => { zoomed = { from: c.from < from ? from : c.from, to: c.to > to ? to : c.to }; paint(); });
+  };
+  unzoom.onclick = () => { zoomed = null; paint(); };
   const all = () => { drawRings(); paint(); };
   all();
   cardResize(card, () => TAB.trHeight || 440, (h) => { TAB.trHeight = h; paint(); }, 260, 720);
@@ -586,6 +616,20 @@ const TR_PLACE_ICON = {
 };
 const trOrdinal = (n) => `${num(n)}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
 
+// The samples of the day side by side: sky, temperature, wind, hour.
+function trWeather({ samples, air, error }) {
+  if (!samples?.length) return `<div class="night-note">${error ? "The weather server is not available, it is tried again later." : "No weather for this day yet."}</div>`;
+  return `<div class="tr-wx">${samples.map((s) => {
+    const sky = WMO.find(([max]) => (s.code ?? 0) <= max) || WMO[WMO.length - 1];
+    const from = s.wind_dir != null ? COMPASS[Math.round(s.wind_dir / 45) % 8] : "";
+    const tip = [`${s.hour}:00${s.town ? ` · ${s.town}` : ""}`, sky[1], from && `Wind from the ${from}`, s.precip ? `${num(s.precip, 1)} mm` : ""].filter(Boolean).join("\n");
+    const q = air?.find((a) => a.hour === s.hour);
+    const aqi = q?.aqi != null ? `<span class="aq-day" data-tip-html="${esc(airTip(q))}"><em>AQI ${num(q.aqi)}</em>${airPill(q.aqi)}</span>` : "";
+    return `<div data-tip="${esc(tip)}"><svg viewBox="0 0 24 24" fill="none" aria-label="${sky[1]}">${SKY_SVG[sky[2]]}</svg><b>${num(Math.round(s.temp) || 0)} °C</b>
+      <span>${s.wind_speed == null ? "–" : `<svg viewBox="0 0 24 24" style="transform:rotate(${(s.wind_dir ?? 0) + 180}deg)"><path d="M12 3v16M12 3l-4.5 5M12 3l4.5 5" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>${num(s.wind_speed)} km/h`}</span>${aqi}<small>${s.hour}:00</small></div>`;
+  }).join("")}</div>`;
+}
+
 // The day from midnight to midnight: stays grey, trips in the colour of their way.
 function trDayStrip(segments) {
   const parts = segments.map((s, i) => {
@@ -629,9 +673,9 @@ async function renderTravelDay(day) {
     trTile("", "Time on the way", "The time spent moving, flights included, against up to 30 days before and 30 after.", metricIcon("timer_time", 18),
       trCompare(day, moving, series(trTime), durMin, "#8b5cf6", FAR, "on the way")),
     d.steps != null ? trTile("", "Steps", "Garmin's steps of the day against up to 30 days before and 30 after.", metricIcon("steps", 18),
-      trCompare(day, d.steps, d.steps_around.map((o) => ({ day: o.day, v: o.steps })).sort((a, b) => a.day.localeCompare(b.day)), (v) => num(v), "#3f9f5f", MANY, "steps"))
-      : trTile("", "Trips", "The number of trips of the day against up to 30 days before and 30 after.", metricIcon("route", 18),
-        trCompare(day, moves.length, series((x) => Object.values(x.m).reduce((a, v) => a + v[2], 0)), (v) => num(v), "#3f9f5f", MANY, "trips")),
+      trCompare(day, d.steps, d.steps_around.map((o) => ({ day: o.day, v: o.steps })).sort((a, b) => a.day.localeCompare(b.day)), (v) => num(v), "#3f9f5f", MANY, "steps")) : "",
+    trTile("", "Weather", "At 8, 12, 16 and 20, where you were then. Open-Meteo: model data for the hour and the area (~10 km).", metricIcon("temperature", 18),
+      `<div class="night-middle" data-weather-day><div class="night-note">Loading…</div></div>`),
   ].filter(Boolean);
   // the ways as small tiles side by side
   const ways = TR_MODES.filter(([k]) => mine[k]).map(([k, label, color]) => {
@@ -644,29 +688,41 @@ async function renderTravelDay(day) {
   });
   const used = TR_MODES.filter(([k]) => mine[k]?.[1]);
   const pie = trTile("", "Time by way", "The time on the way, split by the way of travel.", metricIcon("route", 18), `<div class="tr-day-pie"></div>`);
-  const activities = trTile("", "Activities", "The activities recorded on this day.", metricIcon("route", 18), d.activities.length ? `<div class="tr-activities">${d.activities.map((a, i) =>
-    `<a class="plain-link" href="#/activity/${a.id}" data-activity="${i}">${typeIcon(a.activity_type, 26)}<span><b>${esc(a.name || typeLabel(a.activity_type))}</b><small>${[a.distance_m && trKm(a.distance_m), a.time_s && durMin(a.time_s)].filter(Boolean).join(" · ")}</small></span></a>`).join("")}</div>` : `<div class="night-middle"><div class="night-note">No activities on this day.</div></div>`);
+  // the night that ended on this day stands under the activities, as one of them
+  const n = d.sleep;
+  const sleep = n ? `<a class="plain-link" href="${slHref(day)}">${slMoon(26)}<span><b>Sleep</b><small>${[n.sleep != null && slDur(n.sleep), `${slClock(n.start)} – ${slClock(n.end)}`, n.score != null && `score ${num(n.score)}`].filter(Boolean).join(" · ")}</small></span></a>` : "";
+  const done = d.activities.map((a, i) =>
+    `<a class="plain-link" href="#/activity/${a.id}" data-activity="${i}">${typeIcon(a.activity_type, 26)}<span><b>${esc(a.name || typeLabel(a.activity_type))}</b><small>${[a.distance_m && trKm(a.distance_m), a.time_s && durMin(a.time_s)].filter(Boolean).join(" · ")}</small></span></a>`).join("");
+  const activities = trTile("", "Activities and sleep", "The activities of this day and the night that ended on it.", metricIcon("route", 18),
+    done || sleep ? `<div class="tr-activities">${done}${sleep}</div>` : `<div class="night-middle"><div class="night-note">No activities and no sleep on this day.</div></div>`);
 
   const stays = trTile("", `Places visited (${num(visits.length)})`, "The stays of the day in order. Point at one to find it on the map.", metricIcon("position", 18), places);
-  page.insertAdjacentHTML("beforeend", `<div class="tr-row1">${top.join("")}</div><div class="tr-row1">${pie}${stays}${activities}</div><div class="tr-waytiles">${ways.join("")}</div>
+  page.insertAdjacentHTML("beforeend", `<div class="tr-row1 tr-top" style="--n:${top.length}">${top.join("")}</div><div class="tr-row1 tr-mid">${pie}${stays}${activities}</div><div class="tr-waytiles" style="--n:${Math.max(6, ways.length)}">${ways.join("")}</div>
     <div class="card">${trHead("timer_time", "The day hour by hour")}${trDayStrip(d.segments)}</div>
     <div class="card">${trHead("position", "Routes")}<div class="route-wrap"><div id="tr-day-map" class="map tr-map"></div></div>${trLegend(new Set(Object.keys(mine)))}</div>`);
 
   const box = page.querySelector(".tr-day-pie");
+  api(`travel/weather/${day}?` + new URLSearchParams({ person: CURRENT })).then((w) => {
+    const at = page.querySelector("[data-weather-day]");
+    if (at) at.innerHTML = trWeather(w);
+  });
   if (used.length) {
     const W = Math.round(box.clientWidth) || 400;
-    box.innerHTML = tlPie({ full: true, height: 210, radius: Math.round(Math.min(88, Math.max(50, W / 2 - 100))), lines: (i, share) => [i.label, `${num(share * 100)}% · ${i.text}`],
-      items: used.map(([k, name, color]) => ({ label: name, color, value: mine[k][1], text: durMin(mine[k][1]), tip: `<b>${name}</b>\n${durMin(mine[k][1])}\n${trKm(mine[k][0])}` })) }, W);
+    box.innerHTML = tlPie({ middle: [durMin(moving), "on the way"], height: 231, radius: Math.round(Math.min(88, Math.max(50, W / 2 - 100))), lines: (i, share) => [i.label, `${num(share * 100)}% · ${i.text}`],
+      items: used.map(([k, name, color]) => ({ key: k, label: name, color, value: mine[k][1], text: durMin(mine[k][1]), tip: `<b>${name}</b>\n${durMin(mine[k][1])}\n${trKm(mine[k][0])}` })) }, W);
   }
-  const map = await trMap("tr-day-map", moves.map((s) => ({ ...s, day })), visits.map((v) => [day, v.lat, v.lon, v.semantic]));
+  let map = null;
+  map = await trMap("tr-day-map", moves.map((s) => ({ ...s, day })), visits.map((v) => [day, v.lat, v.lon, v.semantic]));
   const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
   const none = { type: "FeatureCollection", features: [] };
   // what a tile points at: a line (in its own colour) or a place
   const point = (data, color = accent) => {
     if (!map.getSource("pointed")) {
       map.addSource("pointed", { type: "geojson", data: none });
+      map.addLayer({ id: "pointed-casing", type: "line", source: "pointed", filter: ["==", ["geometry-type"], "LineString"],
+        layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-width": 10, "line-color": mapHalo() } });
       map.addLayer({ id: "pointed-line", type: "line", source: "pointed", filter: ["==", ["geometry-type"], "LineString"],
-        layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-width": 4 } });
+        layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-width": 6 } });
       map.addLayer({ id: "pointed-dot", type: "circle", source: "pointed", filter: ["==", ["geometry-type"], "Point"],
         paint: { "circle-radius": 8, "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
     }
@@ -676,14 +732,37 @@ async function renderTravelDay(day) {
   };
   const line = (polyline) => ({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: lonLat(polyline) } });
   const dot = (v) => ({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [v.lon, v.lat] } });
-  const hover = (el, enter) => { el.onmouseenter = enter; el.onmouseleave = () => { map.trMark(null); point(none); }; };
-  page.querySelectorAll("[data-mode]").forEach((el) => hover(el, () => map.trMark(["==", ["get", "mode"], el.dataset.mode])));
-  page.querySelectorAll("[data-visit]").forEach((el) => hover(el, () => point(dot(visits[+el.dataset.visit]))));
-  page.querySelectorAll("[data-activity]").forEach((el) => hover(el, () => { const a = d.activities[+el.dataset.activity]; if (a.polyline) point(line(a.polyline)); }));
-  page.querySelectorAll("[data-seg]").forEach((el) => hover(el, () => {
-    const s = d.segments[+el.dataset.seg];
-    point(s.kind === "move" ? line(s.polyline) : dot(s), s.kind === "move" ? trColor(s.mode) : accent);
-  }));
+  // A way (tile, ring, legend, strip) or a stay (list, strip) pointed at is lit everywhere.
+  const strip = [...page.querySelectorAll("[data-seg]")];
+  let shownNow = "";
+  const link = (el) => {
+    const seg = el?.dataset.seg != null ? d.segments[+el.dataset.seg] : null;
+    const mode = seg ? (seg.kind === "move" ? seg.mode : null) : el?.dataset.mode || el?.dataset.key || null;
+    const visit = seg?.kind === "visit" ? seg : el?.dataset.visit != null ? visits[+el.dataset.visit] : null;
+    const activity = el?.dataset.activity != null ? d.activities[+el.dataset.activity] : null;
+    const now = el ? [mode, el.dataset.seg, el.dataset.visit, el.dataset.activity].join() : "";
+    if (now === shownNow) return;
+    shownNow = now;
+    page.querySelectorAll(".tr-lit").forEach((x) => x.classList.remove("tr-lit"));
+    page.classList.toggle("tr-on-mode", !!mode);
+    page.classList.toggle("tr-on-visit", !!visit);
+    if (mode) page.querySelectorAll(`[data-mode="${mode}"], [data-key="${mode}"]`).forEach((x) => x.classList.add("tr-lit"));
+    // on the strip: the one trip pointed at there, else every trip of the way
+    if (seg && mode) el.classList.add("tr-lit");
+    else if (mode) strip.filter((x) => d.segments[+x.dataset.seg].mode === mode).forEach((x) => x.classList.add("tr-lit"));
+    if (visit) {
+      strip.find((x) => d.segments[+x.dataset.seg] === visit)?.classList.add("tr-lit");
+      page.querySelector(`[data-visit="${visits.indexOf(visit)}"]`)?.classList.add("tr-lit");
+    }
+    if (!map) return;
+    map.trMark(mode ? ["==", ["get", "mode"], mode] : null);
+    // one trip: it alone stands out, the other trips of its way stay faintly for the whole route
+    if (seg?.kind === "move") map.setPaintProperty("moves", "line-opacity", ["case", ["==", ["get", "mode"], mode], 0.3, 0.07]);
+    point(seg?.kind === "move" ? line(seg.polyline) : visit ? dot(visit) : activity?.polyline ? line(activity.polyline) : none,
+      seg?.kind === "move" ? trColor(seg.mode) : accent);
+  };
+  page.onmouseover = (e) => link(e.target.closest("[data-seg], [data-visit], [data-activity], [data-mode], [data-key]"));
+  page.onmouseleave = () => link(null);
 }
 
 // ---- Statistics › Records ----------------------------------------------------------------

@@ -931,6 +931,25 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX ix_travel_day ON travel_segments(person_id, day);
     """,
+    # v57 — weather of the travel days: samples at fixed hours where the person was (weather.py).
+    """
+    CREATE TABLE travel_weather (
+        person_id TEXT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+        day       TEXT NOT NULL,
+        data      TEXT NOT NULL,
+        PRIMARY KEY (person_id, day)
+    ) WITHOUT ROWID;
+    """,
+    # v58 — air quality beside the weather: of an activity and of a travel day (weather.py).
+    """
+    ALTER TABLE activities ADD COLUMN air TEXT;
+    CREATE TABLE travel_air (
+        person_id TEXT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+        day       TEXT NOT NULL,
+        data      TEXT NOT NULL,
+        PRIMARY KEY (person_id, day)
+    ) WITHOUT ROWID;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

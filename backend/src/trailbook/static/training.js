@@ -1853,15 +1853,27 @@ function tlBars({ items, every = 1, xTitle = "", yTitle = "Activities", oneColor
 const PIE_LABEL_MIN = 0.01;
 // middle: [count, word] in the ring (how many countries, types), or nothing (hours, days).
 // Options: `full` a pie instead of a ring; `radius`, `height`; `lines(item, share)` the label
-// as short lines under each other (the last one muted), for narrow cards.
-function tlPie({ items, middle = null, full = false, radius = null, height = null, lines = null, inline = false, labelMin = PIE_LABEL_MIN }, W = 480) {
+// as short lines under each other (the last one muted), for narrow cards. `aside`: the ring
+// stands to the right, the biggest slice named under it, so the labels need one side only.
+function tlPie({ items, middle = null, full = false, radius = null, height = null, lines = null, inline = false, aside = false, labelMin = PIE_LABEL_MIN }, W = 480) {
   const total = items.reduce((t, i) => t + i.value, 0) || 1;
   // higher with many labels: the small slices often sit on one side, one label line each
-  const H = height || Math.max(300, items.filter((i) => i.value / total >= PIE_LABEL_MIN).length * 17 + 30), cx = W / 2, cy = H / 2;
+  const H = height || Math.max(300, items.filter((i) => i.value / total >= PIE_LABEL_MIN).length * 17 + 30), cy = H / 2;
+  let cx = W / 2;
   const R = radius || Math.round(Math.min(96, Math.max(56, W * 0.17))), r = full ? 0 : Math.round(R * 0.62); // narrow cards: room for the labels
   // the biggest slice centred on the right: the rest fills the left from the bottom up, so
   // their labels spread down the left side instead of fanning out from one spot
   let a0 = -Math.PI * ((items.find((i) => i.value)?.value || 0) / total);
+  const first = items.find((i) => i.value);
+  if (aside) { // room on the right only for a smaller slice that still falls there
+    let at = a0, need = 0;
+    for (const it of items.filter((i) => i.value)) {
+      const size = (2 * Math.PI * it.value) / total;
+      if (it !== first && it.value / total >= labelMin && Math.cos(at + size / 2) >= 0) need = Math.max(need, (it.label.length + 6) * 6 + 14);
+      at += size;
+    }
+    cx = Math.max(W / 2, W - R - 38 - need);
+  }
   const pt = (rad, a) => [cx + rad * Math.cos(a), cy + rad * Math.sin(a)];
   const p = (rad, a) => pt(rad, a).map((v) => v.toFixed(2)).join(" ");
   const slices = items.filter((i) => i.value).map((it) => {
@@ -1872,7 +1884,7 @@ function tlPie({ items, middle = null, full = false, radius = null, height = nul
     return { it, d, mid, right: Math.cos(mid) >= 0 };
   });
   // labels at the slice's height, pushed apart (16 px) and kept inside the card on each side
-  const labelled = slices.filter((x) => x.it.value / total >= labelMin);
+  const labelled = slices.filter((x) => x.it.value / total >= labelMin && !(aside && x.it === first));
   for (const side of [true, false]) {
     const list = labelled.filter((x) => x.right === side).sort((a, b) => pt(R, a.mid)[1] - pt(R, b.mid)[1]);
     let bottom = 0;
@@ -1898,9 +1910,17 @@ function tlPie({ items, middle = null, full = false, radius = null, height = nul
     return `<path d="M${ax.toFixed(1)} ${ay.toFixed(1)}L${ex.toFixed(1)} ${ey.toFixed(1)}L${lx.toFixed(1)} ${ly.toFixed(1)}" class="tl-leader"/>
       <text x="${(lx + (right ? 4 : -4)).toFixed(1)}" y="${(ly + 4).toFixed(1)}" text-anchor="${right ? "start" : "end"}" class="tl-plab" data-tip-html="${esc(it.tip)}">${esc(it.label)} <tspan class="tl-pval">${num((it.value / total) * 100)}% (${num(it.value)})</tspan></text>`;
   }).join("");
-  const arcs = slices.map(({ it, d }) => `<path d="${d}" class="tl-slice${lines && it.value / total < 0.02 ? " thin" : ""}" style="--c:${it.color}" data-tip-html="${esc(it.tip)}"/>`).join("");
-  return `<svg class="tl-svg tl-pie" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${arcs}${labels}
-${middle ? `<text x="${cx}" y="${cy + 2}" class="tl-pie-total">${num(middle[0])}</text><text x="${cx}" y="${cy + 20}" class="tl-pie-sub">${esc(middle[1])}</text>` : ""}</svg>`;
+  let under = "";
+  if (aside && first && first.value / total >= labelMin) {
+    const a = Math.min(Math.PI / 2, (Math.PI * first.value * 0.8) / total);
+    const [ax, ay] = pt(R + 2, a), text = lines(first, first.value / total), half = text.join(" ").length * 3;
+    const x = Math.min(ax, W - half - 2), y = Math.min(H - 5, cy + R + 20);
+    under = `<path d="M${ax.toFixed(1)} ${ay.toFixed(1)}L${x.toFixed(1)} ${(y - 11).toFixed(1)}" class="tl-leader"/>
+      <text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" class="tl-plab small" data-tip-html="${esc(first.tip)}"${first.key ? ` data-key="${esc(first.key)}"` : ""}>${esc(text.slice(0, -1).join(" "))} <tspan class="tl-pval">${esc(text[text.length - 1])}</tspan></text>`;
+  }
+  const arcs = slices.map(({ it, d }) => `<path d="${d}"${it.key ? ` data-key="${esc(it.key)}"` : ""} class="tl-slice${lines && it.value / total < 0.02 ? " thin" : ""}" style="--c:${it.color}" data-tip-html="${esc(it.tip)}"/>`).join("");
+  return `<svg class="tl-svg tl-pie" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${arcs}${labels}${under}
+${middle ? `<text x="${cx}" y="${cy + 2}" class="tl-pie-total${typeof middle[0] === "string" ? " word" : ""}">${typeof middle[0] === "string" ? esc(middle[0]) : num(middle[0])}</text><text x="${cx}" y="${cy + 20}" class="tl-pie-sub">${esc(middle[1])}</text>` : ""}</svg>`;
 }
 
 // A breakdown: one table per section [heading html | null, rows [label html, activities]],

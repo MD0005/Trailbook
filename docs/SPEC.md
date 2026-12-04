@@ -1122,7 +1122,8 @@ segment* and no segment cards (a pair has no segment pages).
   (`uploads/<person>/google-timeline.json`); the importer process reads it.
 - **Merging:** by local day. Days in the new file replace the stored ones, other days stay. A
   file that cannot be read changes nothing.
-- **Storage:** `travel_segments` (migration v56), one row per move or stay.
+- **Storage:** `travel_segments` (migration v56), one row per move or stay;
+  `travel_weather` (v57), the weather samples of a day.
 - **One colour and icon per way of travel**, everywhere (walk, run, cycle, ski: the activity
   icons).
 - **Travels tab** (only for a person with such data; not for Everyone or pairs), between
@@ -1133,14 +1134,21 @@ segment* and no segment cards (a pair has no segment pages).
   (home / work / other places / on the way), hours of the day, then distance or time
   per column (stacked by way of travel, a pill per way; by distance flights only as a plane
   with their number) and the map. Columns are days up to five months, then weeks, months,
-  years; a day opens its page, a longer column offers its days to pick from.
-- **Day page:** first row distance, time and Garmin steps (without them: trips), each against
-  up to 30 days before and after; second a pie of the time by way, places visited and
-  activities (both always shown); third a small tile per way with every other day as dots.
-  Then the day hour by hour and the routes.
-- **Public transport:** bus, train, tram, subway and ferry are one way ("transit") in the
-  overview, the list, the map and the records; the day page shows each, in shades of its
-  colour. Stored as Google names them.
+  years; a day opens its page, a longer column offers its days to pick from or to be shown
+  alone on the chart ("Whole period" goes back). The rings and the chart light each other.
+- **Day page:** first row distance, time, Garmin steps (when there are any), each against up
+  to 30 days before and after, and the weather; second a ring of the time by way, places
+  visited, and activities and sleep (the night that ended that day); third a small tile per
+  way, a sixth of the width each (narrower when more), with every other day as dots. Then the
+  day hour by hour and the routes. A way or a stay pointed at is lit everywhere.
+- **Day weather** (`weather.travel_day`): Open-Meteo at 8, 12, 16 and 20 where the person was;
+  kept in the database, filled in the background after the activities' weather.
+- **Air quality** (`weather.activity_air`, `travel_air`; v58): a pill filled and coloured by
+  the European AQI, on the activity map's weather badge and on the day's weather card; its
+  tooltip has six pollutant bars up to 150 % of the EU 2030 daily limit (one dashed line).
+- **Grouped ways:** bus, train, tram, subway and ferry are one way ("transit"), walking,
+  running and skiing another ("foot"), in the overview, the list, the map and the records; the
+  day page shows each. Stored as Google names them.
 - **Map:** Sports heatmap · Sports tiles · Travel map · All tiles (the last two only with
   travel data; All tiles takes activities and travels). Travel map has Type (grouped, all
   ticked until narrowed) and Colour by type (off by default). Countries (every layer, off on
@@ -1149,6 +1157,8 @@ segment* and no segment cards (a pair has no segment pages).
 - **Statistics › Records:** one table, days / weeks / months by a switch: the longest
   distances per way of travel
   ("Other" left out).
+- **Home and Work** (`travel.place_labels`): worked out when read, per place; what Google
+  wrote stays stored.
 - **Town names:** the nearest GeoNames town of 1000+ people within 20 km, set at import for
   stays (`static/places.tsv.gz`, `tools/build_places.py`).
 - **Not yet:** Everyone, MCP, Home Assistant cards.
@@ -1863,7 +1873,9 @@ not in FIT files.
 
 ### Export, corrections and Exclude (activity page)
 
-- **Export** (badge after Create segment, a pick list): *FIT · the whole activity* (the
+- **Go to** (only in the person's own view): the sleep and the travel day of the activity's
+  date, a list when both exist, else one button ("Go to sleep" / "Go to travel day").
+- **Export** (badge before Create segment, a pick list): *FIT · the whole activity* (the
   activity's own FIT file; written from the stored records, laps and session when it was
   corrected or came as GPX/TCX/Strava) and *GPX · the route only* (positions and altitude, no
   times or heart rate: to send to someone). The file is downloaded, named

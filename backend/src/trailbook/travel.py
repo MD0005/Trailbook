@@ -22,7 +22,7 @@ from functools import cache
 from itertools import pairwise
 from pathlib import Path
 
-from . import countries, db, geo
+from . import countries, db, geo, nights
 
 MODES = {
     "IN_PASSENGER_VEHICLE": "car",
@@ -190,12 +190,16 @@ def _time(text: str) -> datetime:
     return datetime.fromisoformat(text)
 
 
-# Overviews, the map and the records show these as one way ("transit"); a day shows each.
+# Overviews, the map and the records show these as one way each ("transit", "foot"); a day
+# shows every way of its own.
 PUBLIC = ("bus", "train", "tram", "subway", "ferry")
+ON_FOOT = ("walk", "run", "ski")
+GROUPS = {"transit": PUBLIC, "foot": ON_FOOT}
+_SHOWN = {mode: group for group, modes in GROUPS.items() for mode in modes}
 
 
 def shown(mode: str | None) -> str | None:
-    return "transit" if mode in PUBLIC else mode
+    return _SHOWN.get(mode, mode)
 
 
 def checked_mode(mode: str, metres: float, seconds: int) -> str:
@@ -433,19 +437,41 @@ def _category(kind: str, semantic: str | None) -> str:
     return "home" if semantic.endswith("HOME") else "work" if semantic.endswith("WORK") else "other"
 
 
+def place_labels(conn: sqlite3.Connection) -> dict[tuple[str, str], str]:
+    """{(person, place): "HOME" | "WORK"} for places Google ever called so. It labels visit by
+    visit, often only from the day a place was set; the label counts for all of them. A place
+    called both: the one given more often."""
+    rows = conn.execute(
+        """SELECT person_id, place, substr(semantic, -4) AS label FROM travel_segments
+           WHERE kind = 'visit' AND place IS NOT NULL
+               AND substr(semantic, -4) IN ('HOME', 'WORK')
+           GROUP BY person_id, place, label ORDER BY COUNT(*)"""
+    )
+    return {(person, place): label for person, place, label in rows}
+
+
+def labelled(labels: dict, person: str, place: str | None, semantic: str | None) -> str | None:
+    """A visit's own Home or Work, else that of its place."""
+    if (semantic or "").endswith(("HOME", "WORK")):
+        return semantic
+    return labels.get((person, place), semantic)
+
+
 def overview(conn: sqlite3.Connection, where: str, params: list, raw: bool = False) -> dict:
     """{days: [{day, m: {mode: [metres, seconds, count]}, places, c: [countries]}],
     hours: 24 × {home, work, other, move} seconds, visited}."""
     days: dict[str, dict] = {}
     hours = [{"home": 0, "work": 0, "other": 0, "move": 0} for _ in range(24)]
     codes: set[str] = set()
+    labels = place_labels(conn)
     rows = conn.execute(
         f"""SELECT day, kind, mode, distance_m, seconds, minute, semantic, place, country,
-                   end_country, town
+                   end_country, town, person_id
             FROM travel_segments WHERE {where} ORDER BY start_utc""",
         params,
     )
-    for day, kind, mode, metres, seconds, minute, semantic, place, c1, c2, town in rows:
+    for day, kind, mode, metres, seconds, minute, semantic, place, c1, c2, town, who in rows:
+        semantic = labelled(labels, who, place, semantic)
         d = days.setdefault(day, {"day": day, "m": {}, "places": set(), "c": set(), "towns": {}})
         d["c"].update(c for c in (c1, c2) if c)
         codes.update(c for c in (c1, c2) if c)
@@ -479,16 +505,18 @@ def overview(conn: sqlite3.Connection, where: str, params: list, raw: bool = Fal
 def tracks(conn: sqlite3.Connection, where: str, params: list) -> dict:
     """The moves with their routes, and the countries visited in them."""
     items, places, codes = [], [], set()
+    labels = place_labels(conn)
     rows = conn.execute(
         f"""SELECT id, day, kind, mode, distance_m, seconds, polyline, country, end_country,
-                   lat, lon, semantic
+                   lat, lon, semantic, place, person_id
             FROM travel_segments WHERE {where} ORDER BY start_utc""",
         params,
     )
     for r in rows:
         codes.update(c for c in (r["country"], r["end_country"]) if c)
         if r["kind"] == "visit":
-            places.append([r["day"], round(r["lat"], 5), round(r["lon"], 5), r["semantic"]])
+            label = labelled(labels, r["person_id"], r["place"], r["semantic"])
+            places.append([r["day"], round(r["lat"], 5), round(r["lon"], 5), label])
         else:
             items.append(
                 {k: r[k] for k in ("id", "day", "distance_m", "seconds", "polyline")}
@@ -509,6 +537,9 @@ def day(conn: sqlite3.Connection, person_id: str, when: str) -> dict:
             (person_id, when),
         )
     ]
+    labels = place_labels(conn)
+    for s in segments:
+        s["semantic"] = labelled(labels, person_id, s["place"], s["semantic"])
     near = "SELECT {}(day) FROM travel_segments WHERE person_id = ? AND day {} ?"
     row = conn.execute(
         "SELECT summary FROM garmin_days WHERE person_id = ? AND day = ?", (person_id, when)
@@ -533,8 +564,11 @@ def day(conn: sqlite3.Connection, person_id: str, when: str) -> dict:
             (person_id, when),
         )
     ]
+    item = nights.records(conn, person_id, "sleep", when, when)
+    night = next((n for d, data in item if (n := nights.night(d, data))), None)
     return {
         "day": when,
+        "sleep": night and {k: night[k] for k in ("start", "end", "sleep", "score")},
         "segments": segments,
         "steps": steps,
         "steps_around": around,

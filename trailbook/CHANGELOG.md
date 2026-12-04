@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.1.40
+
+### Added
+- Travels day page: weather and air quality at 8, 12, 16 and 20, where you were then.
+- Air quality (European AQI and six pollutants) on the map of an activity.
+- Travels: open one week or month alone on the distance chart.
+- Activity: Go to the sleep and the travel day of the same date.
+- Travels day page: the night's sleep listed with the activities.
+- Settings › General › Storage: counts of road surfaces and weather fetched.
+
+### Changed
+- Travels: walking, running and skiing show as On foot, except on the page of a day.
+- Travels: the rings and the chart highlight each other; on a day page everything of one way or
+  place lights up together.
+- Travels: a place Google ever called Home or Work counts as that on every visit.
+- Travels: new layout of the overview rings and of the day page tiles.
+- Activity: Create segment moved after Export; Laps has an icon.
+
+### Fixed
+- Travels: pointing at one trip of the day keeps it highlighted on the map.
+
 ## 0.1.39
 
 ### Added

@@ -2,7 +2,7 @@
 
 import json
 
-from trailbook import countries, db, geo, travel
+from trailbook import countries, db, geo, travel, weather
 
 
 def _move(start, end, mode, a, b, metres):
@@ -149,3 +149,58 @@ def test_flights_without_a_name_or_seen_as_road():
     assert not travel.jumped(leap, 900_000, 40_000)
     road = [(50.0, 20.0 + i) for i in range(13)]
     assert not travel.jumped(road, 900_000, 17_000)
+
+
+def test_day_weather(tmp_path, monkeypatch):
+    c = _conn(tmp_path)
+    travel.import_file(c, "a", _file(tmp_path / "1.json", _day("2024-05-06")))
+    places = weather.travel_places(c, "a", "2024-05-06")
+    assert [p["hour"] for p in places] == [8, 12, 16, 20]
+    assert places[0]["when"].hour == 6  # 8:00 at +02:00
+    assert weather.next_travel(c) == ("a", "2024-05-06")
+    asked = []
+
+    def fetch(lat, lon, day, url):
+        asked.append((lat, lon, day))
+        hours = [f"{day}T{h:02d}:00" for h in range(24)]
+        values = {k: [1] * 24 for k in weather.HOURLY.split(",")}
+        return {"hourly": {"time": hours, **values}}
+
+    monkeypatch.setattr(weather, "_fetch", fetch)
+    monkeypatch.setattr(weather, "cooldown_left", lambda: 0.0)
+    samples = weather.travel_day(c, "a", "2024-05-06")
+    assert len(samples) == 4 and samples[0]["temp"] == 1
+    assert len(asked) < 4  # the same place is asked once
+    assert weather.next_travel(c) is None
+
+
+def test_on_foot_is_one_way():
+    assert travel.shown("run") == travel.shown("walk") == travel.shown("ski") == "foot"
+
+
+def test_home_and_work_count_for_every_visit_of_a_place(tmp_path):
+    c = _conn(tmp_path)
+
+    def stay(day, semantic):
+        return _visit(f"{day}T09:00:00+02:00", f"{day}T10:00:00+02:00", WORK, semantic=semantic)
+
+    segments = [stay("2024-05-06", "UNKNOWN"), stay("2024-05-07", "INFERRED_WORK")]
+    travel.import_file(c, "a", _file(tmp_path / "1.json", segments))
+    assert travel.day(c, "a", "2024-05-06")["segments"][0]["semantic"] == "WORK"
+    assert travel.overview(c, "person_id = ?", ["a"])["hours"][9]["work"] == 2 * 3600
+
+
+def test_day_air(tmp_path, monkeypatch):
+    c = _conn(tmp_path)
+    travel.import_file(c, "a", _file(tmp_path / "1.json", _day("2024-05-06")))
+
+    def fetch(lat, lon, day):
+        hours = [f"{day}T{h:02d}:00" for h in range(24)]
+        values = {k: [7] * 24 for k in weather.AIR_KEYS.values()}
+        return {"hourly": {"time": hours, **values}}
+
+    monkeypatch.setattr(weather, "_fetch_air", fetch)
+    monkeypatch.setattr(weather, "cooldown_left", lambda: 0.0)
+    air = weather.travel_air(c, "a", "2024-05-06")
+    assert len(air) == 4 and air[0]["aqi"] == 7 and air[0]["co"] == 7
+    assert weather.next_travel(c, "travel_air") is None

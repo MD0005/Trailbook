@@ -16,7 +16,7 @@ import shutil
 import sqlite3
 import zipfile
 from calendar import monthrange
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager, closing, suppress
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -1200,6 +1200,19 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                 a["devices"] = devs
             a["country_name"] = countries.names().get(a.get("country") or "")
             a["segments"] = _activity_segments(c, a)
+            # what else the person has of the activity's local day (the "Go to" badge)
+            local = datetime.strptime(a["start_time_utc"], "%Y-%m-%dT%H:%M:%SZ")
+            a["day"] = (local + timedelta(seconds=a["utc_offset_s"] or 0)).date().isoformat()
+            a["has_sleep"] = any(
+                nights.night(d, data)
+                for d, data in nights.records(c, a["person_id"], "sleep", a["day"], a["day"])
+            )
+            a["has_travel"] = bool(
+                c.execute(
+                    "SELECT 1 FROM travel_segments WHERE person_id = ? AND day = ? LIMIT 1",
+                    (a["person_id"], a["day"]),
+                ).fetchone()
+            )
             # Garmin Connect list data (title, training effect, body battery, location…)
             g = c.execute(
                 """SELECT summary FROM garmin_activities
@@ -1285,7 +1298,12 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         def work():
             with closing(conn()) as c:
                 _activity_or_404(c, aid)
-                return weather.compute(c, aid)
+                found = weather.compute(c, aid)
+                if found:
+                    # the air is an extra: without it the weather still shows
+                    with suppress(OSError):
+                        found = {**found, "air": weather.activity_air(c, aid)}
+                return found
 
         try:
             result = await run_in_threadpool(work)
@@ -1777,8 +1795,9 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             where.append(f"substr(day, 1, 4) IN ({','.join('?' for _ in years)})")
             params += years
         modes = [m for m in (q.get("modes") or "").split(",") if m]
-        if "transit" in modes:
-            modes += travel.PUBLIC
+        for group, inside in travel.GROUPS.items():
+            if group in modes:
+                modes += inside
         if modes:
             where.append(f"(kind = 'visit' OR mode IN ({','.join('?' for _ in modes)}))")
             params += modes
@@ -1825,6 +1844,23 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             raise HTTPException(400, "date as YYYY-MM-DD")
         with closing(conn()) as c:
             return JSONResponse(travel.day(c, _single_person(c, request), when))
+
+    async def travel_weather(request: Request):
+        when = request.path_params["day"]
+
+        def work():
+            with closing(conn()) as c:
+                pid = _single_person(c, request)
+                try:
+                    samples = weather.travel_day(c, pid, when)
+                except OSError as exc:
+                    return {"samples": None, "error": str(exc)}
+                air = None
+                with suppress(OSError):
+                    air = weather.travel_air(c, pid, when)
+                return {"samples": samples, "air": air}
+
+        return JSONResponse(await run_in_threadpool(work))
 
     async def travel_records(request: Request):
         q = request.query_params
@@ -3612,6 +3648,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         Route("/api/travel/overview", travel_overview),
         Route("/api/travel/tracks", travel_tracks),
         Route("/api/travel/day/{day}", travel_day),
+        Route("/api/travel/weather/{day}", travel_weather),
         Route("/api/travel/records", travel_records),
         Route("/api/thumbs", thumbs_get),
         Route("/api/thumbs/settings", thumbs_settings, methods=["PUT"]),
@@ -3688,10 +3725,10 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             except TimeoutError:
                 pass
 
-    # Weather for every activity outdoors in the background, newest first, in batches
-    # (weather.BATCH activities weather.STEP_S apart, then a pause); a failing server is left
-    # alone for its cooldown (weather.cooldown_left). Nothing left: one look an hour (an import
-    # brings new ones).
+    # Weather and air quality for activities outdoors and travel days in the background, newest
+    # first, in batches (weather.BATCH answers weather.STEP_S apart, then a pause); a failing
+    # server is left alone for its cooldown (weather.cooldown_left). Nothing left: one look an
+    # hour (an import brings new ones).
     async def weather_loop():
         in_batch = 0
         while True:
@@ -3701,31 +3738,27 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                 wait = left
             else:
                 with closing(conn()) as c:
-                    aid = weather.next_missing(c)
-                if aid is None:
+                    next_one = weather.next_job(c)
+                if next_one is None:
                     in_batch = 0
                     if job.running():
                         wait = 60.0
                 else:
+                    name, fetch, give_up = next_one
 
-                    def work(aid=aid):
+                    def work(fetch=fetch):
                         with closing(conn()) as c2:
-                            weather.compute(c2, aid)
+                            fetch(c2)
 
                     try:
                         await run_in_threadpool(work)
                         in_batch += 1
-                    except OSError:  # logged by weather.compute, cooldown set
+                    except OSError:  # logged by weather, cooldown set
                         in_batch = 0
                     except Exception:  # noqa: BLE001 - keep the loop alive
-                        log.exception("Weather of activity %s failed", aid)
+                        log.exception("Fetching the %s failed", name)
                         with closing(conn()) as c3:  # not this one again in a loop
-                            none = {"version": weather.WEATHER_VERSION, "points": 0}
-                            c3.execute(
-                                "UPDATE activities SET weather = ? WHERE id = ?",
-                                (json.dumps(none), aid),
-                            )
-                            c3.commit()
+                            give_up(c3)
                         in_batch = 0
                     left = weather.cooldown_left()
                     if left:

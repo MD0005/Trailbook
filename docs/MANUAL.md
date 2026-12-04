@@ -936,8 +936,19 @@ off. The time can be corrected only by editing the file today.
   of 500 km or more.
 - **Day page, longer / shorter than:** against up to 30 days before and 30 after that have
   the value.
-- **Public transport:** bus, train, tram, subway and ferry count as one way, except on the
-  page of a day.
+- **Public transport** (bus, train, tram, subway, ferry) and **On foot** (walking, running,
+  skiing) count as one way each, except on the page of a day.
+- **Weather of a day:** at 8, 12, 16 and 20 local time, where you were then (between two
+  records: where the last one ended). Open-Meteo, the hour and the area (~10 km); the place is
+  sent rounded to about 1 km. Fetched slowly in the background from noon UTC of the next day,
+  and at once for a day you open, as soon as its 20:00 is past.
+- **Air quality:** European AQI (0–20 good, 20–40 fair, 40–60 moderate, 60–80 poor, 80–100
+  very poor, above extremely poor; CO does not count into it) and PM2.5, PM10, NO₂, O₃, SO₂,
+  CO from Open-Meteo (CAMS models; Europe from 2013, elsewhere from 2022). An activity: at the
+  middle of its route; a travel day: at the hours of its weather. The bars compare the hourly
+  value with the EU daily limits from 2030 (25, 45, 50, 120 (8 h), 50, 4000 µg/m³), so they
+  are a guide, not a verdict on the limit.
+- **Time spent, a day on average:** the time of the part over the days with data.
 - **Day** of a trip or stay: the local day it started on.
 - **Distance totals and columns leave flights out**; flights are counted apart.
 - **Place names:** the nearest town of 1000 people or more within 20 km (data: GeoNames,
@@ -945,6 +956,8 @@ off. The time can be corrected only by editing the file today.
 - **Countries** come from where a trip starts and ends and where a stay was, never from the
   line of a flight. A layover counts. UN countries: 193 members and 2 observer states; world
   regions: the 22 UN sub-regions.
+- **Home and Work:** Google labels visit by visit. A place it ever called Home or Work counts
+  as that for all its visits, older ones too (called both: the more frequent).
 - **Hours of the day:** each stay and trip split over the clock hours it covers; shares of the
   recorded time only.
 - **Routes** are as dense as the phone recorded them; some trips are straight lines.

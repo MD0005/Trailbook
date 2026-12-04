@@ -213,6 +213,21 @@ RECORDS: list[tuple[str, list[tuple]]] = [
     (
         "Other (count)",
         [
+            (
+                "Activities with road surface",
+                "OpenStreetMap",
+                _by_person("activities", "json_extract(surface, '$.runs[0]') IS NOT NULL"),
+            ),
+            (
+                "Activities with weather",
+                "Open-Meteo",
+                _by_person("activities", "json_extract(weather, '$.points') > 0"),
+            ),
+            (
+                "Travel days with weather",
+                "Open-Meteo",
+                _by_person("travel_weather", "data != '[]'"),
+            ),
             ("Files read", ALL, _by_person("files")),
             ("Planned workouts", OWN_IN, _by_person("planned_workouts")),
             ("Workout templates", OWN_IN, _by_person("workout_templates")),

@@ -200,6 +200,8 @@ const OWN_ICONS = {
   avg_heart_rate: `<path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20Z" ${iconLine()}/><path d="M2.5 12.5h5l1.5-2.5 2.5 5 2-3.5 1 1h7" ${iconLine(1.8)}/>`,
   // stopwatch with motion lines
   timer_time: `<circle cx="14" cy="13.5" r="7" ${iconLine()}/><path d="M12 3.5h4M14 3.5v3M14 13.5v-3.5M14 13.5l2.5 1.5" ${iconLine()}/><path d="M2.5 10h3M2 13.5h2.5M2.5 17h3" ${iconLine(1.8)}/>`,
+  // laps: a loop with its direction
+  laps: `<path d="M8 6h8a6 6 0 0 1 0 12H8A6 6 0 0 1 8 6Z" ${iconLine()}/><path d="m11 3 3 3-3 3" ${iconLine()}/>`,
   // mountain profile with an arrow up / down
   total_ascent: `<path d="M2.5 20 9 9.5l3.5 5.5 2-2.5 5 7.5Z" ${iconLine()}/><path d="M18.5 9.5V3M16 5.5 18.5 3 21 5.5" ${iconLine()}/>`,
   total_descent: `<path d="M2.5 20 9 9.5l3.5 5.5 2-2.5 5 7.5Z" ${iconLine()}/><path d="M18.5 3v6.5M16 7l2.5 2.5L21 7" ${iconLine()}/>`,
@@ -1369,7 +1371,7 @@ async function renderActivity(id, col = null) {
   const chartsPanel = `<div class="opt-panel"><div class="checks checks-col">${available.map((x) =>
     `<label class="check"><input type="checkbox" data-chart-key="${x.key}" ${isShown(x.key) ? "checked" : ""}> ${metricIcon(x.icon, 16)} ${esc(x.label)}</label>`).join("")}</div></div>`;
   const chartsBox = available.length && chartX ? `<div class="charts" data-charts></div>` : "";
-  const lapsCard = laps.options.length ? `<div class="card"><div class="card-head"><h3>Laps</h3><span class="spacer"></span>
+  const lapsCard = laps.options.length ? `<div class="card"><div class="card-head"><h3 class="tile-title">${metricIcon("laps", 18)}<span>Laps</span></h3><span class="spacer"></span>
         <div class="badges">${badgeHtml("laps-n", "Group", lapsLabel(lapsN), { panel: `<div class="opt-panel">${pickList("laps-n", laps.options.map((n) => [n, lapsLabel(n)]), lapsN)}</div>`, right: true })}</div></div>
       <div data-laps>${lapsTable(a, laps, lapsN)}</div></div>` : "";
   const owner = `${avatar(person(a.person_id), 22)} <b>${esc(personLabel(a.person_id))}</b>`;
@@ -1384,8 +1386,9 @@ async function renderActivity(id, col = null) {
     <div class="page-head"><h2 class="tb-activity-name">${typeIcon(a.activity_type, 24)}<span>${esc(a.name || typeLabel(a.activity_type))}</span><span class="head-date">${localTime(a)}${a.connect?.locationName ? ` · ${esc(a.connect.locationName)}` : ""}${a.country_name ? ` · ${esc(a.country_name)}` : ""}${a.excluded ? ` · <span data-tip="Edit › Statistics">Excluded from statistics</span>` : ""}</span></h2>
       <div class="badges">${available.length && chartX ? `${badgeHtml("charts", "Charts", `${visibleSeries().length} of ${available.length}`, { panel: chartsPanel })}
           ${badgeHtml("chart-options", "Options", "", { panel: optionsPanel })}` : ""}
-        ${badgeHtml("edit", "Edit", "", { panel: editPanel })}${track && !PAIR ? `<div class="badge-wrap"><button class="badge" data-go="#/segments/new/activity?id=${id}&from=activity">Create segment</button></div>` : ""}
-        ${badgeHtml("export", "Export", "", { panel: `<div class="opt-panel">${pickList("export", [["fit", "FIT · the whole activity"], ...(track ? [["gpx", "GPX · the route only"]] : [])], "")}</div>` })}</div><span class="spacer"></span>
+        ${badgeHtml("edit", "Edit", "", { panel: editPanel })}
+        ${badgeHtml("export", "Export", "", { panel: `<div class="opt-panel">${pickList("export", [["fit", "FIT · the whole activity"], ...(track ? [["gpx", "GPX · the route only"]] : [])], "")}</div>` })}
+        ${track && !PAIR ? `<div class="badge-wrap"><button class="badge" data-go="#/segments/new/activity?id=${id}&from=activity">Create segment</button></div>` : ""}${goToHtml(a)}</div><span class="spacer"></span>
       ${prevNextHtml(a.prev_id && `#/activity/${a.prev_id}`, a.next_id && `#/activity/${a.next_id}`)}</div>
     <div class="act-top" data-top></div>
     ${a.description ? `<div class="card act-description">${esc(a.description)}</div>` : ""}
@@ -1449,6 +1452,7 @@ async function renderActivity(id, col = null) {
       renderActivity(id);
     };
   }
+  root.querySelectorAll('[data-pick="goto"]').forEach((b) => b.onclick = () => { document.onclick?.(); location.hash = b.dataset.value; });
   // Export: the file is downloaded (FIT: the whole activity, GPX: the route only)
   root.querySelectorAll('[data-pick="export"]').forEach((b) => b.onclick = () => {
     document.onclick?.();
@@ -2033,6 +2037,15 @@ function setRouteOffset(on) {
   ["route", "route-casing", "route-color", "effort-hl", "effort-hl-casing"].forEach((id) => { if (map.getLayer(id)) map.setPaintProperty(id, "line-offset", ROUTE_OFFSET_PX); });
 }
 
+// The other pages of the activity's day: the night that ended on it and the travels. One of
+// them: a button; both: a "Go to" list. Only in the person's own view (those pages are theirs).
+function goToHtml(a) {
+  if (PAIR || CURRENT !== a.person_id) return "";
+  const to = [a.has_sleep && [slHref(a.day), "Sleep"], a.has_travel && [trDayHref(a.day), "Travel day"]].filter(Boolean);
+  if (to.length < 2) return to.map(([href, name]) => `<div class="badge-wrap"><button class="badge" data-go="${href}">Go to ${name.toLowerCase()}</button></div>`).join("");
+  return badgeHtml("goto", "Go to", "", { panel: `<div class="opt-panel">${pickList("goto", to, "")}</div>` });
+}
+
 // Weather widget: sky icon and temperature, wind arrow (pointing where the wind blows) with
 // speed and direction, rain when there was some. Model data for the hour and the area.
 const WMO = [[0, "Clear", "sun"], [2, "Partly cloudy", "partly"], [3, "Overcast", "cloud"], [48, "Fog", "fog"],
@@ -2047,6 +2060,28 @@ const SKY_SVG = {
   storm: `<path d="M6.5 14.5h10.8a4 4 0 0 0 .3-8 5.6 5.6 0 0 0-10.8 1.6 3.2 3.2 0 0 0-.3 6.4z" fill="#cfd5de" stroke="#6b7280" stroke-width="1.3"/><path d="M12.5 15l-2 3.5h2.5l-1.5 3.5" stroke="#f5b400" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`,
 };
 const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+
+// Air quality (European AQI, lower is better) as a pill: the fuller, the redder, black past
+// 100. Its tooltip: six pollutants against the EU daily limits of 2030 (µg/m³), each bar up to
+// 150 % of its limit, so the limit is one dashed line through all of them.
+const AIR_LIMITS = [["pm2_5", "PM2.5", 25], ["pm10", "PM10", 45], ["no2", "NO₂", 50], ["o3", "O₃", 120], ["so2", "SO₂", 50], ["co", "CO", 4000]];
+const AIR_WORDS = [[20, "Good"], [40, "Fair"], [60, "Moderate"], [80, "Poor"], [100, "Very poor"], [Infinity, "Extremely poor"]];
+const AIR_STOPS = [[0, [47, 158, 68]], [30, [116, 184, 22]], [50, [242, 178, 0]], [70, [224, 49, 49]], [90, [134, 20, 20]], [110, [20, 8, 8]]];
+function airColor(v) {
+  const i = AIR_STOPS.findIndex(([at]) => v <= at);
+  if (i <= 0) return `rgb(${AIR_STOPS[i ? AIR_STOPS.length - 1 : 0][1]})`;
+  const [a, from] = AIR_STOPS[i - 1], [b, to] = AIR_STOPS[i], k = (v - a) / (b - a);
+  return `rgb(${from.map((x, n) => Math.round(x + (to[n] - x) * k))})`;
+}
+const airPill = (aqi) => `<span class="aq-pill"><i style="width:${Math.max(8, Math.min(100, aqi))}%;background:${airColor(aqi)}"></i></span>`;
+function airTip(air) {
+  const rows = AIR_LIMITS.map(([k, name, limit]) => {
+    const v = air[k], share = v == null ? 0 : v / limit;
+    return `<div class="aq-row"><span>${name}</span><u><i style="width:${Math.min(100, (share / 1.5) * 100).toFixed(1)}%;background:${airColor(share * 60)}"></i></u><b>${v == null ? "–" : num(v, v < 10 ? 1 : 0)}</b></div>`;
+  }).join("");
+  const word = air.aqi == null ? "" : AIR_WORDS.find(([max]) => air.aqi <= max)[1];
+  return `<div class="aq-tip"><div class="aq-head"><b>${word ? `AQI ${num(air.aqi)} · ${word}` : "Air quality"}</b><small>µg/m³</small></div>${rows}<div class="aq-foot">Dashed: EU daily limit from 2030</div></div>`;
+}
 function weatherHtml(w) {
   const sky = WMO.find(([max]) => (w.code ?? 0) <= max) || WMO[WMO.length - 1];
   const temp = w.temp_min !== w.temp_max ? `${num(w.temp_min)}–${num(w.temp_max)} °C` : `${num(w.temp)} °C`;
@@ -2056,6 +2091,7 @@ function weatherHtml(w) {
     <svg class="wx-sky" viewBox="0 0 24 24" fill="none" aria-label="${sky[1]}">${SKY_SVG[sky[2]]}</svg>
     <span>${temp}${w.precip ? ` · ${num(w.precip, 1)} mm` : ""}</span>
     ${w.wind_speed != null ? `<span class="wx-wind"><svg viewBox="0 0 24 24" style="transform:rotate(${(w.wind_dir ?? 0) + 180}deg)"><path d="M12 3v16M12 3l-4.5 5M12 3l4.5 5" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>${num(w.wind_speed)} km/h</span>` : ""}
+    ${w.air?.aqi != null ? `<span class="wx-aqi" data-tip-html="${esc(airTip(w.air))}"><small>AQI</small>${airPill(w.air.aqi)}</span>` : ""}
   </div>`;
 }
 
