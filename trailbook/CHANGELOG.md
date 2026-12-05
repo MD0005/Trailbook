@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.1
+
+### Added
+- Temperature and air sensors from Home Assistant for indoor activities: pick them in Settings,
+  for all history or from now on.
+- Indoor activities: temperature, CO₂ and air quality, with a meter of how much the room held
+  you back.
+- Settings > Storage: activities with indoor conditions.
+
+### Changed
+- Settings > General: Support Trailbook is on top.
+- Travel day: the night is on top, activities are newest first.
+- Road surface: the map server now receives the profile name of the activity's owner.
+
 ## 0.2.0
 
 ### Added

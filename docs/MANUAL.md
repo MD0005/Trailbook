@@ -116,6 +116,44 @@ Points: 1 point ≈ 1 km/h of tailwind on a bike.
 - One weather set per activity (the start's hour), not per segment effort.
 - The points are a rule of thumb for ranking conditions, not a physical time correction.
 
+## Indoor conditions
+
+Temperature and air of the room, from Home Assistant sensors, for the activity types chosen in
+Settings (Home Assistant app).
+
+### Values
+
+- The mean of each sensor over the activity's time, weighted by the time each statistics period
+  overlaps it: five-minute statistics (Home Assistant keeps them about 10 days), else hourly
+  long-term ones.
+- Temperature range: the lowest and highest of those period means.
+- NO₂, O₃, SO₂ and CO in ppm or ppb are turned into µg/m³ at 25 °C.
+- **AQI**: European AQI, the worst of PM2.5, PM10, NO₂, O₃ and SO₂, linear between the band
+  limits (µg/m³ at index 0 / 20 / 40 / 60 / 80 / 100): PM2.5 0 / 10 / 20 / 25 / 50 / 75;
+  PM10 0 / 20 / 40 / 50 / 100 / 150; NO₂ 0 / 40 / 90 / 120 / 230 / 340; O₃ 0 / 50 / 100 / 130 /
+  240 / 380; SO₂ 0 / 100 / 200 / 350 / 500 / 750. Above 100 the last band goes on. The mean of
+  the activity is used, not the 24-hour mean of official indexes. CO₂ and CO are not part of it.
+- **At home**: with Google Timeline history of the time, the longest stay in it (else any move's
+  start) must be within 300 m of home — the Google Home stay nearest in time, else Home
+  Assistant's home zone. Without history of the time: at home.
+
+### Indoor meter
+
+Runs and rides only; needs temperature or CO₂. There is no wind indoors, so it never says
+"helped": the best is neutral. Levels and bar as in Weather help.
+
+| | Ride | Run |
+|---|---|---|
+| Comfortable range | 14–20 °C | 12–18 °C |
+| Per °C below | 0,3 | 0,3 |
+| Per °C above | 1 | 1 |
+| Temperature cap | 12 | 12 |
+
+- The heat cost is multiplied by `1 + (humidity − 50) / 100` above 50 % (the cap still holds).
+- CO₂ above 1 500 ppm: 1 point per 500 ppm, at most 4. A sign of a room without fresh air more
+  than a measured effect on performance.
+- PM and gases do not change the meter; they are in the AQI.
+
 ## Segments: both directions
 
 A segment counts in both directions (efforts ridden the other way share its leaderboard,

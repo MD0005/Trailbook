@@ -954,6 +954,15 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE travel_segments ADD COLUMN set_mode TEXT;
     """,
+    # v60 — indoor conditions of an activity from Home Assistant sensors (room.py): `data`
+    # empty = nothing measured or away from home; `pending` = still to be read.
+    """
+    CREATE TABLE activity_room (
+        activity_id INTEGER PRIMARY KEY REFERENCES activities(id) ON DELETE CASCADE,
+        data        TEXT,
+        pending     INTEGER NOT NULL DEFAULT 0
+    );
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

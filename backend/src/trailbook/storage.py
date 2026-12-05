@@ -228,6 +228,13 @@ RECORDS: list[tuple[str, list[tuple]]] = [
                 "Open-Meteo",
                 _by_person("travel_weather", "data != '[]'"),
             ),
+            (
+                "Activities with indoor conditions",
+                HA,
+                """SELECT a.person_id, COUNT(*) FROM activity_room r
+                   JOIN activities a ON a.id = r.activity_id
+                   WHERE r.data IS NOT NULL GROUP BY a.person_id""",
+            ),
             ("Files read", ALL, _by_person("files")),
             ("Planned workouts", OWN_IN, _by_person("planned_workouts")),
             ("Workout templates", OWN_IN, _by_person("workout_templates")),

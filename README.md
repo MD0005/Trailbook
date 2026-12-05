@@ -131,6 +131,8 @@ export, FIT/GPX/TCX files) are there to bring in older history or a second devic
 **Gear**
 - **Electronics**: how much each watch, bike computer, sensor and your scale has been used,
   and since when; several of a kind can share one line of the chart.
+- **Indoor conditions** (Home Assistant app): temperature, humidity, CO₂ and air quality of the
+  room on trainer and treadmill activities, from your sensors
 - **Equipment** (Home Assistant app): your shoes and bikes from Home Assistant gear sensors
   (e.g. of a Garmin Connect integration): distance, wear, when they were used and the
   activities that used them.
@@ -372,7 +374,8 @@ internet for:
 - map tiles (OpenStreetMap, Humanitarian, OpenTopoMap, CyclOSM, Waymarked Trails) and
   elevation tiles for the relief (Terrain Tiles on AWS Open Data),
 - weather and air quality for the time and place of an activity or a travel day (Open-Meteo),
-- road surface along a route (OpenStreetMap Overpass),
+- road surface along a route (OpenStreetMap Overpass receives the lookup area and the activity
+  owner's profile name in the `User-Agent` header),
 - Garmin Connect, when you connect an account,
 - intervals.icu, when you add its API key: planned workouts are sent there and, if you switch
   it on, virtual-ride files are fetched from it.

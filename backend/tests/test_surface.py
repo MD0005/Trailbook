@@ -1,5 +1,7 @@
 """Road surface: classification of OSM ways and matching the route to them (no network)."""
 
+from io import BytesIO
+
 from trailbook import surface
 
 
@@ -53,6 +55,33 @@ def test_virtual_activities_get_no_surface(conn):
     assert surface.compute(conn, 2) is None  # an app's world: never sent to the map server
 
 
+def test_surface_requests_send_the_activity_owners_profile_label(conn, monkeypatch):
+    conn.executemany(
+        "INSERT INTO persons (id, label) VALUES (?, ?)",
+        [("alice", "Alice Example"), ("bob", "Żaneta Test")],
+    )
+    conn.executemany(
+        """INSERT INTO activities (person_id, fit_uid, start_time_utc, category,
+                                   activity_type, has_gps, importer_version)
+           VALUES (?, ?, '2026-01-01T08:00:00Z', 'ride', 'road_biking', 1, 1)""",
+        [("alice", "uid1"), ("bob", "uid2"), ("alice", "uid3")],
+    )
+    headers = []
+
+    def answer(req, timeout):
+        assert req.full_url == surface.OVERPASS_URL
+        headers.append(req.get_header("User-agent"))
+        return BytesIO(b'{"elements": []}')
+
+    monkeypatch.setattr(surface, "_good", {"url": None, "at": 0.0})
+    monkeypatch.setattr(surface, "_route", lambda c, aid: [(50, 20, 0), (50.001, 20, 111)])
+    monkeypatch.setattr(surface.urllib.request, "urlopen", answer)
+    for aid in (1, 2, 3):
+        surface.compute(conn, aid)
+
+    assert headers == ["Alice Example", "%C5%BBaneta Test", "Alice Example"]
+
+
 def test_refused_server_cools_down(monkeypatch):
     import pytest
 
@@ -80,7 +109,7 @@ def test_refused_server_cools_down(monkeypatch):
 
     calls = []
 
-    def refuse(points, url, chunk):
+    def refuse(points, url, chunk, *, user_agent):
         calls.append(chunk)
         raise surface.Refused("HTTP 502 Bad Gateway")
 
@@ -91,7 +120,7 @@ def test_refused_server_cools_down(monkeypatch):
         def execute(self, *a):
             class R:
                 def fetchone(self):
-                    return {"surface": None, "activity_type": "ride"}
+                    return {"surface": None, "activity_type": "ride", "profile_label": "Alice"}
 
             return R()
 
@@ -126,6 +155,7 @@ def test_a_busy_server_falls_back_to_a_mirror(monkeypatch):
             return False
 
     def fake(req, timeout):
+        assert req.get_header("User-agent") == user_agent
         asked.append(req.full_url)
         if req.full_url in (surface.OVERPASS_URL, surface.OVERPASS_MIRRORS[0]) and len(asked) < 3:
             raise urllib.error.HTTPError(req.full_url, 502, "Bad Gateway", {}, None)
@@ -136,8 +166,9 @@ def test_a_busy_server_falls_back_to_a_mirror(monkeypatch):
     monkeypatch.setattr(surface.time, "sleep", lambda s: None)
     points = [(50, 20, 0), (50.001, 20, 111)]
     urls = surface.servers(None)
+    user_agent = "Alice Example"
     assert urls == [surface.OVERPASS_URL, *surface.OVERPASS_MIRRORS]
-    assert [w["id"] for w in surface.fetch_ways(points, urls)] == [7]
+    assert [w["id"] for w in surface.fetch_ways(points, urls, user_agent=user_agent)] == [7]
     assert asked == [surface.OVERPASS_URL, surface.OVERPASS_MIRRORS[0], surface.OVERPASS_MIRRORS[1]]
     # the one that answered is asked first for a while
     assert surface.servers(None)[0] == surface.OVERPASS_MIRRORS[1]
@@ -150,7 +181,7 @@ def test_a_busy_server_falls_back_to_a_mirror(monkeypatch):
         ),
     )
     with pytest.raises(surface.Refused, match="openstreetmap.fr: HTTP 504.*overpass-api.de"):
-        surface.fetch_ways(points, urls)
+        surface.fetch_ways(points, urls, user_agent=user_agent)
     # the person's own server is the only one asked
     monkeypatch.setattr(surface.db, "get_setting", lambda c, k: "https://own.example/api")
     assert surface.servers(None) == ["https://own.example/api"]

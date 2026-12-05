@@ -1589,6 +1589,16 @@ button[hidden] { display: none !important; }
 .wx-meter i.pos { border-radius: 0 3.5px 3.5px 0; } /* square at the middle axis */
 .wx-meter i.neg { border-radius: 3.5px 0 0 3.5px; }
 .route-wx-help { padding: 0 2px; line-height: 0; }
+/* indoor conditions: the tile of an activity without a route, and the settings card */
+.room-wx { flex-wrap: wrap; }
+.room-wx > span + span:not(.wx-aqi) { padding-left: 8px; border-left: 1px solid var(--line); }
+.room-co2 { display: flex; align-items: center; gap: 4px; }
+.room-co2 small { padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-2);
+                  font-size: 9px; font-weight: 700; color: var(--muted); }
+.act-room .route-wx-help { margin-top: 8px; }
+.act-col-hr > .act-room { flex: 0 0 auto; }
+.gen-card .room-types { margin-top: 10px; }
+[data-room-card] .card-row { margin-top: 10px; }
 .route-wx-help .wx-meter { margin: 0; width: 80px; }
 .wx-meter b { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--muted); }
 .wx-meter.l3 i { background: #3b6d11; }

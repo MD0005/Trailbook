@@ -1406,7 +1406,7 @@ async function renderActivity(id, col = null) {
         <div class="badges">${badgeHtml("route-color", "Data", routeModeLabel(mode), { panel: `<div class="opt-panel">${pickList("route-color", ROUTE_MODES.map(([k, l]) => [k, l]), mode, () => "", routeModeIcon)}</div>`, right: true })}
         ${badgeHtml("route-km", "Markers", kmOn ? `Every ${routeKmStep(a)} km` : "None", { panel: `<div class="opt-panel">${pickList("route-km", [["off", "None"], ...routeKmSteps(a).map((k) => [String(k), `Every ${k} km`])], kmOn ? String(routeKmStep(a)) : "off")}</div>`, right: true })}</div></div>
       <div class="route-wrap"><div id="route-map" class="map"></div>
-        <div class="route-overlays">${a.activity_type?.startsWith("virtual_") ? `<div class="route-virtual" data-tip="Virtual: ridden or run on a trainer or treadmill in an app; the route is the app's.">Virtual</div>` : ""}<div class="route-weather" data-weather hidden></div><div class="route-legend" id="route-legend" hidden></div></div></div></div>` : ""}
+        <div class="route-overlays">${a.indoor ? `<div class="route-weather" data-room hidden></div>` : ""}${a.activity_type?.startsWith("virtual_") ? `<div class="route-virtual" data-tip="Virtual: ridden or run on a trainer or treadmill in an app; the route is the app's.">Virtual</div>` : ""}<div class="route-weather" data-weather hidden></div><div class="route-legend" id="route-legend" hidden></div></div></div></div>` : ""}
     ${chartsBox}
     ${PAIR ? "" : (a.segments || []).map((s, k) => segmentCardHtml(a, s, k)).join("") /* a pair has no segment pages */}
     ${lapsCard}
@@ -1509,6 +1509,9 @@ async function renderActivity(id, col = null) {
   };
   // Top tiles: rebuilt when the comparison changes.
   let curve = null, hrCurve = null, topData = null;
+  // indoors, with Home Assistant sensors: on the map, or a tile of its own without a route
+  const room = a.indoor ? await api(`activities/${id}/room`).catch(() => null) : null;
+  const roomTile = () => (track ? "" : roomTileHtml(a, room));
   const renderTop = (records, year) => {
     topData = [records, year];
     const cmp = COMPARE.find(([k]) => k === compare) || COMPARE[0];
@@ -1532,14 +1535,14 @@ async function renderActivity(id, col = null) {
     const statsBox = `<div class="act-col-stats${(tiles.match(/stat-col/g) || []).length > 1 ? " two" : ""}${col ? " t-stats" : ""}" data-tiles>${tiles}</div>`;
     // a column: every group has its place (an empty one too), so both sides line up
     const place = (name, html) => `<div class="t-stack t-${name}">${html}</div>`;
-    top.innerHTML = col ? statsBox + place("gear", devicesHtml(a) + surfaceCardHtml(a)) + place("zones", hrZonesCard(a) + powerZonesCard(a))
+    top.innerHTML = col ? statsBox + place("gear", devicesHtml(a) + surfaceCardHtml(a)) + place("zones", hrZonesCard(a) + powerZonesCard(a) + roomTile())
       + place("curve", powerCard(a, efforts) || hrCurveCard(efforts)) + place("efforts", efforts_()) : `${statsBox}${(a.devices || []).length + (a.equipment || []).length <= 1
       // no device tile: the surface goes under the heart rate zones (no column of its own that
       // would take room from the power curve)
       // Power in zones goes under the heart rate zones
-      ? (devicesHtml(a) ? `<div class="act-col-dev">${devicesHtml(a)}${surfaceCardHtml(a)}</div>${stack(hrZonesCard(a), powerZonesCard(a))}`
-        : stack(hrZonesCard(a), powerZonesCard(a), surfaceCardHtml(a)))
-      : `${devicesHtml(a)}${stack(hrZonesCard(a), powerZonesCard(a), surfaceCardHtml(a))}`}${powerCard(a, efforts) || hrCurveCard(efforts)}${efforts_()}`;
+      ? (devicesHtml(a) ? `<div class="act-col-dev">${devicesHtml(a)}${surfaceCardHtml(a)}</div>${stack(hrZonesCard(a), powerZonesCard(a), roomTile())}`
+        : stack(hrZonesCard(a), powerZonesCard(a), roomTile(), surfaceCardHtml(a)))
+      : `${devicesHtml(a)}${stack(hrZonesCard(a), powerZonesCard(a), roomTile(), surfaceCardHtml(a))}`}${powerCard(a, efforts) || hrCurveCard(efforts)}${efforts_()}`;
     // A zone row: where the heart rate (or power, as drawn) was in that zone, on charts and map.
     top.querySelectorAll("[data-zone]").forEach((el) => {
       const [kind, lo, hi] = el.dataset.zone.split(":");
@@ -1714,6 +1717,12 @@ async function renderActivity(id, col = null) {
       const meter = track ? activityHelpHtml(a, track.polyline, w) : "";
       if (box && meter) box.insertAdjacentHTML("afterend", `<div class="route-wx-help">${meter}</div>`);
     }).catch(() => {});
+  }
+  const roomBox = room && root.querySelector("[data-room]");
+  if (roomBox) {
+    roomBox.innerHTML = roomHtml(room);
+    roomBox.hidden = false;
+    roomBox.insertAdjacentHTML("afterend", roomMeterHtml(a.activity_type, room));
   }
   // Road surface (OpenStreetMap, cached after the first time): shares in the tile, strip on a chart.
   if (hasSurface(a)) {
@@ -3696,6 +3705,8 @@ function storageRecords({ persons, groups, since }) {
 
 async function settingsGeneral(el, tab = "general") {
   const thumbs = tab === "general" ? await api("thumbs") : null;
+  const roomSet = tab === "general" ? await api("room").catch(() => null) : null;
+  if (roomSet?.addon) TYPES ??= await api("types");
   if (thumbs) BASEMAPS ??= await api("basemaps");
   const [s, devices, garminState, icuFiles, webState] = await Promise.all([api("settings"), api("devices"), api("garmin"),
     tab === "data" ? api("icu-files").catch(() => ({ persons: {} })) : { persons: {} },
@@ -3928,6 +3939,11 @@ async function settingsGeneral(el, tab = "general") {
     ${folderCards}
     ${otherSourcesCard}${timelineCard}
     ${icuCard}` : `
+    <div class="card gen-card">
+      <h3>Support Trailbook</h3>
+      <div class="hint">Trailbook is free. If it helps you, you can support its development.</div>
+      <a class="bmc-link" href="https://buymeacoffee.com/md0005" target="_blank" rel="noopener"><img src="bmc-button.svg" alt="Buy me a coffee" height="48"></a>
+    </div>
     ${updateCardHtml(s.desktop ? UPDATE || await api("update").catch(() => null) : null)}
     <div class="card appearance gen-card">
       <h3>Appearance</h3>
@@ -3952,15 +3968,11 @@ async function settingsGeneral(el, tab = "general") {
       ${choice("surface_mode", "background", s.surface_mode, "All activities, slowly in the background", "Newest first, one at a time with a pause; opened activities are then ready.")}
       <div class="hint">${num(s.surface_progress.done)} of ${num(s.surface_progress.total)} activities with a route done <span data-msg></span></div>
     </div>
+    ${roomCardHtml(roomSet)}
     <div class="card gen-card" data-storage>
       <h3>Storage</h3>
       <div class="hint">Size of files stored and records in the database.</div>
       <div data-storage-body>${loaderHtml()}</div>
-    </div>
-    <div class="card gen-card">
-      <h3>Support Trailbook</h3>
-      <div class="hint">Trailbook is free. If it helps you, you can support its development.</div>
-      <a class="bmc-link" href="https://buymeacoffee.com/md0005" target="_blank" rel="noopener"><img src="bmc-button.svg" alt="Buy me a coffee" height="48"></a>
     </div>`;
 
   const reload = () => {
@@ -3970,6 +3982,8 @@ async function settingsGeneral(el, tab = "general") {
   bindBadges(el);
   bindUpdateCard(el);
   if (thumbs) bindThumbSettings(el, thumbs, reload);
+  const roomCard = el.querySelector("[data-room-card]");
+  if (roomCard) bindRoom(roomCard, roomSet);
   const storage = el.querySelector("[data-storage]");
   if (storage) showStorage(storage); // counted apart: the page does not wait for it
   el.querySelectorAll("[data-accent]").forEach((b) => b.onclick = () => {

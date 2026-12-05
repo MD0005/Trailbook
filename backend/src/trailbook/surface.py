@@ -8,8 +8,8 @@ is stored with the activity as runs along the distance:
 
     {"version": 1, "runs": [[from_m, to_m, kind], ...], "shares": {kind: metres}}
 
-kinds: paved, gravel, dirt, unknown. Only the route (simplified, ~every 100 m) is sent to the
-server. Pure standard library (urllib, json, math).
+kinds: paved, gravel, dirt, unknown. Requests send the simplified route (~every 100 m) and
+the activity owner's profile name in the User-Agent. Pure standard library.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 from urllib.parse import urlsplit
 
-from . import __version__, db, streams
+from . import db, streams
 
 SURFACE_VERSION = 1
 # Public servers of the same map data, asked in this order; the others when the first does not
@@ -36,7 +36,6 @@ OVERPASS_MIRRORS = (
     "https://overpass.private.coffee/api/interpreter",
 )
 GOOD_FOR_S = 3600.0  # the server that answered last is asked first for this long
-USER_AGENT = f"Trailbook/{__version__} (self-hosted training log; route surface)"
 MATCH_M = 25  # a way further away than this does not count
 QUERY_STEP_M = 100  # route points sent to the server: one every this many metres
 SAMPLE_STEP_M = 20  # track points matched: one every this many metres
@@ -267,7 +266,7 @@ def servers(conn: sqlite3.Connection) -> list[str]:
     return [first, *(u for u in urls if u != first)] if first in urls else urls
 
 
-def _post(urls: list[str], query: str) -> dict:
+def _post(urls: list[str], query: str, user_agent: str) -> dict:
     """The answer of the first server that gives one; the last refusal when none does. A lone
     server busy with 502 / 503 / 504 is asked once more after a few seconds."""
     last: Refused | None = None
@@ -275,7 +274,7 @@ def _post(urls: list[str], query: str) -> dict:
     for url in urls:
         req = urllib.request.Request(
             url, data=("data=" + urllib.parse.quote(query)).encode(),
-            headers={"User-Agent": USER_AGENT, "Content-Type": "application/x-www-form-urlencoded"},
+            headers={"User-Agent": user_agent, "Content-Type": "application/x-www-form-urlencoded"},
         )  # fmt: skip
         for attempt in range(2 if len(urls) == 1 else 1):
             try:
@@ -304,7 +303,11 @@ def _post(urls: list[str], query: str) -> dict:
 
 
 def fetch_ways(
-    points: list[tuple[float, float, float]], url: str | list[str], chunk: int = CHUNK
+    points: list[tuple[float, float, float]],
+    url: str | list[str],
+    chunk: int = CHUNK,
+    *,
+    user_agent: str,
 ) -> list[dict]:
     """Ways with a highway tag near the route, from an Overpass server.
 
@@ -333,7 +336,7 @@ def fetch_ways(
             time.sleep(CHUNK_GAP_S)
         union = "".join(f"way[highway]({b});" for b in boxes[k : k + chunk])
         query = f"[out:json][timeout:90];({union});out tags geom;"
-        data = _post(urls, query)
+        data = _post(urls, query, user_agent)
         for el in data.get("elements", []):
             if el.get("type") == "way":
                 ways[el["id"]] = el
@@ -347,11 +350,14 @@ def compute(conn: sqlite3.Connection, activity_id: int) -> dict | None:
     Raises OSError when the map server cannot be reached (nothing is cached then).
     """
     row = conn.execute(
-        "SELECT surface, activity_type FROM activities WHERE id = ?", (activity_id,)
+        """SELECT a.surface, a.activity_type, p.label AS profile_label
+           FROM activities a LEFT JOIN persons p ON p.id = a.person_id
+           WHERE a.id = ?""",
+        (activity_id,),
     ).fetchone()
-    if row and (row["activity_type"] or "").startswith("virtual"):
+    if row is None or (row["activity_type"] or "").startswith("virtual"):
         return None
-    if row and row["surface"]:
+    if row["surface"]:
         cached = json.loads(row["surface"])
         if cached.get("version") == SURFACE_VERSION:
             return _shown(cached)
@@ -367,8 +373,10 @@ def compute(conn: sqlite3.Connection, activity_id: int) -> dict | None:
         raise OSError(f"map data server busy, next try in {math.ceil(left / 60)} min")
     url = servers(conn)
     fails = _failed.get(activity_id, (0, 0.0))[0]
+    label = " ".join((row["profile_label"] or "").split()) or "Unassigned"
+    user_agent = urllib.parse.quote(label, safe=" ")
     try:
-        ways = fetch_ways(points, url, max(5, CHUNK >> fails))
+        ways = fetch_ways(points, url, max(5, CHUNK >> fails), user_agent=user_agent)
     except (Refused, json.JSONDecodeError) as exc:
         wait = _refused(getattr(exc, "retry_after", None))
         _activity_failed(activity_id)

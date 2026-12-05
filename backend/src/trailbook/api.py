@@ -62,6 +62,7 @@ from . import (
     planner,
     records,
     recovery,
+    room,
     scheduler,
     segments,
     sports,
@@ -1330,6 +1331,60 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             raise HTTPException(400, "limit must be a number") from exc
         entries = await run_in_threadpool(applog.read, db_path, limit)
         return JSONResponse({"entries": entries})
+
+    # Indoor conditions from Home Assistant sensors (room.py): the choice, and an activity's.
+    def _room(c: sqlite3.Connection) -> dict:
+        addon = homeassistant.available()
+        return {
+            "addon": addon,
+            **room.config(c),
+            "default_types": list(room.DEFAULT_TYPES),
+            "fields": [{"key": k, "name": name} for k, (name, _) in room.FIELDS.items()],
+            "found": (room.sensors() or []) if addon else [],
+            "pending": room.pending(c),
+        }
+
+    async def room_get(request: Request):
+        def work():
+            with closing(conn()) as c:
+                return _room(c)
+
+        return JSONResponse(await run_in_threadpool(work))
+
+    async def room_put(request: Request):
+        body = await request.json()
+        chosen, types = body.get("sensors"), body.get("types")
+        if not isinstance(chosen, dict) or not isinstance(types, list):
+            raise HTTPException(400, "sensors and types are required")
+        if any(
+            k not in room.FIELDS or not isinstance(v, str) or not v.startswith("sensor.")
+            for k, v in chosen.items()
+        ):
+            raise HTTPException(400, "unknown sensor field")
+
+        def work():
+            with closing(conn()) as c:
+                room.save(c, chosen, types, bool(body.get("history")))
+                return _room(c)
+
+        result = await run_in_threadpool(work)
+        room_wake.set()
+        return JSONResponse(result)
+
+    async def activity_room(request: Request):
+        aid = request.path_params["id"]
+
+        def work():
+            with closing(conn()) as c:
+                _activity_or_404(c, aid)
+                # not read yet: now; no answer: what is kept
+                try:
+                    room.process(c, only=aid)
+                except (OSError, ValueError) as exc:
+                    log.warning("Indoor conditions of activity %s: %s", aid, exc)
+                return room.of_activity(c, aid)
+
+        return JSONResponse(await run_in_threadpool(work))
 
     # Road surface along the route (OpenStreetMap via an Overpass server, cached per activity).
     async def activity_surface(request: Request):
@@ -3598,6 +3653,9 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         Route("/api/activities/{id:int}/surface", activity_surface),
         Route("/api/activities/{id:int}/intervals", activity_intervals),
         Route("/api/activities/{id:int}/weather", activity_weather),
+        Route("/api/activities/{id:int}/room", activity_room),
+        Route("/api/room", room_get),
+        Route("/api/room", room_put, methods=["PUT"]),
         Route("/api/activities/{id:int}/track", activity_track),
         Route("/api/activities/{id:int}/export", activity_export),
         Route("/api/activities/{id:int}/earlier-tracks", activity_earlier_tracks),
@@ -3704,6 +3762,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
     # the end of an import starts a batch at once, so new activities get theirs right away. A
     # refusing server is left alone for its cooldown (surface.cooldown_left).
     surface_wake = asyncio.Event()
+    room_wake = asyncio.Event()
 
     async def surface_loop():
         in_batch, importing = 0, False
@@ -3893,6 +3952,25 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                 log.exception("Counting the records failed")
             await asyncio.sleep(storage.SNAPSHOT_EVERY_S)
 
+    # Indoor conditions of new and pending activities (room.py), a batch at a time.
+    async def room_loop():
+        while True:
+
+            def work():
+                with closing(conn()) as c:
+                    return room.process(c)
+
+            try:
+                done = await run_in_threadpool(work)
+            except Exception:  # noqa: BLE001 - keep the loop alive, try again later
+                log.exception("Indoor conditions from Home Assistant failed")
+                done = 0
+            try:
+                await asyncio.wait_for(room_wake.wait(), 2 if done == room.BATCH else 900)
+                room_wake.clear()
+            except TimeoutError:
+                pass
+
     @asynccontextmanager
     async def lifespan(app):
         sched.start()
@@ -3906,6 +3984,11 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             if homeassistant.available()
             else None
         )
+        room_task = (
+            asyncio.create_task(room_loop(), name="trailbook-room")
+            if homeassistant.available()
+            else None
+        )
         if homeassistant.available():  # the dashboard card: file and resource up to date
             asyncio.create_task(run_in_threadpool(hacards.install), name="trailbook-ha-card")
         yield
@@ -3916,6 +3999,8 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         counts_task.cancel()
         if ha_task:
             ha_task.cancel()
+        if room_task:
+            room_task.cancel()
         await sched.stop()
 
     middleware = [Middleware(GZipMiddleware, minimum_size=1024)]

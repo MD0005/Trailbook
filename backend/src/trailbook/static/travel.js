@@ -703,13 +703,13 @@ async function renderTravelDay(day) {
   });
   const used = TR_MODES.filter(([k]) => mine[k]?.[1]);
   const pie = trTile("", "Time by way", "The time on the way, split by the way of travel.", metricIcon("route", 18), `<div class="tr-day-pie"></div>`);
-  // the night that ended on this day stands under the activities, as one of them
+  // the night that ended on this day stands over the activities; those go newest first
   const n = d.sleep;
   const sleep = n ? `<a class="plain-link" href="${slHref(day)}">${slMoon(26)}<span><b>Sleep</b><small>${[n.sleep != null && slDur(n.sleep), `${slClock(n.start)} – ${slClock(n.end)}`, n.score != null && `score ${num(n.score)}`].filter(Boolean).join(" · ")}</small></span></a>` : "";
   const done = d.activities.map((a, i) =>
-    `<a class="plain-link" href="#/activity/${a.id}" data-activity="${i}">${typeIcon(a.activity_type, 26)}<span><b>${esc(a.name || typeLabel(a.activity_type))}</b><small>${[a.distance_m && trKm(a.distance_m), a.time_s && durMin(a.time_s)].filter(Boolean).join(" · ")}</small></span></a>`).join("");
+    `<a class="plain-link" href="#/activity/${a.id}" data-activity="${i}">${typeIcon(a.activity_type, 26)}<span><b>${esc(a.name || typeLabel(a.activity_type))}</b><small>${[a.distance_m && trKm(a.distance_m), a.time_s && durMin(a.time_s)].filter(Boolean).join(" · ")}</small></span></a>`).reverse().join("");
   const activities = trTile("", "Activities and sleep", "The activities of this day and the night that ended on it.", metricIcon("route", 18),
-    done || sleep ? `<div class="tr-activities">${done}${sleep}</div>` : `<div class="night-middle"><div class="night-note">No activities and no sleep on this day.</div></div>`);
+    done || sleep ? `<div class="tr-activities">${sleep}${done}</div>` : `<div class="night-middle"><div class="night-note">No activities and no sleep on this day.</div></div>`);
 
   const stays = trTile("", `Places visited (${num(visits.length)})`, "The stays of the day in order. Point at one to find it on the map.", metricIcon("position", 18), places);
   page.insertAdjacentHTML("beforeend", `<div class="tr-row1 tr-top" style="--n:${top.length}">${top.join("")}</div><div class="tr-row1 tr-mid">${pie}${stays}${activities}</div><div class="tr-waytiles" style="--n:${Math.max(6, ways.length)}">${ways.join("")}</div>
