@@ -1,5 +1,5 @@
-"""Who may read what: the MCP switch, the people shared, the token, the read-only database
-connection and the signed download links."""
+"""Who may read what: the MCP switch, the data groups each person shares,
+the token, the read-only database connection and the signed download links."""
 
 from __future__ import annotations
 
@@ -18,6 +18,10 @@ SETTING_ENABLED = "mcp_enabled"
 SETTING_PERSONS = "mcp_persons"
 SETTING_TOKEN = "mcp_token"  # never in an export (backup.TRANSIENT_SETTINGS)
 LINK_TTL_S = 30 * 60
+# what a person can share, each on its own (docs/SPEC.md §12e)
+GROUPS = ("activities", "sleep", "travel", "fitness")
+# a person shared before there were groups: what the MCP could read then (travel came later)
+BEFORE_GROUPS = ("activities", "sleep", "fitness")
 
 
 def read_only(db_path: str | Path) -> sqlite3.Connection:
@@ -38,17 +42,21 @@ def token(conn: sqlite3.Connection) -> str | None:
     return db.get_setting(conn, SETTING_TOKEN) or None
 
 
-def persons(conn: sqlite3.Connection) -> list[str]:
-    """The ids of the people shared that still exist, in the app's order."""
+def grants(conn: sqlite3.Connection) -> dict[str, list[str]]:
+    """{person id: the data groups shared} of the people who still exist and share something,
+    in the app's order."""
     try:
-        chosen = json.loads(db.get_setting(conn, SETTING_PERSONS) or "[]")
+        chosen = json.loads(db.get_setting(conn, SETTING_PERSONS) or "{}")
     except ValueError:
-        return []
-    return [
-        r["id"]
-        for r in conn.execute("SELECT id FROM persons ORDER BY sort_order, label")
-        if r["id"] in chosen and r["id"] != importer.UNASSIGNED
-    ]
+        return {}
+    if isinstance(chosen, list):
+        chosen = dict.fromkeys(chosen, BEFORE_GROUPS)
+    out = {}
+    for r in conn.execute("SELECT id FROM persons ORDER BY sort_order, label"):
+        shared = [g for g in GROUPS if g in chosen.get(r["id"], ())]
+        if shared and r["id"] != importer.UNASSIGNED:
+            out[r["id"]] = shared
+    return out
 
 
 def new_token(conn: sqlite3.Connection) -> str:
@@ -57,7 +65,9 @@ def new_token(conn: sqlite3.Connection) -> str:
     return value
 
 
-def save(conn: sqlite3.Connection, on: bool | None = None, chosen: list[str] | None = None) -> None:
+def save(
+    conn: sqlite3.Connection, on: bool | None = None, chosen: dict[str, list[str]] | None = None
+) -> None:
     if chosen is not None:
         db.set_setting(conn, SETTING_PERSONS, json.dumps(chosen))
     if on is not None:

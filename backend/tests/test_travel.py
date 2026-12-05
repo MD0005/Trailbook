@@ -74,16 +74,35 @@ def test_read_in_small_chunks(tmp_path, monkeypatch):
 def test_import_merges_by_day(tmp_path):
     c = _conn(tmp_path)
     first = _file(tmp_path / "1.json", _day("2024-05-01") + _day("2024-05-02"))
-    assert travel.import_file(c, "a", first) == {"days": 2, "moves": 2, "visits": 2}
-    # again, and a shorter export with a corrected day: nothing doubled, nothing lost
-    travel.import_file(c, "a", first)
-    travel.import_file(c, "a", _file(tmp_path / "2.json", _day("2024-05-02", 20_000)))
+    assert travel.import_file(c, "a", first)["days"] == 2
+    # again, and a changed export: stored days stay, only the new one is added
+    assert travel.import_file(c, "a", first)["days"] == 0
+    second = _file(tmp_path / "2.json", _day("2024-05-01", 20_000) + _day("2024-05-03"))
+    assert travel.import_file(c, "a", second)["days"] == 1
     rows = c.execute(
         "SELECT day, distance_m FROM travel_segments WHERE kind = 'move' ORDER BY day"
     ).fetchall()
-    assert [tuple(r) for r in rows] == [("2024-05-01", 10_000), ("2024-05-02", 20_000)]
+    assert [tuple(r) for r in rows] == [
+        ("2024-05-01", 10_000),
+        ("2024-05-02", 10_000),
+        ("2024-05-03", 10_000),
+    ]
     line = c.execute("SELECT polyline FROM travel_segments WHERE kind = 'move'").fetchone()[0]
     assert len(geo.decode_polyline(line)) == 3
+
+
+def test_chosen_way_stays_and_the_last_day_is_completed(tmp_path):
+    c = _conn(tmp_path)
+    day = _day("2024-05-01")
+    travel.import_file(c, "a", _file(tmp_path / "1.json", day))
+    trip = c.execute("SELECT id FROM travel_segments WHERE kind = 'move'").fetchone()[0]
+    assert not travel.set_mode(c, "b", trip, "train")
+    assert travel.set_mode(c, "a", trip, "train")
+    later = _visit("2024-05-01T10:00:00+02:00", "2024-05-01T23:00:00+02:00", WORK)
+    result = travel.import_file(c, "a", _file(tmp_path / "2.json", [*day, later]))
+    assert result["days"] == 0 and result["completed"]
+    rows = c.execute("SELECT kind, mode FROM travel_segments ORDER BY start_utc").fetchall()
+    assert [tuple(r) for r in rows] == [("visit", None), ("move", "train"), ("visit", None)]
 
 
 def test_bad_file_changes_nothing(tmp_path):

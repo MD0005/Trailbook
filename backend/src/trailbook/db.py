@@ -950,6 +950,10 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (person_id, day)
     ) WITHOUT ROWID;
     """,
+    # v59 — the way of travel the person chose for a trip (travel.set_mode); `mode` holds it too.
+    """
+    ALTER TABLE travel_segments ADD COLUMN set_mode TEXT;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

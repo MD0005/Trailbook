@@ -68,6 +68,15 @@ def _clock(seconds: int) -> str:
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
+# HRV is measured in the night: it goes with the sleep data
+HRV_COLUMNS = ("hrv_ms", "hrv_7d_ms", "hrv_status", "hrv_balanced_low", "hrv_balanced_high")
+
+
+def _columns(ctx: Ctx, pid: str) -> dict:
+    sleeps = ctx.has(pid, "sleep")
+    return {k: v for k, v in RECOVERY_COLUMNS.items() if sleeps or k not in HRV_COLUMNS}
+
+
 def _recovery_day(ctx: Ctx, pid: str, wanted: str) -> dict:
     found = recovery.days(ctx.conn, pid, wanted, wanted)
     if not found:
@@ -78,8 +87,13 @@ def _recovery_day(ctx: Ctx, pid: str, wanted: str) -> dict:
     return {
         "person_id": pid,
         "day": wanted,
-        "values": {name: value(row) for name, value in RECOVERY_COLUMNS.items()},
-        "readiness_parts_pct": row["ready_parts"],
+        "values": {name: value(row) for name, value in _columns(ctx, pid).items()},
+        "readiness_parts_pct": row["ready_parts"]
+        and {
+            k: v
+            for k, v in row["ready_parts"].items()
+            if ctx.has(pid, "sleep") or not ("hrv" in k.lower() or "sleep" in k.lower())
+        },
         "by_hour": {
             "note": "Average of each local hour, 24 values from 00:00; null = no reading.",
             "heart_rate_bpm": hours.get("hr"),
@@ -102,7 +116,11 @@ def _recovery_day(ctx: Ctx, pid: str, wanted: str) -> dict:
                 "time_s": a["time_s"],
                 "load": a["load"],
             }
-            for a in recovery.activities(ctx.conn, pid, wanted, wanted)
+            for a in (
+                recovery.activities(ctx.conn, pid, wanted, wanted)
+                if ctx.has(pid, "activities")
+                else []
+            )
         ],  # fmt: skip
         "notes": [
             "Readiness, its parts and the hourly stress need the Garmin Connect sign-in; "
@@ -127,6 +145,7 @@ def _recovery_day(ctx: Ctx, pid: str, wanted: str) -> dict:
         "limit": integer("Days per page (default 62).", 1, 366),
         "cursor": CURSOR,
     },
+    group="fitness",
 )
 def get_recovery(ctx: Ctx, args: dict) -> dict:
     pid = person(ctx, args)["id"]
@@ -135,13 +154,14 @@ def get_recovery(ctx: Ctx, args: dict) -> dict:
     start, end = period(ctx, pid, args, "4w")
     found = recovery.days(ctx.conn, pid, start.isoformat(), end.isoformat())
     at, limit = offset_of(args), args.get("limit") or 62
+    columns = _columns(ctx, pid)
     return {
         "person_id": pid,
         "period": span(start, end),
         "days_with_data": len(found),
         "readiness_days": sum(r["ready"] is not None for r in found),
-        "columns": list(RECOVERY_COLUMNS),
-        "rows": [[value(r) for value in RECOVERY_COLUMNS.values()] for r in found[at : at + limit]],
+        "columns": list(columns),
+        "rows": [[value(r) for value in columns.values()] for r in found[at : at + limit]],
         "next_cursor": cursor(at + limit, len(found)),
         "notes": [SIGN_IN, "Values are Garmin's estimates; a day without a row has no data."],
     }
@@ -186,6 +206,7 @@ def _pick(found: dict, spec):
         "limit": integer("Days per page (default 62).", 1, 366),
         "cursor": CURSOR,
     },
+    group="activities",
 )
 def get_training_status(ctx: Ctx, args: dict) -> dict:
     pid = person(ctx, args)["id"]
@@ -255,6 +276,7 @@ def _table(columns: list, by_day: dict[str, list], bucket: str, digits=0) -> dic
         **PERIOD,
         "bucket": choice(BUCKETS[:3], "One value per day, week (default) or month."),
     },
+    group="activities",
 )
 def get_fitness_markers(ctx: Ctx, args: dict) -> dict:
     pid = person(ctx, args)["id"]

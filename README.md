@@ -2,7 +2,8 @@
 
 **Your Garmin training log, at home.** Trailbook is a Home Assistant app (formerly add-on)
 built around Garmin Connect: connect your account once and every activity you have ever recorded — and
-every new one — lands in Home Assistant as maps, charts and statistics. Everything runs on
+every new one — lands in Home Assistant as maps, charts and statistics. Add your Google Maps
+Timeline and it shows your travels too. Everything runs on
 your own Home Assistant box, even a small one like the Home Assistant Yellow, and your data
 stays there (unless you connect an [AI assistant](#ai-assistant-mcp)).
 
@@ -45,9 +46,11 @@ export, FIT/GPX/TCX files) are there to bring in older history or a second devic
 - 100+ sport types with their own icons; easy, tempo, intervals, hills, long or race is
   detected for each run and ride.
 
+<table><tr><td align="center" valign="top"><a href="docs/screenshots/activities.png"><img src="docs/screenshots/activities.png" alt="Activities as a list" width="640"></a><br><sub><em>Activities as a list</em></sub></td></tr></table>
+
 **Activity page**
 - The route coloured by pace, heart rate, power or gradient, with the road surface of every
-  stretch and the weather that helped or held you back.
+  stretch, the weather that helped or held you back and the air quality.
 - Charts linked to the map, with intervals and categorised climbs marked; the targets of a
   planned workout drawn in.
 - Zones, heart rate and power curves, training effect and load, and best efforts against
@@ -70,16 +73,30 @@ export, FIT/GPX/TCX files) are there to bring in older history or a second devic
 - A heatmap of every route, per person or all together.
 - Explorer tiles: every square you have visited, your biggest square and cluster, and how
   much of a region you have covered.
+- With a Google Maps Timeline: a travel map, all tiles (activities and travels together) and
+  the countries you visited.
 - Several base maps with shaded relief and marked hiking, cycling or MTB trails.
 
 <table><tr><td align="center" valign="top"><a href="docs/screenshots/map.webp"><img src="docs/screenshots/map.webp" alt="Map › Heatmap" width="390"></a><br><sub><em>Map › Heatmap</em></sub></td><td align="center" valign="top"><a href="docs/screenshots/tiles.webp"><img src="docs/screenshots/tiles.webp" alt="Map › Explorer tiles" width="390"></a><br><sub><em>Map › Explorer tiles</em></sub></td></tr></table>
+
+**Travels** (from Google Maps Timeline)
+- Upload the Timeline file from your phone: distance and time by car, public transport, flight,
+  bike and on foot, the countries you visited and how your hours split between home, work, other
+  places and the road.
+- A page for every day: the places, the day hour by hour, the routes, weather and air quality,
+  and that day's activities and sleep.
+- Correct a wrong way of travel; a newer file only adds the new days.
+
+<table><tr><td align="center" valign="top"><a href="docs/screenshots/travels.webp"><img src="docs/screenshots/travels.webp" alt="Travels › Overview" width="430"></a><br><sub><em>Travels › Overview</em></sub></td><td align="center" valign="top"><a href="docs/screenshots/travel-day.webp"><img src="docs/screenshots/travel-day.webp" alt="Travels › one day" width="390"></a><br><sub><em>Travels › one day</em></sub></td></tr></table>
+
+<table><tr><td align="center" valign="top"><a href="docs/screenshots/travel-map.webp"><img src="docs/screenshots/travel-map.webp" alt="Map › Travel map" width="640"></a><br><sub><em>Map › Travel map</em></sub></td></tr></table>
 
 **Segments**
 - Create them from an activity or by placing pins on the map; every activity that passes is
   matched, in both directions if you like.
 - Best, average and latest effort, the trend over the years and a top 10 with the weather.
 
-<table><tr><td align="center" valign="top"><a href="docs/screenshots/segment.png"><img src="docs/screenshots/segment.png" alt="Segment" width="430"></a><br><sub><em>Segment</em></sub></td></tr></table>
+<table><tr><td align="center" valign="top"><a href="docs/screenshots/segments.png"><img src="docs/screenshots/segments.png" alt="Segments" width="430"></a><br><sub><em>Segments</em></sub></td><td align="center" valign="top"><a href="docs/screenshots/segment.png"><img src="docs/screenshots/segment.png" alt="Segment" width="330"></a><br><sub><em>Segment</em></sub></td></tr></table>
 
 **Fitness**
 - Training load of every activity from power, pace or heart rate.
@@ -133,6 +150,9 @@ export, FIT/GPX/TCX files) are there to bring in older history or a second devic
 - Older history from a Strava export, a folder or an upload; duplicates are skipped.
 - One-click backup and move to another device.
 - Light on resources: near-zero CPU when idle.
+- See when each source runs next and every file it brought in.
+
+<table><tr><td align="center" valign="top"><a href="docs/screenshots/imported.png"><img src="docs/screenshots/imported.png" alt="Settings › Imported" width="520"></a><br><sub><em>Settings › Imported</em></sub></td></tr></table>
 
 ## Installation
 
@@ -200,7 +220,8 @@ The same image runs on any machine with Docker (amd64 or arm64, e.g. a Raspberry
 
 1. **Settings › People** — add the people whose training you keep.
 2. **Settings › Data** — choose **Garmin Connect** (recommended) and paste each person's
-   personal API key. Old history from Strava goes in under *Other sources*.
+   personal API key. Old history from Strava goes in under *Other sources*; for Travels upload
+   your Google Maps Timeline there too (Google Maps card).
 3. Wait for the first import; progress is shown in **Settings › Imported**.
 4. **Settings › People** — check the heart rate and power thresholds; training load and
    zones depend on them.
@@ -223,6 +244,8 @@ You make a card in Trailbook and show it on any Home Assistant dashboard.
 | Activity detailed | The whole activity page, laid out as on a phone |
 | Records | The record tables you pick, of all time or a period |
 | Calendar | 1 to 6 weeks of your calendar, with next week and week summaries if you like |
+
+<table><tr><td align="center" valign="top"><a href="docs/screenshots/ha-card.png"><img src="docs/screenshots/ha-card.png" alt="Activity card on a dashboard" width="300"></a><br><sub><em>Activity card on a dashboard</em></sub></td></tr></table>
 
 1. Open **Home Assistant › Cards**, click **New card**, set it up with the live preview and
    click **Create card**.
@@ -348,18 +371,21 @@ internet for:
 
 - map tiles (OpenStreetMap, Humanitarian, OpenTopoMap, CyclOSM, Waymarked Trails) and
   elevation tiles for the relief (Terrain Tiles on AWS Open Data),
-- weather for an activity's time and place (Open-Meteo),
+- weather and air quality for the time and place of an activity or a travel day (Open-Meteo),
 - road surface along a route (OpenStreetMap Overpass),
 - Garmin Connect, when you connect an account,
 - intervals.icu, when you add its API key: planned workouts are sent there and, if you switch
   it on, virtual-ride files are fetched from it.
+
+The Google Maps Timeline file stays with your data; town names come from a list that ships
+with Trailbook ([GeoNames](https://www.geonames.org/), CC BY 4.0).
 
 An [AI assistant](#ai-assistant-mcp), when you connect one, sends what it reads to its
 provider.
 
 ## In development
 
-- 🚧 **Wellbeing › Training readiness and skin temperature** — not imported yet.
+- 🚧 **Health** — a tab to track lab and blood test results.
 - 🚧 **More sources** — further services under *Settings › Other sources*.
 - 🚧 **Home Assistant automations** — start an import from an automation.
 

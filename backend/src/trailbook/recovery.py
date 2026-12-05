@@ -208,8 +208,10 @@ def first_day(conn: sqlite3.Connection, person_id: str) -> str | None:
         """SELECT MIN(d) FROM (
                SELECT MIN(day) d FROM garmin_days WHERE person_id = ?
                UNION ALL
-               SELECT MIN(day) FROM garmin_sleep WHERE person_id = ?)""",
-        (person_id, person_id),
+               SELECT MIN(day) FROM garmin_sleep WHERE person_id = ?
+               UNION ALL
+               SELECT MIN(day) FROM garmin_web_data WHERE person_id = ? AND kind = 'sleep')""",
+        (person_id, person_id, person_id),
     ).fetchone()[0]
 
 

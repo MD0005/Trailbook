@@ -56,6 +56,8 @@ METRICS: dict[str, Metric] = {
         _m("sleep_rem_h", "h/night", "REM sleep", "estimate", digits=2),
         _m("sleep_awake_h", "h/night", "Time awake in the night", "estimate", digits=2),
         _m("sleep_awakenings", "count", "Awakenings", "estimate"),
+        _m("skin_temp_change_c", "C", "Skin temperature of the night against the usual",
+           "measured"),
         _m("bedtime_h", "h from midnight", "Time of falling asleep; -0.5 = 23:30", "measured",
            digits=2),
         _m("wake_up_h", "h from midnight", "Time of waking up; 7.5 = 07:30", "measured",
@@ -101,9 +103,7 @@ METRICS: dict[str, Metric] = {
 METRICS.update({k: Metric(k, *v[:2], v[2], v[3], v[4]) for k, v in garminext.METRICS.items()})
 
 # Asked for by name, not imported yet (docs/TODO.md).
-UNAVAILABLE = {
-    "skin_temperature": "not imported yet",
-}
+UNAVAILABLE: dict[str, str] = {}
 
 # metric -> path in Garmin Connect's daily summary; True = 0 means not measured
 GARMIN = {
@@ -144,6 +144,7 @@ NIGHT = {
     "sleep_hr": lambda n: n["hr"],
     "sleep_respiration": lambda n: n["resp"],
     "sleep_spo2": lambda n: n["spo2"],
+    "skin_temp_change_c": lambda n: n["skin"],
 }
 # metric -> (record of garmin_sleep, path in it)
 NIGHT_RECORDS = {
@@ -183,6 +184,21 @@ PERFORMANCE = {
 PERFORMANCE_MIN_S = 20 * 60
 
 
+def group_of(key: str) -> str:
+    """The data group (access.GROUPS) a metric belongs to."""
+    if key in NIGHTLY:
+        return "sleep"
+    training = (*ACTIVITY, *MODEL, *PERFORMANCE, "vo2max_run", "vo2max_ride")
+    if key in training or (key in garminext.METRICS and key not in garminext.RECOVERY):
+        return "activities"
+    return "fitness"
+
+
+def shared(ctx: Ctx, pid: str, keys) -> list[str]:
+    """The metrics among `keys` the person shares (for defaults and overviews)."""
+    return [k for k in keys if ctx.has(pid, group_of(k))]
+
+
 def one(key: str) -> Metric:
     """The metric of a name; raises for unknown and not yet imported ones."""
     if not split([key])[0]:
@@ -215,6 +231,8 @@ def load(
 ) -> dict[str, dict[str, tuple[float, str]]]:
     """{metric: {day: (value, source)}} for the days start ... end. `performance`: narrows the
     activities behind the performance metrics (hr_min, hr_max, training_type)."""
+    for k in keys:
+        ctx.need(pid, group_of(k))
     a, b = start.isoformat(), end.isoformat()
     c = ctx.conn
     out: dict[str, dict] = {k: {} for k in keys}

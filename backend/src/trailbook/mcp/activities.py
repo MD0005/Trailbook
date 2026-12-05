@@ -63,6 +63,7 @@ SORTS = {
         "limit": integer("Per page (default 20).", 1, 100),
         "cursor": CURSOR,
     },
+    group="activities",
 )
 def search_activities(ctx: Ctx, args: dict) -> dict:
     pid = person(ctx, args)["id"]
@@ -273,6 +274,7 @@ def effort_name(kind: str, key: float) -> dict:
         "max_points": integer("Stream rows (default 120).", 10, 1500),
     },
     required=("activity_id",),
+    group="activities",
 )
 def get_activity(ctx: Ctx, args: dict) -> dict:
     a = activity(ctx, args["activity_id"])
@@ -462,6 +464,7 @@ RECORD_METRICS = (
         "equipment_id": FILTERS["equipment_id"],
         "top_n": integer("Places per ranking (default 3, without metric 1).", 1, 50),
     },
+    group="activities",
 )
 def get_records(ctx: Ctx, args: dict) -> dict:
     pid = person(ctx, args)["id"]

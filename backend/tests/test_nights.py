@@ -83,7 +83,7 @@ def test_the_page_of_a_night(conn):
     assert page["curves"] == {
         # Body Battery reaches both ends of the night
         "hr": [[-1200, 60], [1800, 55]], "battery": [[-1800, 20], [-900, 20], [25200, 20]],
-        "hrv": [[0, 41]], "stages": [], "resp": [], "stress": [],
+        "hrv": [[0, 41]], "stages": [], "resp": [], "stress": [], "spo2": [],
     }  # fmt: skip
     assert page["hrv"] == {"night": 40, "week": 38, "status": "BALANCED", "low": 33,
                            "from": 35, "to": 45}  # fmt: skip
@@ -154,3 +154,22 @@ def test_the_night_in_detail_from_the_sign_in(conn):
     # local seconds from the midnight of the waking day; an unmeasured stretch is left out
     assert curves["stages"] == [[-1800, -1200, 1], [-1200, 600, 0]]
     assert curves["resp"] == [[0, 14.0]] and curves["stress"] == [[0, 25]]
+
+
+def _store_web(conn, day: str, item: dict) -> None:
+    garminweb._store(conn, "alice", day, "sleep", {"dailySleepDTO": item})
+
+
+def test_a_night_only_the_sign_in_has(conn):
+    conn.execute("INSERT INTO persons (id, label) VALUES ('alice', 'Alice')")
+    _store(conn, "2026-03-10", "sleep", _sleep("2026-03-10", 80))
+    _store_web(conn, "2026-03-10", _sleep("2026-03-10", 55))  # the API key's night wins
+    _store_web(conn, "2026-03-09", _sleep("2026-03-09", 70))
+    _store_web(conn, "2026-03-11", {"id": 1})  # no sleep window: no night
+    found = nights.nights(conn, "alice", "2026-03-01", "2026-03-31")
+    assert [(n["day"], n["score"]) for n in found] == [("2026-03-09", 70), ("2026-03-10", 80)]
+    assert nights.first_day(conn, "alice") == "2026-03-09"
+    page = nights.detail(conn, "alice", "2026-03-09")
+    assert page["score"] == 70 and page["prev"] is None and page["next"] == "2026-03-10"
+    assert nights.detail(conn, "alice", "2026-03-10")["next"] is None
+    assert nights.detail(conn, "alice", "2026-03-11") is None

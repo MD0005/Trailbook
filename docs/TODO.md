@@ -18,7 +18,7 @@ download. The MCP lists metrics not imported at all as unavailable (`mcp.metrics
       monitoring files; the unused fields of Garmin Connect's daily summary (Body Battery
       charged / drained, stress durations, hydration goal). Reference: `GARMIN-DATA.md`.
 - [ ] Sleep and HRV from FIT files, for installs without a Garmin Connect key.
-- [ ] Skin temperature (not imported; readiness, stress and night stages are, see SPEC §3a).
+- [ ] Skin temperature from FIT files (today only from the Garmin Connect sign-in).
 - [ ] Monitoring files: resting heart rate, heart rate and intensity minutes for installs
       without a Garmin Connect key (today only from the daily summary).
 - [ ] Name the source device per daily value (a change of watch visible per metric, not only
@@ -33,7 +33,6 @@ download. The MCP lists metrics not imported at all as unavailable (`mcp.metrics
 
 - [ ] Plan adherence: store a lasting link between a planned workout and the activity that did
       it (today matched by day, sport, time and distance; removed plans are not seen).
-- [ ] Access per data group (training, health, equipment, plan, files), not only per person.
 - [ ] Comparable activities: also match direction of the route; correct for weather and wind.
 - [ ] Elevation, weather and surface filters in `search_activities`.
 - [ ] Size of the tool list (about 7 000 tokens) on a free plan: shorten if conversations run

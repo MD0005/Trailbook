@@ -81,7 +81,7 @@ def routes(db_path: str, port: int | None = None) -> list[Route]:
             same = hmac.compare_digest(current.encode(), secret.encode())
             if not access.enabled(c) or not same:
                 raise ToolError("MCP is off or the token was replaced")
-            yield Ctx(c, access.persons(c), data_dir, secret, base)
+            yield Ctx(c, access.grants(c), data_dir, secret, base)
 
     def state() -> tuple[bool, str | None]:
         with closing(access.read_only(db_path)) as c:
@@ -171,7 +171,7 @@ def routes(db_path: str, port: int | None = None) -> list[Route]:
     def settings(c) -> dict:
         return {
             "enabled": access.enabled(c),
-            "persons": access.persons(c),
+            "persons": access.grants(c),
             "token": access.token(c),
             "addon": homeassistant.available(),
             "port": port,
@@ -195,8 +195,14 @@ def routes(db_path: str, port: int | None = None) -> list[Route]:
                     for r in c.execute("SELECT id FROM persons WHERE id != ?",
                                        (importer.UNASSIGNED,))
                 }  # fmt: skip
-                if not isinstance(chosen, list) or not all(p in known for p in chosen):
-                    raise HTTPException(400, "persons must be a list of person ids")
+                if not isinstance(chosen, dict) or not all(
+                    p in known
+                    and isinstance(groups, list)
+                    and all(g in access.GROUPS for g in groups)
+                    for p, groups in chosen.items()
+                ):
+                    wanted = ", ".join(access.GROUPS)
+                    raise HTTPException(400, f"persons: {{person id: [{wanted}]}}")
             access.save(c, on, chosen)
             return JSONResponse(settings(c))
 

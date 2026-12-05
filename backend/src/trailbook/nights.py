@@ -1,10 +1,12 @@
 """Wellbeing › Sleep: the nights of one person as Garmin Connect gave them (garmin_sleep, see
-garminsleep). A night belongs to the day of waking up. Clock times are the watch's local time,
-as seconds from the midnight that starts that day (negative: the evening before)."""
+garminsleep; where that has none, the summary of the optional sign-in). A night belongs to the
+day of waking up. Clock times are the watch's local time, as seconds from the midnight that
+starts that day (negative: the evening before)."""
 
 from __future__ import annotations
 
 import sqlite3
+from bisect import bisect_right
 from datetime import UTC, date, datetime, timedelta
 
 from . import garminsleep, garminweb
@@ -88,14 +90,36 @@ def night(day: str, item: dict) -> dict | None:
 
 
 def records(conn: sqlite3.Connection, person_id: str, kind: str, start: str, end: str):
-    """(day, Garmin's answer) of one kind (garminsleep.KINDS), days start … end, oldest first."""
+    """(day, Garmin's answer) of one kind (garminsleep.KINDS), days start … end, oldest first.
+    A day whose sleep the API key has no night for is taken from the Garmin Connect sign-in."""
     rows = conn.execute(
         """SELECT day, data FROM garmin_sleep
            WHERE person_id = ? AND kind = ? AND day BETWEEN ? AND ? ORDER BY day""",
         (person_id, kind, start, end),
     )
-    for day, blob in rows:
-        yield day, garminsleep.decode(blob)
+    if kind != "sleep":
+        for day, blob in rows:
+            yield day, garminsleep.decode(blob)
+        return
+    found = {day: garminsleep.decode(blob) for day, blob in rows}
+    web = conn.execute(
+        """SELECT day FROM garmin_web_data
+           WHERE person_id = ? AND kind = 'sleep' AND day BETWEEN ? AND ?""",
+        (person_id, start, end),
+    ).fetchall()
+    for (day,) in web:
+        if day not in found or night(day, found[day]) is None:
+            if item := _web_summary(conn, person_id, day):
+                found[day] = item
+    yield from sorted(found.items())
+
+
+def _web_summary(conn: sqlite3.Connection, person_id: str, day: str) -> dict | None:
+    """The night's summary as the sign-in has it (the same fields as the API key's), or None
+    when it holds no night."""
+    answer = garminweb.record(conn, person_id, "sleep", day) or {}
+    item = answer.get("dailySleepDTO") or {}
+    return item if night(day, item) else None
 
 
 def _rows(conn: sqlite3.Connection, person_id: str, start: str, end: str):
@@ -106,14 +130,34 @@ def _rows(conn: sqlite3.Connection, person_id: str, start: str, end: str):
 
 
 def nights(conn: sqlite3.Connection, person_id: str, start: str, end: str) -> list[dict]:
-    """The nights of the days start … end, oldest first."""
-    return [n for n, _ in _rows(conn, person_id, start, end)]
+    """The nights of the days start … end, oldest first, each with `skin`: how far the skin
+    temperature was from the person's own usual, °C (the optional sign-in only; else None)."""
+    skin = {
+        day: answer.get("avgSkinTempDeviationC")
+        for day, answer in garminweb.records(conn, person_id, "sleep", start, end)
+    }
+    out = []
+    for n, _ in _rows(conn, person_id, start, end):
+        v = skin.get(n["day"])
+        n["skin"] = v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+        out.append(n)
+    return out
+
+
+def _next_night(conn, person_id: str, op: str, day: str, order: str) -> str | None:
+    """The first day `op` (< or >) `day`, in `order`, that has a night from either source."""
+    days = conn.execute(
+        f"""SELECT day FROM garmin_sleep WHERE person_id = ? AND kind = 'sleep' AND day {op} ?
+            UNION SELECT day FROM garmin_web_data
+            WHERE person_id = ? AND kind = 'sleep' AND day {op} ?
+            ORDER BY day {order}""",  # noqa: S608 (fixed words)
+        (person_id, day, person_id, day),
+    )
+    return next((d for (d,) in days if night(d, _record(conn, person_id, d, "sleep"))), None)
 
 
 def first_day(conn: sqlite3.Connection, person_id: str) -> str | None:
-    return conn.execute(
-        "SELECT MIN(day) FROM garmin_sleep WHERE person_id = ? AND kind = 'sleep'", (person_id,)
-    ).fetchone()[0]
+    return _next_night(conn, person_id, ">", "", "ASC")
 
 
 def _record(conn, person_id: str, day: str, kind: str) -> dict:
@@ -121,7 +165,10 @@ def _record(conn, person_id: str, day: str, kind: str) -> dict:
         "SELECT data FROM garmin_sleep WHERE person_id = ? AND day = ? AND kind = ?",
         (person_id, day, kind),
     ).fetchone()
-    return garminsleep.decode(row[0]) if row else {}
+    item = garminsleep.decode(row[0]) if row else {}
+    if kind == "sleep" and night(day, item) is None:
+        return _web_summary(conn, person_id, day) or item
+    return item
 
 
 def _window(points, start_ms: float, end_ms: float, offset_ms: float) -> list[list]:
@@ -173,8 +220,8 @@ class _Curves:
 
 def _web_curves(web: dict, day: str) -> dict:
     """What the optional Garmin sign-in knows of a night, in the night's local seconds: `stages`
-    [[from, to, level]] (0 deep, 1 light, 2 REM, 3 awake), `resp` [[time, breaths a minute]]
-    and `stress` [[time, level]]. Only what it has."""
+    [[from, to, level]] (0 deep, 1 light, 2 REM, 3 awake), `resp` [[time, breaths a minute]],
+    `stress` [[time, level]] and `spo2` [[time, %]] a minute. Only what it has."""
     dto = web.get("dailySleepDTO") or {}
     try:
         offset = dto["sleepStartTimestampLocal"] - dto["sleepStartTimestampGMT"]
@@ -208,6 +255,11 @@ def _web_curves(web: dict, day: str) -> dict:
             "wellnessEpochRespirationDataDTOList", "startTimeGMT", "respirationValue", 1
         ),
         "stress": series("sleepStress", "startGMT", "value", 0),
+        "spo2": [
+            [local(_utc_ms(p["epochTimestamp"])), p["spo2Reading"]]
+            for p in web.get("wellnessEpochSPO2DataDTOList") or []
+            if p.get("epochTimestamp") and (_num(p.get("spo2Reading")) or 0) > 0
+        ],
     }
     return {k: v for k, v in found.items() if v}
 
@@ -221,6 +273,45 @@ def _utc_ms(text: str) -> float:
     return datetime.fromisoformat(text).replace(tzinfo=UTC).timestamp() * 1000
 
 
+def _body(answer: dict) -> dict:
+    """What only the sign-in has of a night's body: `skin` (°C from the person's usual) and
+    `restless`, the restless moments as [share of the night (0 … 1), how much movement in that
+    minute (Garmin's activity level, None unknown)]; None where not there."""
+    skin = answer.get("avgSkinTempDeviationC")
+    dto = answer.get("dailySleepDTO") or {}
+    start, end = dto.get("sleepStartTimestampGMT"), dto.get("sleepEndTimestampGMT")
+    moments = answer.get("sleepRestlessMoments")
+    restless = None
+    if (
+        isinstance(moments, list)
+        and isinstance(start, int)
+        and isinstance(end, int)
+        and end > start
+    ):
+        moved = [
+            (_utc_ms(x["startGMT"]), x.get("activityLevel"))
+            for x in answer.get("sleepMovement") or []
+            if x.get("startGMT")
+        ]
+        times = [t for t, _ in moved]
+
+        def level(ms: int) -> float | None:
+            i = bisect_right(times, ms) - 1
+            if i < 0 or ms - times[i] >= 60_000 or _num(moved[i][1]) is None:
+                return None
+            return round(moved[i][1], 2)
+
+        restless = sorted(
+            [round((m["startGMT"] - start) / (end - start), 3), level(m["startGMT"])]
+            for m in moments
+            if isinstance(m, dict)
+            and isinstance(m.get("startGMT"), int)
+            and start <= m["startGMT"] <= end
+        )
+    ok = isinstance(skin, (int, float)) and not isinstance(skin, bool)
+    return {"skin": skin if ok else None, "restless": restless}
+
+
 def detail(
     conn: sqlite3.Connection, person_id: str, day: str, neighbours: int = AROUND
 ) -> dict | None:
@@ -232,7 +323,15 @@ def detail(
     if head is None:
         return None
     span = _span(item)
-    curves = {"hr": [], "hrv": [], "battery": [], "stages": [], "resp": [], "stress": []}
+    curves = {
+        "hr": [],
+        "hrv": [],
+        "battery": [],
+        "stages": [],
+        "resp": [],
+        "stress": [],
+        "spo2": [],
+    }
     zero = _midnight_ms(day)
     kept = _Curves(conn, person_id)
     if span:
@@ -268,6 +367,16 @@ def detail(
         "day", "start", "end", "score", "parts", "sleep", "stress", "hr", "resp", "resp_low",
         "resp_high", "spo2", "spo2_low", "spo2_high",
     )  # fmt: skip
+    far = timedelta(days=neighbours * 2)
+    bodies = {
+        d: _body(answer)
+        for d, answer in garminweb.records(
+            conn, person_id, "sleep",
+            (date.fromisoformat(day) - far).isoformat(),
+            (date.fromisoformat(day) + far).isoformat(),
+        )
+    }  # fmt: skip
+    none = {"skin": None, "restless": None}
     others = []
     for other, summary_of in [*before, *after]:
         window = _span(summary_of)
@@ -277,11 +386,12 @@ def detail(
         ]  # fmt: skip
         others.append({
             **{k: other[k] for k in keys},
+            **bodies.get(other["day"], none),
             "hr_low": min(heart, default=None), "hr_high": max(heart, default=None),
         })  # fmt: skip
-    side = "SELECT {}(day) FROM garmin_sleep WHERE person_id = ? AND kind = 'sleep' AND day {} ?"
     return {
         **head,
+        **bodies.get(day, none),
         "curves": curves,
         "resting": resting or _num(own.get("restingHeartRate")),
         "hrv": {
@@ -297,6 +407,6 @@ def detail(
             "gained": _num(own.get("bodyBatteryDuringSleep")),
         },
         "around": others,
-        "prev": conn.execute(side.format("MAX", "<"), (person_id, day)).fetchone()[0],
-        "next": conn.execute(side.format("MIN", ">"), (person_id, day)).fetchone()[0],
+        "prev": _next_night(conn, person_id, "<", day, "DESC"),
+        "next": _next_night(conn, person_id, ">", day, "ASC"),
     }

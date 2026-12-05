@@ -181,6 +181,8 @@ svg.track { width: 100%; max-width: 480px; height: 320px; background: var(--surf
             border-radius: 10px; }
 .back { display: inline-block; margin-bottom: 12px; }
 .back .back-box { display: none; }
+.back .back-text { display: inline-flex; align-items: center; gap: 4px; }
+.back .back-text svg { width: 14px; height: 14px; flex: none; }
 /* Wide screens: a square button in the left margin, sticky with the page header and framed like it */
 @media (min-width: 1740px) {
   .back { position: sticky; top: calc(var(--header-h, 52px) + 12px); z-index: 6; display: block; height: 0; margin: 0; }
@@ -250,6 +252,17 @@ svg.tile-track { width: 100%; height: 100%; }
 :root[data-theme="dark"] .relief-tiles { opacity: .55; }
 
 .thumb-badges { flex-wrap: wrap; }
+/* Settings › Activity thumbnails: the choices, and right of them a sample in each theme */
+.thumb-split { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: flex-start; }
+.thumb-split > .appearance-grid { width: 480px; max-width: 100%; flex: none; }
+.thumb-samples { display: flex; flex-wrap: wrap; gap: 12px; }
+.thumb-samples figure { margin: 0; width: 314px; max-width: 100%; padding: 6px; border: 1px solid var(--line); border-radius: 12px; }
+.thumb-samples figcaption { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.thumb-samples .tile-map { height: 120px; }
+.thumb-samples [data-sample="light"] { --map-halo: #ffffff; }
+.thumb-samples [data-sample="light"] .tile-map { background: #efefec; }
+.thumb-samples [data-sample="dark"] { --map-halo: #12151b; }
+.thumb-samples [data-sample="dark"] .tile-map { background: #0f1115; }
 
 /* Settings tabs */
 .tabs { display: flex; gap: 4px; margin-bottom: 16px; padding: 4px; border-radius: 12px;
@@ -450,8 +463,10 @@ tr.filters-row input, tr.filters-row select { background: var(--surface); }
 :root[data-theme="dark"] tr.filters-row input, :root[data-theme="dark"] tr.filters-row select { background: var(--surface-2); }
 
 /* ---- Option panels: one column, label + control rows ---- */
-.opt-panel { min-width: 320px; }
-.opt-row { display: grid; grid-template-columns: 96px 1fr; gap: 10px; align-items: center; padding: 5px 0; }
+/* One width of the label column in every panel and card */
+:root { --label-col: 116px; }
+.opt-panel { min-width: 360px; }
+.opt-row { display: grid; grid-template-columns: var(--label-col) minmax(0, 1fr); gap: 10px; align-items: center; padding: 5px 0; }
 .opt-label { font-size: 12px; color: var(--muted); }
 .opt-hint { display: block; font-size: 10.5px; line-height: 1.3; opacity: .85; margin-top: 2px; }
 .opt-control select { width: 100%; }
@@ -493,6 +508,7 @@ tr.filters-row input, tr.filters-row select { background: var(--surface); }
 /* Settings › MCP: switches next to the name, copy button right at the value */
 .mcp-inline { display: inline-flex; vertical-align: middle; margin-left: 6px; }
 .mcp-below { margin-top: 6px; }
+.mcp-steps { margin-top: 16px; }
 .gen-card > [data-sec] { margin-top: 18px; }
 .plain-text { font-size: 13px; line-height: 1.6; }
 /* a person with something switched on or configured: accent tint */
@@ -501,7 +517,7 @@ tr.filters-row input, tr.filters-row select { background: var(--surface); }
 .garmin-people.half .garmin-form:not(.one) { grid-template-columns: minmax(0, 1fr) 150px; }
 .garmin-people.half .garmin-form:not(.one) .garmin-actions { grid-column: 1 / -1; }
 .gen-card > .garmin-people.half { width: 50%; min-width: 380px; max-width: calc(100% - 18px); }
-.mcp-person { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-right: 16px; }
+.mcp-person { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding-right: 16px; }
 .mcp-person .garmin-who { min-width: 180px; }
 .ha-copy.fit { display: flex; align-items: center; gap: 4px; width: 50%; min-width: 380px; max-width: calc(100% - 18px); }
 .ha-copy.fit .ha-yaml { padding-right: 12px; min-width: 0; flex: 1; }
@@ -563,7 +579,7 @@ header .brand .logo { width: 24px; height: 24px; color: var(--accent); }
 .badge-panel select,
 .badge-panel input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]) {
   height: 28px; padding: 0 8px; font-size: 12px; }
-.opt-row { grid-template-columns: 68px 1fr; gap: 8px; }
+.opt-row { gap: 8px; }
 
 /* Main switch: the selected option in the accent colour, no grey well */
 .switch { background: transparent; border: 1px solid var(--line); }
@@ -680,6 +696,14 @@ tr.filters-row .tpick { min-width: 150px; }
 /* ---- Garmin Connect accounts ---- */
 .steps { margin: 8px 0 12px; padding-left: 20px; font-size: 13px; line-height: 1.6; }
 .garmin-people { display: grid; gap: 12px; margin-top: 14px; }
+/* Settings › Imported: one tile per automatic process, side by side */
+.job-cols { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 8px; }
+.job { flex: 0 1 300px; min-width: 240px; display: flex; flex-direction: column; gap: 6px; padding: 12px 14px;
+       border: 1px solid var(--line); border-radius: 10px; font-size: 13px; }
+.job-title { font-weight: 600; }
+.job-note { overflow-wrap: anywhere; }
+.job-bar { height: 6px; }
+.job-bar i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
 .garmin-person { padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
 .garmin-head .day-parts { flex-basis: 100%; margin-left: 0; } /* the content icons on a row of their own */
 .garmin-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
@@ -1088,6 +1112,13 @@ a.head-date:hover { color: var(--accent); text-decoration: none; }
             border-radius: 50%; background: var(--surface); border: 3px solid var(--accent);
             box-shadow: 0 1px 4px rgba(0,0,0,.25); }
 .tf-thumb:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent); }
+/* a phone: the periods and years in rows of four, each text inside its chip */
+@media (max-width: 600px) {
+  .tf { min-width: 0; width: calc(100vw - 48px); }
+  .tf .tf-last, .tf .tf-years { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .tf .chip { padding: 0 4px; white-space: nowrap; justify-content: center; }
+}
+.goto-panel .badge { white-space: nowrap; }
 .tf-values { display: flex; justify-content: space-between; margin: 0 0 12px; font-size: 12px;
              color: var(--muted); font-variant-numeric: tabular-nums; }
 /* first row: All time and the periods up to today (one choice); under it the years (several) */
@@ -1221,6 +1252,18 @@ tr.th-row > td { padding: 4px 8px 16px; }
 .aq-row u::after { content: ""; position: absolute; left: 66.67%; top: 0; bottom: 0; border-left: 1px dashed var(--surface); }
 .aq-row b { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
 .aq-foot { margin-top: 3px; }
+/* Weather help tooltip: like the air quality one, a block per part with a scale of its own */
+.wh-tip { width: 252px; white-space: normal; }
+.wh-part { margin-top: 7px; }
+.wh-part .aq-head { margin: 0; }
+.wh-part .aq-head b { font-variant-numeric: tabular-nums; }
+.wh-part small { display: block; opacity: .65; font-size: 10.5px; line-height: 1.3; }
+.wh-part u { position: relative; display: block; height: 7px; margin: 4px 0 2px; text-decoration: none; border-radius: 4px; background: color-mix(in srgb, var(--surface) 22%, transparent); }
+.wh-part u i { position: absolute; top: 0; bottom: 0; border-radius: 4px; background: color-mix(in srgb, #639922 65%, transparent); }
+.wh-part u em { position: absolute; top: -2px; width: 11px; height: 11px; margin-left: -5.5px; box-sizing: border-box; border-radius: 50%; background: #b4b2a9; border: 2px solid var(--surface); }
+.wh-part u em.pos { background: #639922; }
+.wh-part u em.neg { background: #e24b4a; }
+.wh-ends { display: flex; justify-content: space-between; opacity: .5; font-size: 9.5px; line-height: 1.2; }
 .route-legend { position: relative; padding: 6px 10px 5px; min-width: 150px;
                 background: color-mix(in srgb, var(--surface) 62%, transparent); backdrop-filter: blur(3px); border-radius: 8px; box-shadow: var(--shadow);
                 font-size: 11px; }
@@ -1930,7 +1973,7 @@ svg.tile-chart { width: 100%; height: 100%; display: block; }
 .wo-tool-ico svg { width: 30px; height: 22px; display: block; }
 .wo-tool-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wo-tool-note { flex: none; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.wo-field { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 10px; align-items: start; margin-bottom: 12px; }
+.wo-field { display: grid; grid-template-columns: var(--label-col) minmax(0, 1fr); gap: 10px; align-items: start; margin-bottom: 12px; }
 .wo-field > .opt-label { line-height: 28px; }
 .wo-control { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
 .wo-settings input[type=text], .wo-settings input[type=number] { height: 28px; padding: 0 8px; font-size: 12px; border-radius: 6px; }
@@ -2060,6 +2103,12 @@ svg.tile-chart { width: 100%; height: 100%; display: block; }
 .curve-row > .curve-frame { flex: 1; min-width: 0; grid-template-rows: minmax(0, 1fr) auto; }
 .curve-tags { width: var(--curve-tags-w, 150px); flex: none; }
 .curve-tag-dash .chart-ribbon { box-shadow: none; }
+/* one column: the curve takes the whole width, the pills go under it, like the other charts */
+@media (max-width: 900px) {
+  .rec-curve-tile .curve-box > .curve-row { position: static; flex-direction: column; }
+  .rec-curve-tile .curve-row > .curve-frame { flex: none; height: 220px; }
+  .rec-curve-tile .curve-tags { width: auto; justify-content: center; }
+}
 .chart-plot.clickable { cursor: pointer; }
 /* Calendar: hovering an activity shows its values in the middle of its bar chart, on the soft pill of the chart values */
 .cal-act-chart { position: relative; }
@@ -2195,6 +2244,9 @@ svg.tile-chart { width: 100%; height: 100%; display: block; }
 .rec-efforts .effort.hot { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .tl-card { min-width: 0; }
 .tl-card .card-head, .tl-tiles .card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.tl-card .chart-title, .tl-tiles .chart-title { font-family: Roboto, system-ui, sans-serif; } /* as Compare years */
+/* controls in a head do not push its title lower than in the card beside it */
+.tl-card .card-head > :not(h3, .spacer), .tl-tiles .card-head > :not(h3, .spacer) { margin-block: -5px; }
 .tl-chart { min-width: 0; }
 .tl-svg { display: block; max-width: 100%; font-family: Roboto, system-ui, sans-serif; overflow: visible; }
 .tl-frame { fill: none; stroke: var(--chart-frame, var(--line)); stroke-width: 1; pointer-events: none; }
@@ -2541,7 +2593,7 @@ tr.gear-retired td:not(:last-child), .gear-ylab.gear-retired, .gear-row.gear-ret
 /* Gear › Options: rows as in every Options panel; lists to pick several from, names with a
    button */
 .gear-panel { min-width: 340px; max-width: min(440px, 90vw); max-height: 62vh; overflow-y: auto; }
-.gear-panel .opt-row { grid-template-columns: 96px minmax(0, 1fr); align-items: start; }
+.gear-panel .opt-row { align-items: start; }
 .gear-panel .opt-row + .opt-row, .gear-panel [data-gear-join] > .opt-row { border-top: 1px solid var(--line); padding-top: 9px; margin-top: 4px; }
 .gear-panel .opt-label { padding-top: 4px; }
 .gear-panel .checks-col { gap: 2px; }
@@ -2626,7 +2678,7 @@ table.data th.center, table.data td.center { text-align: center; }
 .rc-hint { margin-left: auto; }
 .night-tiles { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; font-family: Roboto, system-ui, sans-serif; }
 .night-tiles > .card, .night-row > .card { margin: 0; padding: 12px 14px; display: flex; flex-direction: column; min-width: 0; }
-.night-tiles > .card { grid-column: span var(--span, 4); grid-row: span var(--rows, 1); } /* slArrange */
+.night-tiles > .card { grid-column: span var(--span, 4); } /* slArrange */
 .night-tile h3 { margin: 0 0 2px; }
 .night-tiles > .card { transition: box-shadow .15s; }
 .night-middle { flex: 1; display: flex; flex-direction: column; justify-content: center; min-height: 0; }
@@ -2638,10 +2690,6 @@ table.data th.center, table.data td.center { text-align: center; }
 .night-cloud { flex: 1; position: relative; min-height: 238px; }
 .night-plot { flex: 1; position: relative; min-height: 172px; margin-top: 2px; }
 /* the respiration card with the night's breathing: two tiles wide, the two charts side by side */
-.night-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; flex: 1; }
-.night-col { display: flex; flex-direction: column; min-width: 0; }
-@media (max-width: 700px) { .night-pair { grid-template-columns: minmax(0, 1fr); } }
-.night-disruption-line { margin-top: 4px; font-size: 11.5px; color: var(--muted); text-align: center; }
 .night-cloud svg, .night-plot svg { position: absolute; inset: 0; }
 .night-faint { fill: var(--muted); opacity: .4; font-size: 10.5px; pointer-events: none; }
 .night-duration { display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; gap: 6px; }
@@ -2667,9 +2715,9 @@ table.data th.center, table.data td.center { text-align: center; }
 .night-history a.night-lit i { background: var(--fg) !important; opacity: 1; }
 .night-point.night-lit:not(.now) line { stroke: var(--fg); stroke-width: 2; opacity: 1; }
 .night-point.night-lit:not(.now) circle { fill: var(--fg); opacity: 1; r: 4.5px; }
-.night-stages { flex: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; font-variant-numeric: tabular-nums; }
+.night-stages { flex: 1; container-type: inline-size; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; font-variant-numeric: tabular-nums; }
 .night-stage { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px 2px 6px; border-radius: 10px; text-align: center; transition: opacity .15s, background-color .15s; }
-.night-stage > b { font-size: 20px; line-height: 1.15; }
+.night-stage > b { font-size: min(20px, 5cqw); line-height: 1.15; white-space: nowrap; }
 .night-stage > span { font-size: 12.5px; font-weight: 600; }
 .night-below { display: flex; flex-direction: column; align-items: center; height: 28px; }
 .night-below small { font-size: 11px; color: var(--muted); }
@@ -2694,6 +2742,12 @@ table.data th.center, table.data td.center { text-align: center; }
 .night-ray[data-part]:hover { filter: brightness(1.12); stroke-width: 11; cursor: default; }
 .night-usual { fill: color-mix(in srgb, var(--accent) 12%, transparent); }
 .night-corner { fill: var(--muted); opacity: .55; font-size: 10.5px; pointer-events: none; }
+.night-warm { cursor: pointer; }
+.night-warm .slot { fill: transparent; }
+.night-warm .column { opacity: .3; }
+.night-warm:hover .column, .night-warm.night-lit .column, .night-warm.now .column { opacity: 1; }
+.night-warm text { fill: var(--fg); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.night-warm text.day { font-size: 11px; }
 .night-dot { cursor: pointer; opacity: .65; }
 .night-dot:hover { opacity: 1; }
 .night-dot.before { fill: var(--muted); }
@@ -2734,13 +2788,24 @@ table.data th.center, table.data td.center { text-align: center; }
 .night-arc { fill: none; stroke-width: 15; }
 .night-ideal { fill: none; stroke: #2e9e6b; stroke-width: 4; stroke-linecap: round; }
 .night-gauge-value { font-size: 36px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.night-range-head { padding-top: 5px; text-align: center; font-size: 12px; color: var(--muted); }
+.night-range-head { padding-top: 14px; text-align: center; font-size: 12px; color: var(--muted); }
 .night-range-head b { font-size: 30px; line-height: 1; font-variant-numeric: tabular-nums; }
 .night-range-head small { display: block; line-height: 14px; font-variant-numeric: tabular-nums; }
 .night-disruption { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; font-size: 11.5px; color: var(--muted); text-align: center; }
 .night-disruption > span:last-child { display: flex; gap: 3px; }
 .night-disruption i { flex: 1; height: 7px; border-radius: 4px; background: var(--c); opacity: .2; }
 .night-disruption i.on { opacity: 1; }
+.night-moves { display: grid; grid-template-columns: 40px minmax(0, 1fr) 22px; align-items: center; gap: 6px; padding: 1.5px 0; color: var(--muted); font-size: 10.5px; }
+.night-moves:hover { text-decoration: none; }
+.night-moves span { position: relative; height: 15px; border-radius: 4px; background: var(--surface-2); }
+.night-moves i { position: absolute; top: 50%; width: 3px; height: 11px; margin: -5.5px 0 0 -1.5px; border-radius: 1.5px; }
+.night-moves i.light { background: #a3adbb; }
+.night-moves i.medium { background: #f08c00; }
+.night-moves i.strong { background: #d6336c; }
+.night-moves b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.night-moves.now { color: var(--fg); font-weight: 700; }
+.night-moves.now span, .night-moves.night-lit span { background: color-mix(in srgb, #7cc08a 32%, var(--surface)); }
+.night-moves.now span { height: 19px; }
 .night-gauge { position: relative; height: 10px; border-radius: 5px; background: var(--surface-2); margin: 12px 7px 0; }
 .night-gauge u { position: absolute; top: 50%; width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%; border: 4px solid; background: var(--surface); transform: translate(-50%, -50%); box-shadow: 0 1px 4px rgba(0,0,0,.22); }
 .night-ends { display: flex; justify-content: space-between; margin-top: 8px; color: var(--muted); }
@@ -2748,7 +2813,6 @@ table.data th.center, table.data td.center { text-align: center; }
 .night-rows { gap: 12px; }
 .night-row { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 12px; align-items: stretch; font-family: Roboto, system-ui, sans-serif; }
 .night-row.wide { grid-template-columns: minmax(0, 1fr); }
-.night-row.cards { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); } /* cards whose chart has no curve: side by side */
 .night-chart { min-width: 0; display: flex; flex-direction: column; }
 .night-chart > .card { flex: 1; margin: 0; }
 /* the title of a card level with the title of its chart */
@@ -2773,7 +2837,7 @@ div.card.night-chart { margin: 0; justify-content: center; }
 .night-tile.battery[data-on="before"] .night-cell i.was, .night-tile.battery[data-on="gain"] .night-cell i.gain { filter: saturate(1.4) brightness(1.08); box-shadow: 0 0 12px var(--m-battery); z-index: 1; }
 .night-tile.battery[data-on="wake"] .night-cell u { opacity: .9; }
 @media (max-width: 1200px) {
-  .night-tiles > .card { grid-column: span var(--mid, 24); grid-row: auto; }
+  .night-tiles > .card { grid-column: span var(--mid, 24); }
 }
 @media (max-width: 700px) {
   .night-tiles > .card { grid-column: span 24; }
@@ -2789,23 +2853,29 @@ div.card.night-chart { margin: 0; justify-content: center; }
 .eq-sources svg { width: 12px; height: 12px; }
 .icu-files { margin-top: 12px; } /* the downloads under the Check badge */
 td.content-cell:has(.day-parts) { white-space: nowrap; } /* name and its content icons on one line */
-table.data.storage td.rec-new { color: #15803d; padding-left: 0; }
-:root[data-theme="dark"] table.data.storage td.rec-new { color: #4ade80; }
+.storage .rec-new { color: #15803d; background: color-mix(in srgb, currentColor 13%, transparent); border-radius: 999px; padding: 0 5px;
+  font-size: 9px; margin-right: 6px; cursor: default; }
+:root[data-theme="dark"] .storage .rec-new { color: #4ade80; }
 
 /* ---- Travels (travel.js) ---- */
 .tr-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex: none; margin-right: 5px; }
 .tr-ico { display: inline-flex; line-height: 0; flex: none; margin-right: 5px; }
 .tr-ico .tb-activity-icon { color: inherit; }
-.tr-key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin-top: 8px; }
-.tr-key > span { display: inline-flex; align-items: center; }
-.tr-center { justify-content: center; }
+/* the ways on a map: a small bar top left, as the activity map's weather */
+.tr-maplegend { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px 5px; border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 78%, transparent); backdrop-filter: blur(3px); box-shadow: var(--shadow); }
+.tr-maplegend[hidden] { display: none; }
+.tr-maplegend > span { display: inline-flex; padding: 2px 3px; border-radius: 5px; cursor: default; }
+.tr-maplegend > span:hover, .tr-maplegend > span.tr-lit { background: var(--surface-2); }
+.tr-maplegend .tr-ico { margin: 0; }
+.tr-on-mode .tr-maplegend > span:not(.tr-lit) { opacity: .35; }
 .tr-band { stroke: var(--surface); stroke-width: 1.5; }
 .tr-hit { fill: transparent; }
 .tr-hit:hover { fill: color-mix(in srgb, var(--fg) 8%, transparent); }
 .tr-svg.marking .tr-col:not(.mark), .tr-svg.only-mode [data-part]:not(.on) { opacity: .18; }
 .tr-col { cursor: pointer; }
 .tr-sub { font-size: 9px; fill: var(--muted); }
-.map.tr-map { height: 520px; }
+.map.tr-map { height: 520px; margin-bottom: 0; } /* as far from the card's bottom as from its sides */
 .tr-days tbody tr { cursor: pointer; }
 .tr-ways { display: inline-flex; gap: 2px; }
 .tr-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 12px; margin-bottom: 12px; font-family: Roboto, system-ui, sans-serif; }
@@ -2856,11 +2926,13 @@ table.data.storage td.rec-new { color: #15803d; padding-left: 0; }
 .tr-marking .tl-slice:not(.on) { opacity: .2; }
 .tr-marking .tl-slice.on { opacity: 1; }
 .tl-pie-total.word { font-size: 17px; }
+.tr-seg.move, .tr-strip-icons > [data-pickway] { cursor: pointer; }
+.tr-pop.tr-waymenu { width: 220px; }
+.tr-pop.tr-waymenu > div { max-height: min(420px, 60vh); }
 .tr-pop header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .tr-on-mode .tr-seg:not(.tr-lit), .tr-on-visit .tr-seg:not(.tr-lit), .tr-on-mode .tl-slice:not(.tr-lit), .tr-on-mode .tr-waytiles > .card:not(.tr-lit) { opacity: .25; }
 .tr-on-visit .tr-seg.tr-lit { background: var(--accent); }
 .tr-timeline > div.tr-lit { background: var(--surface-2); }
-.tr-key > span.tr-lit { color: var(--fg); font-weight: 600; }
 .tr-wx { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; text-align: center; }
 .tr-wx > div { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; }
 .tr-wx > div > svg { width: 40px; height: 40px; }
@@ -2886,3 +2958,9 @@ table.data.storage td.rec-new { color: #15803d; padding-left: 0; }
   .tr-row1.tr-top, .tr-waytiles { grid-template-columns: minmax(0, 1fr); }
   .tr-top > .card, .tr-waytiles > .card, .tr-mid > .card { height: auto; }
 }
+
+/* First run: the empty Activities page and the steps on top of Settings */
+.guide-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 12px; }
+.card.guide { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.guide-steps { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: var(--muted); }
+.guide-steps .now { color: var(--accent); font-weight: 600; }

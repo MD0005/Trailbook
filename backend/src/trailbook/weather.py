@@ -411,6 +411,33 @@ def travel_air(conn: sqlite3.Connection, person_id: str, day: str) -> list[dict]
     return values
 
 
+def remaining(conn: sqlite3.Connection) -> dict[str, int]:
+    """How much the background run still has to get, per kind."""
+
+    def one(sql: str, *args) -> int:
+        return conn.execute(sql, args).fetchone()[0]
+
+    def days(table: str) -> int:
+        return one(
+            f"""SELECT COUNT(*) FROM (SELECT DISTINCT t.person_id, t.day FROM travel_segments t
+               WHERE t.day < date('now', '-12 hours') AND NOT EXISTS (SELECT 1 FROM {table} w
+               WHERE w.person_id = t.person_id AND w.day = t.day))"""
+        )
+
+    return {
+        "activity weather": one(
+            f"""SELECT COUNT(*) FROM activities WHERE {OUTDOORS} AND (weather IS NULL
+               OR json_extract(weather, '$.version') IS NOT ?)""",
+            WEATHER_VERSION,
+        ),
+        "activity air quality": one(
+            f"SELECT COUNT(*) FROM activities WHERE {OUTDOORS} AND air IS NULL"
+        ),
+        "travel day weather": days("travel_weather"),
+        "travel day air quality": days("travel_air"),
+    }
+
+
 def next_job(conn: sqlite3.Connection):
     """(name, fetch(conn), give_up(conn)) of what the background run should get next, or None:
     activities before travel days, the weather before the air quality."""

@@ -165,6 +165,7 @@ def _reject(r, v: dict, criteria: dict) -> str | None:
         "criteria": CRITERIA,
     },
     required=("a", "b"),
+    group="activities",
 )
 def compare_activity_sets(ctx: Ctx, args: dict) -> dict:
     pid = person(ctx, args)["id"]
@@ -438,6 +439,7 @@ def evaluate_goals(ctx: Ctx, args: dict) -> dict:
 
 def _sport_days(ctx: Ctx, pid: str, goal: dict, start: date, end: date) -> dict:
     """Training totals per day of some sports, zero on days without one."""
+    ctx.need(pid, "activities")
     m = goal["metric"]
     if m not in metrics.ACTIVITY:
         raise ToolError(f"goals: sport applies to training metrics only, not {m}")
@@ -615,6 +617,7 @@ def _event_days(ctx: Ctx, pid: str, event: dict, start: date, end: date) -> dict
             d: [] for d, v in data.items()
             if (v[0] >= event["value"] if above else v[0] <= event["value"])
         }  # fmt: skip
+    ctx.need(pid, "activities")
     condition, params = where(ctx, pid, event, start, end)
     out: dict[str, list] = {}
     for r in ctx.conn.execute(
@@ -751,8 +754,15 @@ def compare_people(ctx: Ctx, args: dict) -> dict:
     people = [person_row(ctx, pid) for pid in ids]
     spans = [period(ctx, pid, args, "12w") for pid in ids]
     start, end = min(s for s, _ in spans), spans[0][1]  # one shared period
-    keys = [metrics.one(k).key for k in args.get("metrics") or COMPARE_DEFAULT]
+    asked = args.get("metrics") or [
+        k for k in COMPARE_DEFAULT if all(ctx.has(p, metrics.group_of(k)) for p in ids)
+    ]
+    keys = [metrics.one(k).key for k in asked]
     sport = args.get("sport")
+    active = all(ctx.has(p, "activities") for p in ids)
+    if sport or args.get("segment_id") is not None or args.get("together"):
+        for pid in ids:
+            ctx.need(pid, "activities")
     reference = args.get("reference")
     if reference:
         r_start, r_end = period(ctx, ids[0], reference, "all")
@@ -832,7 +842,7 @@ def compare_people(ctx: Ctx, args: dict) -> dict:
         out["segment"] = {"segment_id": segment["id"], "name": segment["name"],
                           "progress": "median of the first third of efforts vs the last third; "
                           "negative change = faster"}  # fmt: skip
-    if args.get("together", True):
+    if args.get("together", True) and active:
         condition = f"{DAY} BETWEEN ? AND ?"
         pairs = []
         for i, a in enumerate(ids):

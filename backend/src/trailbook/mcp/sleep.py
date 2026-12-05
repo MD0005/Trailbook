@@ -47,6 +47,7 @@ COLUMNS = {
     "respiration": lambda n: n["resp"],
     "spo2": lambda n: n["spo2"],
     "breathing_disruption": lambda n: _word(n["disruption"]),
+    "skin_temp_change_c": lambda n: n["skin"],
 }
 
 
@@ -100,6 +101,12 @@ def _detail(ctx: Ctx, pid: str, wanted: str) -> dict:
             "balanced_range": [hrv["from"], hrv["to"]],
         },
         "body_battery": {"at_wake_up": battery["wake"], "charged_in_sleep": battery["gained"]},
+        "restless_moments": None
+        if found["restless"] is None
+        else [
+            _clock(found["start"] + share * (found["end"] - found["start"]))
+            for share, _ in found["restless"]
+        ],
         "stage_columns": ["from", "to", "stage"],
         "stages": [
             [_clock(a), _clock(b), STAGES[level]] for a, b, level in found["curves"]["stages"]
@@ -113,14 +120,16 @@ def _detail(ctx: Ctx, pid: str, wanted: str) -> dict:
                 ("body_battery", "battery"),
                 ("respiration_brpm", "resp"),
                 ("stress", "stress"),
+                ("spo2_pct", "spo2"),
             )
         },
         "previous_night": found["prev"],
         "next_night": found["next"],
         "notes": [
-            "Score and ratings are Garmin's. The stage timeline and the respiration and "
-            "stress curves exist only for nights fetched through the optional Garmin Connect "
-            "sign-in (Settings › Data sources); otherwise they are empty.",
+            "Score and ratings are Garmin's. The stage timeline, the respiration, stress and "
+            "SpO2 curves, the restless moments and the skin temperature change need the "
+            "optional Garmin Connect sign-in (Settings › Data sources); otherwise they are "
+            "empty or null.",
             "Garmin keeps the curves only for the last months: older nights have empty curves.",
         ],
     }
@@ -129,10 +138,13 @@ def _detail(ctx: Ctx, pid: str, wanted: str) -> dict:
 @tool(
     "get_sleep",
     "Sleep from Garmin Connect. A period gives one row per night (bedtime, wake-up, sleep and "
-    "its stages, need, score, awakenings, stress, heart rate, respiration, SpO2); day= gives "
+    "its stages, need, score, awakenings, stress, heart rate, respiration, SpO2, "
+    "skin temperature change); day= gives "
     "one night in detail: the parts of the score, HRV against its baseline, Body Battery and "
     "the sleep stages in time and the heart rate, HRV, Body Battery, respiration and stress "
-    "curves (stages, respiration and stress need the Garmin Connect sign-in). For trends use "
+    "curves (stages, respiration, stress, "
+    "SpO2 curve, restless moments and skin temperature need the Garmin Connect sign-in). "
+    "For trends use "
     "get_health_trends.",
     {
         "person_id": PERSON,
@@ -141,6 +153,7 @@ def _detail(ctx: Ctx, pid: str, wanted: str) -> dict:
         "limit": integer("Nights per page (default 62).", 1, 366),
         "cursor": CURSOR,
     },
+    group="sleep",
 )
 def get_sleep(ctx: Ctx, args: dict) -> dict:
     pid = person(ctx, args)["id"]

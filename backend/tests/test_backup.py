@@ -407,3 +407,33 @@ def test_only_one_restore_at_a_time(source, tmp_path):
         with pytest.raises(backup.BackupError, match="running"):
             backup.restore(path, archive, replace=True)
     backup.restore(path, archive, replace=True)
+
+
+@pytest.mark.parametrize("include_files", [True, False])
+def test_waiting_rides_and_device_photos_move_along(source, tmp_path, include_files):
+    path, _ = source
+    ride = path.parent / "icu-files" / "alice" / "i1.fit"
+    _write(ride, b"ride")
+    _write(path.parent / "device-images" / "edge_850.png", b"png")
+    with closing(db.connect(path)) as c:
+        c.execute(
+            "INSERT INTO icu_files (person_id, icu_id, state, path, created_at)"
+            " VALUES ('alice', 'i1', 'ready', ?, 'x')",
+            (str(ride),),
+        )
+        db.set_setting(c, "travel_pending:alice", "1")
+    archive = backup.export(path, tmp_path / "out", include_files=include_files).path
+    shutil.rmtree(path.parent)
+
+    new = tmp_path / "b" / "trailbook.db"
+    _write(new.parent / "thumbs" / "light" / "old.jpg", b"old")
+    db.connect(new).close()
+    backup.restore(new, archive)
+
+    restored = new.parent / "icu-files" / "alice" / "i1.fit"
+    assert restored.read_bytes() == b"ride"
+    assert (new.parent / "device-images" / "edge_850.png").read_bytes() == b"png"
+    assert not (new.parent / "thumbs").exists()
+    with closing(db.connect(new)) as c:
+        assert c.execute("SELECT path FROM icu_files").fetchone()[0] == str(restored)
+        assert db.get_setting(c, "travel_pending:alice") == ("1" if include_files else None)

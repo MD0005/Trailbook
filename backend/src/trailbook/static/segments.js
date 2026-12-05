@@ -270,20 +270,32 @@ function weatherHelp(polyline, reverse, w, prof, what = "segment") {
   const wetTerm = isSnow(code) ? prof.snow : code >= 95 ? prof.storm : wet >= 3 ? prof.rainHeavy : wet >= 0.5 ? prof.rain : 0;
   const score = windTerm + loopTerm + tempTerm + wetTerm;
   const level = score >= 10 ? 3 : score >= 4 ? 2 : score >= 1.5 ? 1 : score > -1.5 ? 0 : score > -4 ? -1 : score > -10 ? -2 : -3;
+  // The tooltip, in the style of the air quality one: a block per part with its points, a
+  // scale of its own and one line saying why. All scales read alike: the green stretch costs
+  // nothing, the dot is this case (green: gained points, red: lost), the ends are named.
   const from = w.wind_dir != null ? COMPASS[Math.round(w.wind_dir / 45) % 8] : "";
-  const weight = prof.wind !== 1 ? ` (× ${num(prof.wind, 2)} for ${prof.label})` : "";
-  // The tooltip (HTML): the verdict in bold, then each part with its name in bold, a blank
-  // line between them.
-  const part = (name, text) => `<b>${name}</b> ${esc(text)}`;
+  const at = (v, min, max) => Math.max(0, Math.min(100, ((v - min) / (max - min)) * 100));
+  const block = (name, points, { good: [a, b], value, ends: [lo, hi] }, why) =>
+    `<div class="wh-part"><div class="aq-head"><span>${name}</span><b>${signed(points)}</b></div>
+      <u><i style="left:${a.toFixed(1)}%;width:${(b - a).toFixed(1)}%"></i>${value == null ? "" : `<em class="${points >= 0.5 ? "pos" : points <= -0.5 ? "neg" : ""}" style="left:${value.toFixed(1)}%"></em>`}</u>
+      <div class="wh-ends"><span>${lo}</span><span>${hi}</span></div><small>${why}</small></div>`;
+  const weight = prof.wind !== 1 ? `; counts × ${num(prof.wind, 2)} for ${prof.label}` : "";
   const parts = [
-    part("Wind", tail == null ? "no data → ±0"
-      : `${Math.abs(tail) < 3 ? "about neutral" : tail > 0 ? "tailwind" : "headwind"} ${num(Math.abs(tail))} km/h along the ${what} (${num(w.wind_speed)} km/h from the ${from})${weight} → ${signed(windTerm)}`),
-    loopTerm <= -0.5 && part("Wind both ways", `${num(along.mixed * 100)} % of the ${what} cancels out: headwind costs more than tailwind gives → ${signed(loopTerm)}`),
-    part("Temperature", `${num(t)} °C${tempTerm ? (t < prof.lo ? ", cold" : ", hot") : ", comfortable"} for ${prof.label} (${prof.lo}–${prof.hi} °C) → ${signed(tempTerm)}`),
-    part(isSnow(code) ? "Snow" : code >= 95 ? "Thunderstorm" : "Rain", `${wet ? `${num(wet, 1)} mm` : "dry"} → ${signed(wetTerm)}`),
+    block(tail == null ? "Wind" : Math.abs(tail) < 3 ? "Wind: about neutral" : `${tail > 0 ? "Tailwind" : "Headwind"} ${num(Math.abs(tail))} km/h`, windTerm,
+      { good: [50, 100], value: tail == null ? null : at(tail, -25, 25), ends: ["headwind", "tailwind"] },
+      tail == null ? "No wind data" : `${num(w.wind_speed)} km/h from the ${from}, ${num(Math.abs(tail))} km/h along the ${what}${weight}`),
+    loopTerm <= -0.5 && block(`Wind both ways ${num(along.mixed * 100)} %`, loopTerm,
+      { good: [0, at(0.5 / (prof.loop * w.wind_speed), 0, 1)], value: at(along.mixed, 0, 1), ends: ["one way", "there and back"] },
+      "Riding into the wind and back costs more than the tailwind returns"),
+    block(`Temperature ${num(t)} °C`, tempTerm,
+      { good: [at(prof.lo, -5, 35), at(prof.hi, -5, 35)], value: at(t, -5, 35), ends: ["−5 °C", "35 °C"] },
+      `${prof.lo}–${prof.hi} °C is best for ${prof.label}`),
+    block(`${isSnow(code) ? "Snow" : code >= 95 ? "Thunderstorm" : "Rain"} ${wet ? `${num(wet, 1)} mm` : "· dry"}`, wetTerm,
+      { good: [0, at(0.5, 0, 5)], value: at(wet, 0, 5), ends: ["dry", "5 mm"] },
+      isSnow(code) || code >= 95 ? "Costs points whatever the amount" : "Counts from 0,5 mm, more from 3 mm"),
   ].filter(Boolean);
   const title = `${HELP_WORDS[level]} (${signed(score)})`;
-  const tip = `<b>${title}</b>\n\n${parts.join("\n\n")}\n\n<span class="tip-note">Points: 1 ≈ 1 km/h of tailwind on a bike. Hourly model weather for the area.</span>`;
+  const tip = `<div class="wh-tip"><div class="aq-head"><b>${title}</b><small>points</small></div>${parts.join("")}<div class="aq-foot">Green: no points lost · dot: this ${what}<br>1 point ≈ 1 km/h of tailwind on a bike</div></div>`;
   return { score, level, tip, title };
 }
 const parseWx = (e) => {

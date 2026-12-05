@@ -117,12 +117,30 @@ function thumbSettingsHtml(state) {
   return `<div class="card gen-card" data-thumbs>
       <h3>Activity thumbnails</h3>
       <div class="hint">Used by everyone. A change redraws that theme's thumbnails. <span data-msg></span></div>
-      <div class="appearance-grid">${column("light", "Light theme")}${column("dark", "Dark theme")}</div>
+      <div class="thumb-split"><div class="appearance-grid">${column("light", "Light theme")}${column("dark", "Dark theme")}</div>
+        <div class="thumb-samples" data-samples></div></div>
     </div>`;
+}
+
+// The newest activity with a route as it looks in both themes, whichever theme is on now.
+async function showThumbSamples(box, state) {
+  BASEMAPS ??= await api("basemaps");
+  const found = await api("activities?" + new URLSearchParams({ ...personParam(), track: "1", limit: "20" })).catch(() => null);
+  const a = found?.items.find((x) => x.polyline);
+  if (!a || !box.isConnected) return;
+  const accent = ACCENTS.find(([k]) => k === store.get("accent")) || ACCENTS[0];
+  box.innerHTML = [["light", "Light theme", accent[2]], ["dark", "Dark theme", accent[3]]].map(([theme, title, colour]) =>
+    `<figure data-sample="${theme}" style="--accent:${colour}"><figcaption>${title}</figcaption><div class="tile-map">${staticMap(a.polyline, { W: 400, H: 160, cls: "tile-track", thumb: 0 }).replace("data-thumb=", "data-sample-thumb=")}</div></figure>`).join("");
+  box.querySelectorAll("[data-sample]").forEach((figure) => {
+    const theme = figure.dataset.sample, image = figure.querySelector("image[data-sample-thumb]");
+    const [, z, x0, y0, W, H] = image.dataset.sampleThumb.split(",").map(Number);
+    thumbUrl(state, theme, 0, { z, x0, y0, W, H }).then((u) => image.setAttribute("href", u), () => {});
+  });
 }
 
 function bindThumbSettings(el, state, reload) {
   const card = el.querySelector("[data-thumbs]");
+  if (card) showThumbSamples(card.querySelector("[data-samples]"), state);
   card?.querySelectorAll("[data-pick]").forEach((b) => b.onclick = async () => {
     const [, theme, key] = b.dataset.pick.split("-");
     try {

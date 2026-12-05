@@ -668,7 +668,9 @@ the days that have them; stress as the average of the days' averages.
 ## Sleep
 
 Everything comes from Garmin Connect; nothing is computed from the watch's files. A night belongs
-to the day you wake up, and times are the watch's local time.
+to the day you wake up, and times are the watch's local time. The Garmin key's night is used;
+for a day it has none, the night of the optional Garmin Connect sign-in is shown (such a night may
+lack the heart rate, HRV and Body Battery curves, which come from the key).
 
 - **Sleep score** (0–100) and the ratings of its parts are Garmin's. Garmin gives the parts only as
   words, so a line has four heights: Poor 1, Fair 2, Good 3, Excellent 4. Poor ends right after
@@ -700,6 +702,12 @@ to the day you wake up, and times are the watch's local time.
   (their totals equal Garmin's), drawn as a column a minute; the breathing is a reading about every
   2 minutes (0 and below are not shown); the stress through the night about every 3 minutes
   (unmeasured stretches are left out).
+- **Restlessness marks**: the colour comes from Garmin's movement level in the minute of
+  the restless moment: light below 0,7, medium below 1,3, strong from 1,3. The three steps are
+  Trailbook's own, not Garmin's.
+- **Skin temperature card**: the dots are the other nights around with a value; "on average" is
+  their mean. **Restlessness card**: "usually" is the mean number of restless moments of the
+  other nights around (up to 30 before and 30 after).
 - Garmin keeps the curves (heart rate, HRV, Body Battery) only for the last months; older nights
   show the tiles without them. Stress, breathing and the sleep stages over the night are not
   available from Garmin Connect.
@@ -927,8 +935,20 @@ off. The time can be corrected only by editing the file today.
   (more in small regions with long borders). Example: Poland has about 139 000 explorer tiles
   (zoom 14).
 
+## Sleep: breathing disruptions and skin temperature
+
+- **Breathing disruptions:** Garmin's rating of a night (None, Low, Medium, High) from the changes
+  of Pulse Ox. Not measurable nights are left out. An estimate from the wrist, not a diagnosis.
+- **Skin temperature change:** the night's average difference from your own usual, as Garmin
+  gives it (only with the Garmin Connect sign-in, after some nights of calibration). The shaded
+  ±0,5 °C and "Outside usual" are Trailbook's own guide, not a medical limit or a Garmin one.
+- Both charts show every night, never averaged by week or month.
+
 ## Travels (Google Maps Timeline)
 
+- **Your own way of travel:** click a trip in "The day hour by hour" and save another one. It
+  counts everywhere from then on.
+- **A newer file** only adds days that are not stored yet (the latest day is completed).
 - **Distance and way of travel** are Google's. A trip faster on average than its way can be
   (walk 15, run 25, cycling 60, car 220, bus 150, train 350 km/h, …) becomes a flight when it
   is at least 150 km at 200 km/h or more, else "Other"; so is a trip Google does not name.
@@ -1050,6 +1070,11 @@ underscores (`Michał Nowak` → `michal_nowak`); renaming the person changes on
 Settings › MCP. The numbers are the app's own (load, fitness, best efforts, suggestions,
 planned estimates); these are worked out only here. Nothing is saved.
 
+- **What is shared:** per person, Activities, Sleep, Travel and Fitness, each on its own. Data of
+  a group switched off is refused or left out, also inside answers of another group.
+- **Travel:** per day the kilometres, minutes and number of trips of each way, towns of the
+  stays, countries, home and work. No coordinates or routes.
+- **Restless moments:** clock time = bedtime + the moment's share of the night.
 - **Days:** the activity's local day; Garmin Connect daily values by Garmin's calendar day;
   weigh-ins by UTC day; a night (sleep, HRV, Body Battery at wake-up) by the day of waking up,
   so the night after a training day is the next day. A day without a value is missing, not zero;

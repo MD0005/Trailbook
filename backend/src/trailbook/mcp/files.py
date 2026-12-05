@@ -30,6 +30,7 @@ from .common import (
     cursor,
     integer,
     listing,
+    may_read_file,
     number,
     obj,
     offset_of,
@@ -94,7 +95,9 @@ def _available(ctx: Ctx, row) -> bool:
 
 def _file(ctx: Ctx, file_id: int) -> sqlite3.Row:
     row = ctx.conn.execute(f"SELECT {FILE_ROW} FROM files f WHERE f.id = ?", (file_id,)).fetchone()
-    if row is None or row["person_id"] not in ctx.allowed:
+    if row is None or not may_read_file(
+        ctx, row["person_id"], row["fit_type"], row["activity_id"] is not None
+    ):
         raise ToolError(f"file {file_id} not found")
     return row
 
@@ -163,6 +166,13 @@ def list_source_files(ctx: Ctx, args: dict) -> dict:
         if args.get(key) is not None:
             parts.append(f"{column} = ?")
             params.append(args[key])
+    # only the kinds of files the person shares
+    for kind, linked in ctx.conn.execute(
+        "SELECT DISTINCT fit_type, activity_id IS NOT NULL FROM files WHERE person_id = ?", (pid,)
+    ).fetchall():
+        if not may_read_file(ctx, pid, kind, bool(linked)):
+            parts.append("NOT (f.fit_type IS ? AND (f.activity_id IS NOT NULL) = ?)")
+            params += [kind, linked]
     condition = " AND ".join(parts)
     by_type = [
         {"file_type": r[0], "import_status": r[1], "files": r[2]}

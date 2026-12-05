@@ -74,6 +74,37 @@ def setup(db_path: str | Path, console: bool = True) -> None:
     logging.captureWarnings(True)
 
 
+class Progress:
+    """Log lines of a long background fetch: its start, then one every EVERY_S, then its end
+    (a line per item would push everything else out of the log)."""
+
+    EVERY_S = 1800.0
+
+    def __init__(self, area: str, what: str):
+        self.log = logging.getLogger(f"trailbook.{area}")
+        self.what = what
+        self.done = 0
+        self.noted: float | None = None  # when the last line was written; None: nothing runs
+
+    def due(self, now: float | None = None) -> bool:
+        now = time.monotonic() if now is None else now
+        return self.noted is None or now - self.noted >= self.EVERY_S
+
+    def note(self, left: str, now: float | None = None) -> None:
+        """Before an item, when `due`: `left` says what is still to get."""
+        if self.noted is None:
+            self.log.info("%s: fetching in the background, to get: %s", self.what, left)
+        else:
+            self.log.info("%s: %d fetched so far, to get: %s", self.what, self.done, left)
+        self.noted = time.monotonic() if now is None else now
+
+    def finish(self) -> None:
+        """Nothing left to get."""
+        if self.noted is not None:
+            self.log.info("%s: all fetched (%d)", self.what, self.done)
+        self.done, self.noted = 0, None
+
+
 def read(db_path: str | Path, limit: int = 1000) -> list[dict]:
     """The latest `limit` entries, newest first: {time, level, area, message}. A traceback or
     any other line without a time belongs to the entry above it."""

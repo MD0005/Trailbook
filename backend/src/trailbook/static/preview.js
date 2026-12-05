@@ -861,7 +861,10 @@ async function renderActivities(params) {
     </a>`);
 
   const filterCols = columns.filter((c) => c.filter);
-  const body = mode === "list"
+  setGuide(false);
+  const body = !hasActivities()
+    ? `<div class="guide-empty">${hint("No activities yet.")}<button class="badge on" data-first-data>Add your first data</button></div>`
+    : mode === "list"
     ? tableHtml(columns, data.items, params, data.total)
     : `${listBar(columns, params, data.items.length, data.total)}
        <div class="tiles ${mode}" data-rows>${data.items.map(tile).join("") || hint("Nothing matches the filters.")}</div>
@@ -877,6 +880,10 @@ async function renderActivities(params) {
     <div data-summary ${showSummary ? "" : "hidden"}>${activitySummary(data.totals)}</div>
     <div class="card">${body}</div>`;
   bindBadges(view.querySelector(".page-head"));
+  view.querySelector("[data-first-data]")?.addEventListener("click", () => {
+    setGuide(true);
+    location.hash = realPeople().length ? "#/settings/data" : "#/settings/people";
+  });
   bindTable("#/activities", params);
   bindFilterBadges(view.querySelector(".page-head"), "#/activities", params, { drop: ["date"] });
   // one device or equipment only (a click on it on Gear): the badge takes the filter off
@@ -1365,9 +1372,13 @@ async function renderActivity(id, col = null) {
   let routeOffset = UI.data["activity-route-offset"] ?? true;
   const optionsPanel = `<div class="opt-panel">${track ? row(optLabel("Route lines", "Where the route runs twice (out and back): side by side or on top"),
       pickList("route-offset", [["on", "Side by side"], ["off", "On top"]], routeOffset ? "on" : "off")) : ""}
-      ${row(optLabel("X-axis", "Charts along distance, time or % of the activity"), pickList("chart-x", X_KINDS, xKind))}
+      ${available.length && chartX ? row(optLabel("X-axis", "Charts along distance, time or % of the activity"), pickList("chart-x", X_KINDS, xKind)) : ""}
       ${hasPower ? row(optLabel("Smoothing", "Power and cadence lines: rolling average"), pickList("power-avg", POWER_AVG, powerAvg)) : ""}
-      ${(a.best_efforts || []).length ? row(optLabel("Compare with", "Your best from this period, in best efforts and the power curve"), pickList("compare", COMPARE, compare)) : ""}</div>`;
+      ${(a.best_efforts || []).length ? row(optLabel("Compare with", "Your best from this period, in best efforts and the power curve"), pickList("compare", COMPARE, compare)) : ""}
+      ${track && !PAIR ? row(optLabel("Segment", "A piece of this route that every activity covering it is timed on."),
+        `<button class="badge" data-go="#/segments/new/activity?id=${id}&from=activity">Create segment</button>`) : ""}
+      ${row(optLabel("Export", track ? "FIT: the whole activity. GPX: the route only." : "The whole activity as a FIT file."),
+        `<div class="badges"><button class="badge" data-export="fit">FIT</button>${track ? `<button class="badge" data-export="gpx">GPX</button>` : ""}</div>`)}</div>`;
   const chartsPanel = `<div class="opt-panel"><div class="checks checks-col">${available.map((x) =>
     `<label class="check"><input type="checkbox" data-chart-key="${x.key}" ${isShown(x.key) ? "checked" : ""}> ${metricIcon(x.icon, 16)} ${esc(x.label)}</label>`).join("")}</div></div>`;
   const chartsBox = available.length && chartX ? `<div class="charts" data-charts></div>` : "";
@@ -1384,11 +1395,10 @@ async function renderActivity(id, col = null) {
     <div><div class="pair-owner">${owner}</div>${lapsCard}</div>` : `
     ${backFrom("activity", "#/activities", "Activities")}
     <div class="page-head"><h2 class="tb-activity-name">${typeIcon(a.activity_type, 24)}<span>${esc(a.name || typeLabel(a.activity_type))}</span><span class="head-date">${localTime(a)}${a.connect?.locationName ? ` · ${esc(a.connect.locationName)}` : ""}${a.country_name ? ` · ${esc(a.country_name)}` : ""}${a.excluded ? ` · <span data-tip="Edit › Statistics">Excluded from statistics</span>` : ""}</span></h2>
-      <div class="badges">${available.length && chartX ? `${badgeHtml("charts", "Charts", `${visibleSeries().length} of ${available.length}`, { panel: chartsPanel })}
-          ${badgeHtml("chart-options", "Options", "", { panel: optionsPanel })}` : ""}
+      <div class="badges">${available.length && chartX ? badgeHtml("charts", "Charts", `${visibleSeries().length} of ${available.length}`, { panel: chartsPanel }) : ""}
+        ${badgeHtml("chart-options", "Options", "", { panel: optionsPanel })}
         ${badgeHtml("edit", "Edit", "", { panel: editPanel })}
-        ${badgeHtml("export", "Export", "", { panel: `<div class="opt-panel">${pickList("export", [["fit", "FIT · the whole activity"], ...(track ? [["gpx", "GPX · the route only"]] : [])], "")}</div>` })}
-        ${track && !PAIR ? `<div class="badge-wrap"><button class="badge" data-go="#/segments/new/activity?id=${id}&from=activity">Create segment</button></div>` : ""}${goToHtml(a)}</div><span class="spacer"></span>
+        ${goToHtml(a)}</div><span class="spacer"></span>
       ${prevNextHtml(a.prev_id && `#/activity/${a.prev_id}`, a.next_id && `#/activity/${a.next_id}`)}</div>
     <div class="act-top" data-top></div>
     ${a.description ? `<div class="card act-description">${esc(a.description)}</div>` : ""}
@@ -1452,12 +1462,11 @@ async function renderActivity(id, col = null) {
       renderActivity(id);
     };
   }
-  root.querySelectorAll('[data-pick="goto"]').forEach((b) => b.onclick = () => { document.onclick?.(); location.hash = b.dataset.value; });
   // Export: the file is downloaded (FIT: the whole activity, GPX: the route only)
-  root.querySelectorAll('[data-pick="export"]').forEach((b) => b.onclick = () => {
+  root.querySelectorAll("[data-export]").forEach((b) => b.onclick = () => {
     document.onclick?.();
     const link = document.createElement("a");
-    link.href = `api/activities/${id}/export?format=${b.dataset.value}`;
+    link.href = `api/activities/${id}/export?format=${b.dataset.export}`;
     link.download = "";
     document.body.append(link);
     link.click();
@@ -2037,13 +2046,16 @@ function setRouteOffset(on) {
   ["route", "route-casing", "route-color", "effort-hl", "effort-hl-casing"].forEach((id) => { if (map.getLayer(id)) map.setPaintProperty(id, "line-offset", ROUTE_OFFSET_PX); });
 }
 
-// The other pages of the activity's day: the night that ended on it and the travels. One of
-// them: a button; both: a "Go to" list. Only in the person's own view (those pages are theirs).
+// The other pages around the activity: the nights before and after and the day's travels. One of
+// them: a button; more: "Go to" with a button for each. Only in the person's own view (those pages are theirs).
 function goToHtml(a) {
   if (PAIR || CURRENT !== a.person_id) return "";
-  const to = [a.has_sleep && [slHref(a.day), "Sleep"], a.has_travel && [trDayHref(a.day), "Travel day"]].filter(Boolean);
+  const to = [a.has_sleep && [slHref(a.day), "Night before", "Sleep before this activity"],
+    a.night_after && [slHref(a.night_after), "Night after", "Sleep after this activity"],
+    a.has_travel && [trDayHref(a.day), "Travel day", "Where you went that day"]].filter(Boolean);
   if (to.length < 2) return to.map(([href, name]) => `<div class="badge-wrap"><button class="badge" data-go="${href}">Go to ${name.toLowerCase()}</button></div>`).join("");
-  return badgeHtml("goto", "Go to", "", { panel: `<div class="opt-panel">${pickList("goto", to, "")}</div>` });
+  return badgeHtml("goto", "Go to", "", { panel: `<div class="opt-panel goto-panel">${to.map(([href, name, hint]) =>
+    row(`${name}<small class="opt-hint">${hint}</small>`, `<button class="badge" data-go="${href}">Open</button>`)).join("")}</div>` });
 }
 
 // Weather widget: sky icon and temperature, wind arrow (pointing where the wind blows) with
@@ -2858,7 +2870,7 @@ function densify(tracks) {
 // One level below a tab (an activity, a segment…): a square back button left of the page
 // header on wide screens; on narrow ones it folds above the header as a text link.
 const backLink = (href, label) => `<a class="back" href="${href}" title="Back to ${esc(label)}" aria-label="Back to ${esc(label)}">
-  <span class="back-box">${ICON.back}</span><span class="back-text">← ${esc(label)}</span></a>`;
+  <span class="back-box">${ICON.back}</span><span class="back-text">${ICON.chevLeft}<span>${esc(label)}</span></span></a>`;
 // The pages walked through in this window, oldest first, for backFrom: a page opened again cuts
 // the trail back to it, so Back (the button or the browser's) never goes in circles.
 const TRAIL = [];
@@ -3563,7 +3575,8 @@ const SETTINGS_TABS = [
 
 async function renderSettings(tab, params) {
   tab = SETTINGS_TABS.some(([k]) => k === tab) ? tab : "general";
-  view.innerHTML = `${pageHead("Settings", "", switchHtml("tab", SETTINGS_TABS.map(([k, l, icon]) => [k, `${icon}<span>${l}</span>`]), tab))}<div id="tab" class="settings-body"></div>`;
+  view.innerHTML = `${pageHead("Settings", "", switchHtml("tab", SETTINGS_TABS.map(([k, l, icon]) => [k, `${icon}<span>${l}</span>`]), tab))}${GUIDE ? `<div id="guide"></div>` : ""}<div id="tab" class="settings-body"></div>`;
+  renderGuide(tab);
   view.querySelectorAll("[data-switch=tab]").forEach((b) => b.onclick = () => { location.hash = "#/settings/" + b.dataset.value; });
   const el = document.getElementById("tab");
   if (tab === "people") await settingsPeople(el);
@@ -3573,6 +3586,39 @@ async function renderSettings(tab, params) {
   else if (tab === "log") await settingsLog(el);
   else if (tab === "mcp") await settingsMcp(el);
   else await settingsGeneral(el, tab);
+}
+
+// First run: "Add your first data" on an empty Activities page leads through Settings with a strip
+// on top: add a person, choose one source, see what came in. Left by opening Activities again.
+// Kept for the browser tab, so a reload on the way does not lose it.
+let GUIDE = sessionStorage.getItem("guide") === "1";
+const setGuide = (on) => { GUIDE = on; sessionStorage.setItem("guide", on ? "1" : ""); };
+const GUIDE_STEPS = ["Add a person", "Choose one source", "See the result"];
+const hasActivities = () => PERSONS.some((p) => p.activities);
+
+function renderGuide(tab) {
+  const box = document.getElementById("guide");
+  if (!box) return;
+  const people = realPeople().length;
+  const step = !people ? 0 : tab === "import" ? 2 : 1;
+  // the one button: where this step is done, or on to the next one
+  const go = step === 0 ? (tab !== "people" && ["#/settings/people", "Go to People"])
+    : step === 1 ? (tab === "data" ? ["#/settings/import", "Next: see the result"] : ["#/settings/data", "Next: choose a source"])
+    : hasActivities() ? ["#/activities", "Show my activities"] : ["#/settings/data", "Back to sources"];
+  const note = step === 0 ? "Type a name and click Add person."
+    : step === 1 ? (tab === "data" ? "Set up one source below; Garmin Connect is the best one." : "")
+    : hasActivities() ? "Your activities are in." : "No activities yet. New files show up below.";
+  box.innerHTML = `<div class="card guide">
+      <div class="guide-steps">${GUIDE_STEPS.map((t, i) => `<span class="${i === step ? "now" : ""}">${i + 1}. ${t}</span>`).join("")}</div>
+      <div class="card-row"><span class="hint">${note}</span>${go ? `<button class="badge on" data-guide="${go[0]}">${go[1]}</button>` : ""}</div></div>`;
+  box.querySelector("[data-guide]")?.addEventListener("click", (e) => { location.hash = e.currentTarget.dataset.guide; });
+  clearTimeout(renderGuide.timer);
+  if (step === 2 && !hasActivities()) renderGuide.timer = setTimeout(async () => {
+    if (!box.isConnected) return;
+    PERSONS = await api("persons").catch(() => PERSONS);
+    if (hasActivities()) route(); // the list of files too
+    else renderGuide(tab);
+  }, 5000);
 }
 
 // Log: everything the server and the import runs logged (the same lines as the add-on's log in
@@ -3639,11 +3685,13 @@ async function showStorage(card) {
       ${line("Total", data)}</tbody></table></div></div>`;
 }
 // Records per person (storage.py › records): a group's name, then its rows.
-function storageRecords({ persons, groups }) {
+function storageRecords({ persons, groups, since }) {
+  // a day ago, or less while the counts have not been noted that long
+  const newTip = !since || Date.now() / 1000 - since >= 86400 ? "New in the last 24 hours" : `New since ${browserTime(new Date(since * 1000).toISOString())}`;
   if (!groups.length) return hint("No data yet.");
-  return `<table class="data storage storage-records"><thead><tr><th>Records in the database</th><th>Source</th>${persons.map((x) => `<th class="num" colspan="2">${esc(x.label)}</th>`).join("")}</tr></thead>
-    <tbody>${groups.map((g) => `<tr class="storage-group"><td colspan="${persons.length * 2 + 2}">${esc(g.title)}</td></tr>${g.rows.map((r) =>
-      `<tr><td>${esc(r.label)}</td><td class="src">${esc(r.source)}</td>${persons.map((x) => `<td class="num">${r.counts[x.id] ? num(r.counts[x.id]) : ""}</td><td class="num rec-new" title="New in the last 24 hours">${r.new?.[x.id] ? `+${num(r.new[x.id])}` : ""}</td>`).join("")}</tr>`).join("")}`).join("")}</tbody></table>`;
+  return `<table class="data storage storage-records"><thead><tr><th>Records in the database</th><th>Source</th>${persons.map((x) => `<th class="num">${esc(x.label)}</th>`).join("")}</tr></thead>
+    <tbody>${groups.map((g) => `<tr class="storage-group"><td colspan="${persons.length + 2}">${esc(g.title)}</td></tr>${g.rows.map((r) =>
+      `<tr><td>${esc(r.label)}</td><td class="src">${esc(r.source)}</td>${persons.map((x) => `<td class="num">${r.new?.[x.id] ? `<small class="rec-new" data-tip="${esc(newTip)}">+${num(r.new[x.id])}</small>` : ""}${r.counts[x.id] ? num(r.counts[x.id]) : ""}</td>`).join("")}</tr>`).join("")}`).join("")}</tbody></table>`;
 }
 
 async function settingsGeneral(el, tab = "general") {
@@ -3739,10 +3787,9 @@ async function settingsGeneral(el, tab = "general") {
   const timelineCard = `
     <div class="card gen-card">
       <h3>Google Maps: upload a Timeline file</h3>
-      <div class="hint">Trips and places for Travels and the travel maps. Upload a newer file any time: nothing is doubled or removed.</div>
+      <div class="hint">The trips and places your phone recorded (Google Maps Timeline), shown in Travels and on the travel maps. A newer file only adds the days that are not here yet; stored days and the ways of travel you changed stay. Town names: <a href="https://www.geonames.org/" target="_blank" rel="noopener">GeoNames</a> (CC BY 4.0).</div>
       <div>Instructions:</div>
       <ol class="plain steps"><li>Android phone › Settings › Location › Location services › <b>Timeline</b> › Export Timeline data.</li><li>Upload the .json file.</li></ol>
-      <div class="hint">Town names: <a href="https://www.geonames.org/" target="_blank" rel="noopener">GeoNames</a> (CC BY 4.0).</div>
       <div class="upload-row">
         <select name="timeline-person"><option value="">Choose a person…</option>${people.map((p) => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("")}</select>
         ${filePicker("timeline-file", ".json")}
@@ -3832,14 +3879,12 @@ async function settingsGeneral(el, tab = "general") {
   // One download for everyone signed in (one after another), on its own times: the earliest due
   // one; never asked yet or already passed means now.
   const webSigned = Object.values(webAccounts).filter((a) => ["new", "ok", "error"].includes(a.status));
-  const webLast = webSigned.map((a) => a.last_run_at).filter(Boolean).sort().pop();
   const webDue = webSigned.some((a) => !a.next_run_at) ? null : webSigned.map((a) => a.next_run_at).sort()[0];
   const webNext = webDue && Date.parse(webDue) > Date.now() ? browserTime(webDue) : "";
   const webTimes = webSigned.length ? `<div class="garmin-auto">
           <div class="panel-title">Automatic download (${webNext ? `next download at ${webNext}` : "due now"})</div>
-          <div class="hint">${webLast ? `Last download ${browserTime(webLast)}.` : "No download yet."}</div>
-          <div class="card-row" style="margin-top:12px">
-            <button data-wsync>Download now</button>
+          <div class="card-row">
+            <button class="small" data-wsync>Download now</button>
             <span data-wsyncmsg></span>
           </div>
         </div>` : "";
@@ -3856,7 +3901,7 @@ async function settingsGeneral(el, tab = "general") {
   const garminCard = `
     <div class="card gen-card">
       <h3>Garmin Connect: API</h3>
-      <div class="hint">The preferred data source: the most complete data.</div>
+      <div class="hint">The preferred data source: the most complete data. Trailbook downloads by itself your activities as the original FIT files with Garmin's names and details, the daily summaries (steps, floors, stress), the nights (sleep, HRV, Body Battery) and your weigh-ins. It only reads, with a key you create yourself and can delete at any time; no password is needed. The key expires after 30 days to 1 year, then create a new one. The older history fills in over several downloads, and what is already here is not downloaded again.</div>
       <div>Instructions:</div>
       <ol class="plain steps">
         <li>Garmin Connect (web) › Account settings › <b>Personal API key</b>.</li>
@@ -3867,9 +3912,9 @@ async function settingsGeneral(el, tab = "general") {
       <div class="garmin-people half">${people.map(garminRow).join("") || hint("Add people first (Settings › People).")}</div>
     ${connected ? `<div class="garmin-auto">
       <div class="panel-title">Automatic download (${s.next_scan_at ? `next download at ${browserTime(s.next_scan_at)}${est.remaining && est.seconds ? `, history: up to ${upTo(est.seconds)} left` : ""}` : "off"})</div>
-      <select class="field-input" name="scan_interval_min" style="max-width:200px">${s.scan_interval_choices.map((m) =>
-        `<option value="${m}" ${m === s.scan_interval_min ? "selected" : ""}>${interval(m)}</option>`).join("")}</select>
-      <div class="card-row" style="margin-top:12px">
+      <div class="card-row">
+        <select class="field-input" name="scan_interval_min" style="max-width:200px">${s.scan_interval_choices.map((m) =>
+          `<option value="${m}" ${m === s.scan_interval_min ? "selected" : ""}>${interval(m)}</option>`).join("")}</select>
         <button data-gsync>Download now</button>
         <span data-msg></span>
       </div>
@@ -4114,7 +4159,7 @@ async function settingsGeneral(el, tab = "general") {
         await new Promise((r) => setTimeout(r, 2000));
         found = await api("travel/info?" + new URLSearchParams({ person: pid }));
       } while (found.pending && out.isConnected);
-      out.innerHTML = found.error ? state(esc(found.error), "bad") : state(`Imported: ${found.first} – ${found.last}`, "ok");
+      out.innerHTML = found.error ? state(esc(found.error), "bad") : state(`${found.added ? `${num(found.added)} new day(s) added` : "No new days"} · travels ${found.first} – ${found.last}`, "ok");
       PERSONS = await api("persons");
       renderHeader("settings");
     } catch (e) { out.innerHTML = state(esc(e.message), "bad"); }
@@ -4266,6 +4311,7 @@ async function settingsPeople(el) {
       await api("persons", { method: "POST", body: JSON.stringify({ label: el.querySelector("#new-label").value }) });
       await settingsPeople(el);
       msg("Person added");
+      renderGuide("people");
     } catch (e) { msg(e.message, "bad"); }
   };
   // Training thresholds: values in use per person, the pencil opens the editor below the row.
@@ -4407,38 +4453,52 @@ function fileActions(f) {
   ].join(" ");
 }
 
-// Settings › Imported: the current data connection, the last run and — only when running it
-// can change something — one button.
+// Settings › Imported: each automatic process with its times; a button only for queued files.
 function scanCard(st) {
   const p = st.progress;
   const hasFolder = !!st.root, hasGarmin = st.garmin_connected > 0;
-  const sourceText = [hasGarmin ? "Garmin Connect" : "", hasFolder ? `Watched folder · <code>${esc(st.root)}</code>` : ""]
-    .filter(Boolean).join(", ") || "none connected";
-  const every = (m) => (m < 60 ? `${m} min` : m === 60 ? "1 hour" : `${m / 60} hours`);
-  const auto = !hasFolder && !hasGarmin ? ""
-    : st.scan_interval_min && st.next_scan_at ? `every ${every(st.scan_interval_min)} · next ${browserTime(st.next_scan_at)}` : "off";
+  const every = (m) => (m < 60 ? `${m} min` : m === 60 ? "1 hour" : m === 1440 ? "day" : `${m / 60} hours`);
   const counts = (r) => [["imported", r.imported], ["skipped", r.skipped], ["duplicates", r.duplicates], ["errors", r.errors], ["missing", r.missing]]
     .filter(([, n]) => n).map(([k, n]) => `${num(n)} ${k}`).join(", ") || "nothing new";
-  const last = st.running || p.state === "running"
+  const now = st.running || p.state === "running"
     ? state(p.phase === "garmin"
       ? `Downloading from Garmin: ${num(p.done ?? 0)} activities${p.sleep_days ? ` · sleep of ${num(p.sleep_days)} ${p.sleep_days === 1 ? "day" : "days"}` : ""}`
       : `Running: ${esc(p.phase || "")} ${num(p.done ?? 0)} / ${p.total != null ? num(p.total) : "?"}`, "warn")
-    : p.state === "failed" ? state(`Failed ${browserTime(p.finished_at)}: ${esc(p.error)}`, "bad")
-    : p.state === "finished" ? `${browserTime(p.finished_at)} — ${counts(p)}`
-    : "never";
+    : p.state === "failed" ? state(`Failed ${browserTime(p.finished_at)}: ${esc(p.error)}`, "bad") : "";
+  // One block per automatic process, with a bar of the time passed since towards the next run.
+  const left = (ms) => {
+    const m = Math.max(1, Math.round(ms / 60000));
+    return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+  };
+  const job = (title, { note = "", everyMin = 0, next = null, last = "never" }) => {
+    const wait = next ? Date.parse(next) - Date.now() : 0;
+    const share = next && everyMin ? Math.min(1, Math.max(0, 1 - wait / (everyMin * 60000))) : 0;
+    const when = !next ? "Automatic runs are off"
+      : `${wait > 0 ? `Next in ${left(wait)}` : "Due now"} · every ${every(everyMin)}`;
+    return `<div class="job"><div class="job-title">${title}</div>${note ? `<div class="hint job-note">${note}</div>` : ""}
+      ${next ? `<div class="bar job-bar" title="Next run ${browserTime(next)}"><i style="width:${(share * 100).toFixed(1)}%"></i></div>` : ""}
+      <div>${when}</div><div class="hint">Last run: ${last}</div></div>`;
+  };
+  const scan = () => ({
+    everyMin: st.scan_interval_min, next: st.scan_interval_min ? st.next_scan_at : null,
+    last: st.last_scan ? `${browserTime(st.last_scan.finished_at)} — ${counts(st.last_scan)}` : "never",
+  });
+  const jobs = [];
+  if (hasGarmin) jobs.push(job("Garmin Connect: API", scan()));
+  if (st.web) {
+    const w = st.web;
+    jobs.push(job("Garmin Connect: extra data", {
+      everyMin: w.every_h * 60, next: w.next_run_at, last: w.last_run_at ? browserTime(w.last_run_at) : "never" }));
+  }
+  if (hasFolder) jobs.push(job("Watched folder", { note: esc(st.root), ...scan() }));
+  // The downloads have their buttons in Data sources; only files waiting get one here.
   const queued = st.files?.new || 0;
-  const useful = !st.running && (hasFolder || hasGarmin || queued > 0);
-  const label = hasFolder || hasGarmin ? (hasGarmin ? (hasFolder ? "Scan and download now" : "Download now") : "Scan now")
-    : `Import ${num(queued)} queued file${queued === 1 ? "" : "s"}`;
   return `<div class="card gen-card">
     <h3>Status</h3>
-    <dl class="kv">
-      <dt>Sources</dt><dd>${sourceText} <a href="#/settings/data">Change</a></dd>
-      ${auto ? `<dt>Automatic</dt><dd>${auto}</dd>` : ""}
-      <dt>Last run</dt><dd>${last}</dd>
-      ${st.missing_to_review ? `<dt>To review</dt><dd>${state(`${num(st.missing_to_review)} missing file(s)`, "warn")}</dd>` : ""}
-    </dl>
-    ${useful ? `<div class="card-row" style="margin-top:12px"><button id="scan" class="primary">${label}</button></div>` : ""}
+    ${jobs.length ? `<div class="job-cols">${jobs.join("")}</div>` : hint("No source connected.")}
+    ${now ? `<div>${now}</div>` : ""}
+    ${st.missing_to_review ? `<div>${state(`${num(st.missing_to_review)} missing file(s) to review`, "warn")}</div>` : ""}
+    ${queued && !st.running ? `<div class="card-row" style="margin-top:12px"><button id="scan" class="primary">Import ${num(queued)} queued file${queued === 1 ? "" : "s"}</button></div>` : ""}
   </div>`;
 }
 

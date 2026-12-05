@@ -358,33 +358,42 @@ standing until Garmin's next value). Only the sections that have data.
   in small type. Two faint trend lines (the Body weight's fit); the averages draw a dashed line only
   while their pill is pointed at. Pills, top down: Earliest bedtime, Avg bedtime, Avg wake-up, Latest
   wake-up.
-- **Linking**: a circle, column or night pointed at marks the same nights on all three (the rest
+- **Breathing disruptions** and **Skin temperature change** (130 px, under the three; each only
+  when the period has data): a column per night, never averaged, as high as its rating; skin: columns from zero, ±0,5 °C shaded, above it amber, below
+  blue. Pills: nights per rating; Highest, Lowest, Outside usual.
+- **Linking**: a circle, column or night pointed at marks the same nights on all of them (the rest
   fades, no shading behind); a pill marks its night, stage or line, a click keeps it.
 - **One colour per part** of the score, wherever it shows: duration teal (every length of sleep:
   pills, list, night tiles), deep dark blue, light blue, REM violet, awake / awakenings amber,
   restlessness green, stress red. Body Battery is blue everywhere (`BB_COLOR`, `--m-battery`):
   activity chart, night chart and battery, icons.
-- **Night page**: three standard charts (heart rate, HRV columns, Body Battery), each beside its
-  card (250 px), over one clock (`kind: "clock"`, one `xRange`), one side column, the crosshair
-  carried between them. Pills of values on the curve top down by value (`slLevels`), shares last.
-  A chart whose curve Garmin no longer has (older nights) is not shown, not even as an empty card: its card moves to one row with the other cards that have no chart, side by side. The Body Battery card's values hover the chart's pills. Body Battery gets a point at the first
+- **Night page**: standard charts over the night (heart rate, HRV columns, Body Battery), each
+  beside its card (250 px), over one clock (`kind: "clock"`, one `xRange`), one side column, the
+  crosshair carried between them. Pills of values on the curve top down by value (`slLevels`),
+  shares last. A value without a curve has no chart row; its card stands among the cards on top.
+  The Body Battery card's values hover the chart's pills. Body Battery gets a point at the first
   and last minute of the night, between the readings on both sides.
 - **With the Garmin Connect sign-in** (Settings › Data sources) the night page also has: **Sleep
   stages** as the first chart (a column a minute as high as the depth: deep lowest, then light,
   REM, awake on top, in the stage colours; chips Awake, REM, Light, Deep with their time, pointing at
-  one marks its columns) and **Stress** between the heart rate and the HRV (a line over the night
-  in the colour of Garmin's band, rest, low, medium, high, on those bands; chips Max, Avg, Min). The
-  Stress card then stands left of its chart, like the others, so it is as long as they are (it is
-  no longer among the tiles). The **Respiration** card is two tiles wide: the comparison with the
-  other nights (the night average centred over it) and the night's breathing side by side; the
-  breathing disruptions shrink to a line under both.
-  Without the data these are left out and the cards are as before.
-- **Night card grid** (`slArrange`, 24 columns, no empty place): score 6, time 6, need 4,
-  bedtime 8; stages 12, stress, respiration, Pulse Ox 4 each. Without one of the last three the
-  stages take 16 − 4 × the cards left and bedtime spans both rows; a missing card of the first
-  row widens its neighbours. Narrower than 1200 px: halves and thirds, below 700 px one column.
+  one marks its columns; this chart and the Sleep stages card on top are linked both ways), a **Respiration** row (card and line over the night; pills Max, Avg, Min)
+  and a **Stress** row (a line in the colour of Garmin's band on the bands; chips Max, Avg, Min).
+  A **Pulse Ox** row too (card and a line of a reading a
+  minute; a minute without one is a gap). Rows in order: stages, heart rate, HRV, stress,
+  respiration, Pulse Ox, Body Battery. Two small cards:
+  **Skin temperature** (a column from 0 per night, orange warmer, blue cooler; all equally wide, only
+  this night in full colour with its value and date, the others pale; ±0,5 °C dashed; up to 4 nights before and 4 after) and **Restlessness** (two places wide; a strip per night, falling asleep to
+  waking, a mark per restless moment, all marks equally high, coloured by the movement: light grey,
+  medium amber, strong red; up to 4 nights before and 4 after, a short side leaving room to the other;
+  this night's strip tinted in the restlessness green). Both are drawn in the card's own size.
+- **Night card grid** (`slArrange`, 24 columns, no empty place, no card stretched over two rows):
+  first row score 6, time 6, need 4, stages 8. Under it bedtime and restlessness (two places
+  each) and the small cards (one place), at most six places a row, balanced between rows, each
+  row filled; when they take two rows, bedtime and
+  restlessness come first. With no other card for the lower rows, bedtime joins the first one (5, 5, 4, 5, 5).
+  Narrower than 1200 px: halves and thirds, below 700 px one column.
 - **Night cards**: SVG drawn in the card's own size where it fills it (bedtime cloud, range
-  charts; redrawn by a `ResizeObserver`). Orange marks this night among others (time, stress);
+  charts; redrawn by a `ResizeObserver`). This night among others: its length colour (time), orange (stress);
   linking by `data-part` and `data-night` (`slLinks`).
 
 ## Wellbeing › Stress & recovery

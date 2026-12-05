@@ -196,6 +196,7 @@ def _rows(ctx: Ctx, pid: str, args: dict, start: date, end: date) -> list:
         "detect_periods": boolean(),
         "performance": boolean("Include performance rows (default true)."),
     },
+    group="activities",
 )
 def get_training_summary(ctx: Ctx, args: dict) -> dict:
     anchor = None
@@ -353,6 +354,7 @@ def get_training_summary(ctx: Ctx, args: dict) -> dict:
         "equipment_id": text("One item, with its activity ids."),
         "cursor": CURSOR,
     },
+    group="activities",
 )
 def get_equipment_usage(ctx: Ctx, args: dict) -> dict:
     from ..api import activity_filters
@@ -367,7 +369,12 @@ def get_equipment_usage(ctx: Ctx, args: dict) -> dict:
         q = {"from": start.isoformat(), "to": end.isoformat()}
         found = gear.summary(ctx.conn, pid, *activity_filters(q, "", person=False))
         items = []
+        weighing = ctx.has(pid, "fitness")  # scales and weigh-ins are body data
         for d in found["devices"]:
+            if not weighing:
+                if d["kind"] == "scale":
+                    continue
+                d = {**d, "weighins": None}
             if wanted and d["key"] != wanted:
                 continue
             if wanted:
@@ -469,6 +476,7 @@ def _planned(ctx: Ctx, pid: str, start: date, end: date) -> list[dict]:
     "Planned workouts of a period (default: today and 14 days on) with steps, targets, "
     "estimated time and load, and whether each was sent to intervals.icu.",
     {"person_id": PERSON, "from": PERIOD["from"], "to": PERIOD["to"], "sport": SPORT},
+    group="activities",
 )
 def get_training_calendar(ctx: Ctx, args: dict) -> dict:
     pid = person(ctx, args)["id"]
@@ -536,6 +544,7 @@ def _scenario(raw: dict, index: int) -> dict:
         ),
         "horizon_days": integer("Days forecast ahead (default 14).", 1, 60),
     },
+    group="activities",
 )
 def suggest_training(ctx: Ctx, args: dict) -> dict:
     pid = person(ctx, args)["id"]
@@ -702,6 +711,7 @@ def _step_check(ctx: Ctx, w: dict, activity_id: int, context: dict) -> dict:
         "planned_id": integer("One planned workout, with its step check."),
         "step_details": boolean("Check the steps of every match (default only with planned_id)."),
     },
+    group="activities",
 )
 def get_plan_adherence(ctx: Ctx, args: dict) -> dict:
     c = ctx.conn

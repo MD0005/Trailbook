@@ -18,6 +18,7 @@ from .common import (
     boolean,
     choice,
     days_of,
+    file_group,
     first_day,
     integer,
     listing,
@@ -106,11 +107,12 @@ def _available(ctx: Ctx, pid: str) -> dict:
                 AND time_s >= ? AND {extra}""",
             (pid, category, metrics.PERFORMANCE_MIN_S),
         ).fetchone())  # fmt: skip
-    nightly = metrics.load(ctx, pid, [*metrics.NIGHTLY, *garminext.KEYS], date.min, ctx.today)
+    wanted = metrics.shared(ctx, pid, [*metrics.NIGHTLY, *garminext.KEYS])
+    nightly = metrics.load(ctx, pid, wanted, date.min, ctx.today)
     for name, values in nightly.items():
         if values:
             keep(name, (min(values), max(values), len(values)))
-    return {k: out[k] for k in metrics.METRICS if k in out}
+    return {k: out[k] for k in metrics.shared(ctx, pid, metrics.METRICS) if k in out}
 
 
 @tool(
@@ -133,8 +135,10 @@ def list_people(ctx: Ctx, args: dict) -> dict:
                 (pid,),
             )
         ]
+        if not ctx.has(pid, "activities"):
+            sports_ = []
         people.append({
-            "person_id": pid, "name": p["label"], "sex": p["sex"],
+            "person_id": pid, "name": p["label"], "sex": p["sex"], "shares": ctx.grants[pid],
             **({"archived": True} if p["archived"] else {}),
             "activities_by_sport": sports_,
             "available_metrics": _available(ctx, pid),
@@ -235,19 +239,26 @@ def get_daily_context(ctx: Ctx, args: dict) -> dict:
 
     pid = person(ctx, args)["id"]
     start, end = period(ctx, pid, args, "8w")
-    keys, missing = metrics.split(args.get("metrics") or CONTEXT_DEFAULT)
+    keys, missing = metrics.split(args.get("metrics") or metrics.shared(ctx, pid, CONTEXT_DEFAULT))
     group_by = args.get("group_by") or "none"
+    active = ctx.has(pid, "activities")
+    if group_by == "training_vs_rest":
+        ctx.need(pid, "activities")
     split_metric = args.get("split_metric")
     if group_by == "threshold":
         if split_metric not in metrics.METRICS or args.get("split_value") is None:
             raise ToolError("group_by=threshold needs split_metric and split_value")
-    extra = [split_metric] if group_by == "threshold" else ["activities"]
+    extra = [split_metric] if group_by == "threshold" else ["activities"] if active else []
     data = metrics.load(ctx, pid, list(dict.fromkeys([*keys, *extra])), start, end)
     ids: dict[str, list] = {}
-    for r in ctx.conn.execute(
-        f"SELECT {DAY} AS day, id FROM activities WHERE person_id = ?"
-        f" AND {DAY} BETWEEN ? AND ? ORDER BY start_time_utc",
-        (pid, start.isoformat(), end.isoformat()),
+    for r in (
+        ctx.conn.execute(
+            f"SELECT {DAY} AS day, id FROM activities WHERE person_id = ?"
+            f" AND {DAY} BETWEEN ? AND ? ORDER BY start_time_utc",
+            (pid, start.isoformat(), end.isoformat()),
+        )
+        if active
+        else ()
     ):
         ids.setdefault(r["day"], []).append(r["id"])
     days = list(days_of(start, min(end, ctx.today)))
@@ -259,7 +270,8 @@ def get_daily_context(ctx: Ctx, args: dict) -> dict:
         for k in keys:
             v = data[k].get(d)
             row.append(rounded(v[0], metrics.METRICS[k].digits) if v else None)
-        row.append(ids.get(d, []))
+        if active:
+            row.append(ids.get(d, []))
         rows.append(row)
     groups = None
     if group_by != "none":
@@ -294,7 +306,7 @@ def get_daily_context(ctx: Ctx, args: dict) -> dict:
         "units": metrics.units(keys),
         "unavailable": missing,
         **({"groups_over_whole_period": groups} if groups else {}),
-        "columns": ["day", "weekday", *keys, "activity_ids"],
+        "columns": ["day", "weekday", *keys, *(["activity_ids"] if active else [])],
         "rows": rows,
         "total_days": len(days),
         "next_cursor": cursor(at + limit, len(days)),
@@ -316,6 +328,8 @@ def get_data_coverage(ctx: Ctx, args: dict) -> dict:
         "weight_kg", "vo2max_run", "vo2max_ride", "training_load", "sleep_h", "sleep_score",
         "hrv",
     ]  # fmt: skip
+    if not args.get("metrics"):
+        asked = metrics.shared(ctx, pid, asked)
     keys, missing = metrics.split(asked)
     data = metrics.load(ctx, pid, keys, start, end)
     days = max(0, (end - start).days + 1)
@@ -367,6 +381,10 @@ def get_data_coverage(ctx: Ctx, args: dict) -> dict:
         "garmin_sleep_change": c.execute(
             "SELECT MAX(fetched_at) FROM garmin_sleep WHERE person_id = ?", (pid,)
         ).fetchone()[0],
+        "garmin_sleep_sign_in": c.execute(
+            "SELECT MAX(fetched_at) FROM garmin_web_data WHERE person_id = ? AND kind = 'sleep'",
+            (pid,),
+        ).fetchone()[0],
         "garmin_weigh_in": c.execute(
             "SELECT MAX(fetched_at) FROM garmin_weights WHERE person_id = ?", (pid,)
         ).fetchone()[0],
@@ -379,6 +397,16 @@ def get_data_coverage(ctx: Ctx, args: dict) -> dict:
             (pid, *_WELLNESS),
         )
     }
+    # what belongs to a data group not shared is left out
+    if not ctx.has(pid, "activities"):
+        recorders = []
+        del last["file_import"]
+    if not ctx.has(pid, "fitness"):
+        watches = []
+        del last["garmin_daily_summary"], last["garmin_weigh_in"]
+    if not ctx.has(pid, "sleep"):
+        del last["garmin_sleep_change"], last["garmin_sleep_sign_in"]
+    skipped = {k: v for k, v in skipped.items() if ctx.has(pid, file_group(k))}
     return {
         "person_id": pid,
         "period": span(start, end),

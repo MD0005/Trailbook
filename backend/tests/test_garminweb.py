@@ -46,6 +46,8 @@ class Script:
         self.gear_ids = [11, 12]  # the activities given to the gear g1 ...
         self.gear_m = 5000.0  # ... and its distance
         self.numbers = False  # the profile, race predictions, gear ... are answered
+        self.profile = False  # only the profile is answered, every history is empty
+        self.refused: set[str] = set()  # parts of addresses Garmin answers with an error
         self.logins = 0
         self.requests: list[str] = []
         self.urls: list[str] = []
@@ -87,6 +89,10 @@ def make_lib(script: Script):
                 raise AuthError("Session expired")
             script.requests.append(url.rsplit("/", 1)[-1])
             script.urls.append(url)
+            if any(part in url for part in script.refused):
+                raise APIError("500")
+            if script.profile and "socialProfile" in url:
+                return {"displayName": "abc", "profileId": 7}
             if script.numbers:
                 for key, answer in {
                     "socialProfile": {"displayName": "abc", "profileId": 7, "fullName": "Secret"},
@@ -538,3 +544,70 @@ def test_imported_lists_the_extra_data_with_its_source(tmp_path, monkeypatch):
     assert (row["kind"], row["source"], row["day"]) == ("extended", "Garmin extended", "2026-07-05")
     assert row["extended_contents"] == ["sleep", "stress"]  # gear_use is internal
     assert cl.get("/api/import/files?source=Upload").json()["total"] == 0
+
+
+def test_a_day_with_a_refused_part_stays_open(conn, person):
+    script = Script()
+    lib = make_lib(script)
+    sign_in(conn, lib)
+    young, old = TODAY - timedelta(days=5), TODAY - timedelta(days=30)
+    script.refused = {f"dailyStress/{young}", f"dailyStress/{old}"}
+    run = lambda h: garminweb.run_due(  # noqa: E731
+        conn, now=NOW + timedelta(hours=h), today=TODAY, lib=lib, gap=0, force=True
+    )
+    done = lambda d: conn.execute(  # noqa: E731
+        "SELECT done FROM garmin_web_days WHERE day = ?", (d.isoformat(),)
+    ).fetchone()[0]
+    run(0)
+    assert not done(young) and not done(old)  # sleep came, stress did not
+    run(4)
+    assert not done(young)  # young: asked again until it is LATE_DAYS old
+    assert done(old)  # old: one more try, then given up
+    script.refused = set()
+    run(8)
+    assert done(young)
+    assert garminweb.record(conn, "alice", "stress", young.isoformat())
+
+
+def test_history_goes_back_over_years_without_a_value(conn, person):
+    script = Script()
+    script.profile = True  # the histories need the profile; every range is answered empty
+    lib = make_lib(script)
+    sign_in(conn, lib)
+    conn.execute(
+        "INSERT INTO garmin_accounts (person_id, api_key, history_from, status, created_at)"
+        " VALUES ('alice', 'k', '2023-01-01', 'ok', '2026-01-01T00:00:00Z')"
+    )
+    starts = []
+    for h in range(6):
+        script.urls.clear()
+        garminweb.run_due(
+            conn, now=NOW + timedelta(hours=4 * h), today=TODAY, lib=lib, gap=0, force=True
+        )
+        asked = [u for u in script.urls if "functionalThresholdPower" in u]
+        starts += [u.split("/")[-2] for u in asked[1:]]  # the first one is the last 14 days
+    assert starts == sorted(starts, reverse=True) and len(set(starts)) == len(starts)
+    assert starts[-1] == "2023-01-01"  # reached the start, then nothing more
+
+
+def test_days_closed_with_something_missing_are_opened_once(conn, person):
+    script = Script()
+    lib = make_lib(script)
+    sign_in(conn, lib)
+    run = lambda h: garminweb.run_due(  # noqa: E731
+        conn, now=NOW + timedelta(hours=h), today=TODAY, lib=lib, gap=0, force=True
+    )
+    run(0)
+    day = (TODAY - timedelta(days=30)).isoformat()
+    # what an older version left behind: the day closed, its stress never stored
+    conn.execute("DELETE FROM garmin_web_data WHERE day = ? AND kind = 'stress'", (day,))
+    conn.execute("DELETE FROM settings WHERE key = 'garmin_web_reopened:alice'")
+    script.urls.clear()
+    run(4)
+    assert any(f"dailyStress/{day}" in u for u in script.urls)
+    assert garminweb.record(conn, "alice", "stress", day)
+    # no readiness on any day (the device has none): its absence opens nothing, and only once
+    conn.execute("DELETE FROM garmin_web_data WHERE day = ? AND kind = 'stress'", (day,))
+    script.urls.clear()
+    run(8)
+    assert not any(f"dailyStress/{day}" in u for u in script.urls)

@@ -20,16 +20,19 @@ import math
 import sqlite3
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+from urllib.parse import urlsplit
 
 from . import __version__, db, streams
 
 SURFACE_VERSION = 1
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"  # setting "overpass_url" overrides
-# Other public servers of the same map data, asked when the first one does not answer (a busy
-# server answers 502 / 504 for hours); not used when the person sets their own `overpass_url`.
+# Public servers of the same map data, asked in this order; the others when the first does not
+# answer. The French one comes first: it answers a route's query several times faster than the
+# main one, which is often full (502). Setting "overpass_url" replaces them all.
+OVERPASS_URL = "https://overpass.openstreetmap.fr/api/interpreter"
 OVERPASS_MIRRORS = (
-    "https://overpass.openstreetmap.fr/api/interpreter",
+    "https://overpass-api.de/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
 )
 GOOD_FOR_S = 3600.0  # the server that answered last is asked first for this long
@@ -44,15 +47,17 @@ TIMEOUT_S = 120
 # Being kind to the public server: the background run fetches BATCH activities STEP_S apart,
 # then pauses BATCH_PAUSE_S (an import that finishes starts the next batch at once). A server
 # that refuses (429, 5xx, no answer) is left alone for COOLDOWN_S, doubled with every further
-# refusal up to COOLDOWN_MAX_S (or as long as its Retry-After says); a success takes one step
-# back (not a reset: a server failing now and then keeps a long cooldown). An activity that
+# refusal in a row up to COOLDOWN_MAX_S (longer when its Retry-After says, up to
+# RETRY_AFTER_MAX_S); a success starts over (every server failed to get here, so the next
+# answer means the trouble is over). An activity that
 # failed waits ACTIVITY_RETRY_S (1 h, 4 h, then a day) so the others go on, and is asked in
 # smaller requests (CHUNK halved per failure).
 BATCH = 10
 STEP_S = 20.0
 BATCH_PAUSE_S = 600.0
 COOLDOWN_S = 600.0
-COOLDOWN_MAX_S = 6 * 3600.0
+COOLDOWN_MAX_S = 3600.0
+RETRY_AFTER_MAX_S = 6 * 3600.0
 ACTIVITY_RETRY_S = (3600.0, 4 * 3600.0, 24 * 3600.0)
 
 PAVED = {"asphalt", "paved", "concrete", "concrete:plates", "concrete:lanes", "paving_stones",
@@ -235,13 +240,13 @@ def cooldown_left(now: float | None = None) -> float:
 def _refused(retry_after: float | None, now: float | None = None) -> float:
     _cool["fails"] += 1
     wait = min(COOLDOWN_S * 2 ** (_cool["fails"] - 1), COOLDOWN_MAX_S)
-    wait = max(wait, min(retry_after or 0.0, COOLDOWN_MAX_S))
+    wait = max(wait, min(retry_after or 0.0, RETRY_AFTER_MAX_S))
     _cool["until"] = (time.time() if now is None else now) + wait
     return wait
 
 
 def _answered() -> None:
-    _cool["until"], _cool["fails"] = 0.0, max(0, _cool["fails"] - 1)
+    _cool["until"], _cool["fails"] = 0.0, 0
 
 
 def _retry_after(exc: urllib.error.HTTPError) -> float | None:
@@ -266,9 +271,10 @@ def _post(urls: list[str], query: str) -> dict:
     """The answer of the first server that gives one; the last refusal when none does. A lone
     server busy with 502 / 503 / 504 is asked once more after a few seconds."""
     last: Refused | None = None
+    failed: list[str] = []  # what each server said, for the log
     for url in urls:
         req = urllib.request.Request(
-            url, data=("data=" + urllib.request.quote(query)).encode(),
+            url, data=("data=" + urllib.parse.quote(query)).encode(),
             headers={"User-Agent": USER_AGENT, "Content-Type": "application/x-www-form-urlencoded"},
         )  # fmt: skip
         for attempt in range(2 if len(urls) == 1 else 1):
@@ -280,13 +286,21 @@ def _post(urls: list[str], query: str) -> dict:
                     time.sleep(5)
                     continue
                 last = Refused(f"HTTP {exc.code} {exc.reason}", _retry_after(exc))
+                failed.append(f"{urlsplit(url).hostname}: {last}")
                 break
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            except json.JSONDecodeError:  # an error page where the data should be
+                last = Refused("answered with an error page")
+                failed.append(f"{urlsplit(url).hostname}: {last}")
+                break
+            except (urllib.error.URLError, TimeoutError) as exc:
                 last = Refused(str(getattr(exc, "reason", exc) or exc))
+                failed.append(f"{urlsplit(url).hostname}: {last}")
                 break
             _good["url"], _good["at"] = url, time.time()
             return data
-    raise last or Refused("no map data server")
+    if last is None:
+        raise Refused("no map data server")
+    raise Refused("; ".join(failed), last.retry_after)
 
 
 def fetch_ways(

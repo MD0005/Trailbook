@@ -604,7 +604,9 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("export", help="write a migration archive (database + files)")
     p.add_argument("--out", help="folder for the archive (default: exports next to the db)")
     p.add_argument("--no-files", action="store_true", help="database and settings only")
-    p.add_argument("--include-secrets", action="store_true", help="include the people's API keys")
+    p.add_argument(
+        "--include-secrets", action="store_true", help="include API keys and the Garmin password"
+    )
     p.add_argument("--low-priority", action="store_true", help="run with the lowest CPU priority")
     p.add_argument("-q", "--quiet", action="store_true", help="print nothing")
     p.set_defaults(func=cmd_export)

@@ -1,5 +1,5 @@
 // Settings › MCP: read-only access to the data for an AI assistant (mcp/ on the server) — the
-// switch, the people shared, the address, the token and the Claude Desktop extension.
+// switch, what each person shares, the address, the token and the Claude Desktop extension.
 "use strict";
 
 // The address the assistant's computer uses. The Home Assistant app: its own port on the Home
@@ -14,6 +14,15 @@ function mcpAddress(data) {
   if (host === "localhost" || host.endsWith(".localhost")) return `http://127.0.0.1:${location.port || 80}/mcp`;
   return `${location.protocol}//${location.host}/mcp`;
 }
+
+// What a person can share, each on its own (mcp/access.py GROUPS); Health has no data yet.
+const MCP_GROUPS = [
+  ["activities", "Activities", "Activities, records, training, plans, equipment"],
+  ["sleep", "Sleep", "Nights, HRV, skin temperature"],
+  ["travel", "Travel", "Google Maps Timeline: towns, countries, home and work"],
+  ["fitness", "Fitness", "Recovery, stress, resting heart rate, steps, calories, weight"],
+  ["health", "Health", "Medical tests: not available yet", true],
+];
 
 async function settingsMcp(el) {
   let data = await api("mcp");
@@ -40,22 +49,28 @@ async function settingsMcp(el) {
         </ol>`;
     const access = `<div class="card gen-card">
       <h3>MCP</h3>
-      <div class="hint">Read-only access for an AI assistant in your local network. What it reads is sent to its provider, for example Anthropic.</div>
+      <div class="hint">Read-only access for an AI assistant in your local network.</div>
       <div class="hint">Trailbook must be running and reachable from the computer with Claude Desktop.</div>
-      ${steps}
+      ${state("So far your data has stayed private. What the assistant reads leaves your own environment and goes to an AI company, for example Anthropic.", "warn")}
+      <div class="mcp-steps">${steps}</div>
     </div>`;
     if (!on) {
       el.innerHTML = access;
       return bind();
     }
-    const person = (p) => `<div class="garmin-person mcp-person ${data.persons.includes(p.id) ? "on" : ""}"><span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span>
-      ${toggle(`data-mcp-person="${esc(p.id)}"`, data.persons.includes(p.id))}</div>`;
+    const person = (p) => {
+      const shared = data.persons[p.id] || [];
+      const badge = ([key, label, about, later]) => `<button class="badge ${shared.includes(key) ? "on" : ""}" title="${esc(about)}"
+        ${later ? "disabled" : `data-mcp-person="${esc(p.id)}" data-mcp-group="${key}"`} aria-pressed="${shared.includes(key)}">${label}</button>`;
+      return `<div class="garmin-person mcp-person ${shared.length ? "on" : ""}"><span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span>
+        <div class="badges">${MCP_GROUPS.map(badge).join("")}</div></div>`;
+    };
     el.innerHTML = `${access}
       <div class="card gen-card">
-        <h3>Shared people</h3>
-        <div class="hint">The assistant sees only the people switched on.</div>
-        <div class="garmin-people half">${people.map(person).join("")}</div>
-        ${data.persons.length ? "" : state("Switch on at least one person.", "warn")}
+        <h3>Shared data</h3>
+        <div class="hint">The assistant sees only what is switched on.</div>
+        <div class="garmin-people">${people.map(person).join("")}</div>
+        ${Object.keys(data.persons).length ? "" : state("Switch on at least one kind of data.", "warn")}
       </div>
       <div class="card gen-card">
         <h3>Connection</h3>
@@ -87,8 +102,9 @@ async function settingsMcp(el) {
     bindCopy(el);
     el.querySelector("[data-mcp-on]").onclick = () => save({ enabled: !data.enabled });
     el.querySelectorAll("[data-mcp-person]").forEach((b) => b.onclick = () => {
-      const id = b.dataset.mcpPerson;
-      save({ persons: data.persons.includes(id) ? data.persons.filter((p) => p !== id) : [...data.persons, id] });
+      const { mcpPerson: id, mcpGroup: group } = b.dataset;
+      const shared = data.persons[id] || [];
+      save({ persons: { ...data.persons, [id]: shared.includes(group) ? shared.filter((g) => g !== group) : [...shared, group] } });
     });
     const q = (s) => el.querySelector(s);
     if (!data.enabled) return;

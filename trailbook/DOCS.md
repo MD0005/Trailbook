@@ -14,8 +14,8 @@ older history. Opens from the sidebar (Ingress).
 
 ## AI assistant (MCP)
 
-Settings › MCP gives an assistant such as Claude Desktop read-only access to the training data
-of the people you pick. Switch it on, download the extension, install it on a computer in your
+Settings › MCP gives an assistant such as Claude Desktop read-only access to what you switch on
+for each person: Activities, Sleep, Travel, Fitness. Switch it on, download the extension, install it on a computer in your
 network (Claude Desktop › Settings › Extensions › Advanced settings › Install extension, not
 *Connectors*) and paste the token. The port is closed at first: enter 8100 under *Configuration* ›
 *Network*, save and restart the app (clear the field to close it again). That port serves nothing

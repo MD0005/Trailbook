@@ -32,12 +32,25 @@ class ToolError(Exception):
 @dataclass
 class Ctx:
     conn: sqlite3.Connection  # read-only
-    allowed: list[str]  # the people shared
+    grants: dict[str, list[str]]  # person id -> the data groups shared (access.GROUPS)
     data_dir: Path
     secret: str  # signs download links
     base_url: str  # of this server as the client reached it
     today: date = field(default_factory=date.today)
     cache: dict = field(default_factory=dict)
+    group: str | None = None  # the data group of the tool running; None: it checks itself
+
+    @property
+    def allowed(self) -> list[str]:
+        """The people the running tool may be asked about."""
+        return [p for p, g in self.grants.items() if self.group is None or self.group in g]
+
+    def has(self, pid: str, group: str) -> bool:
+        return group in self.grants.get(pid, ())
+
+    def need(self, pid: str, group: str) -> None:
+        if not self.has(pid, group):
+            raise ToolError(not_shared(pid, group))
 
     @property
     def uploads_dir(self) -> Path:
@@ -54,13 +67,28 @@ class Ctx:
 TOOLS: dict[str, dict] = {}
 
 
-def tool(name: str, description: str, properties: dict, required: tuple[str, ...] = ()):
+def not_shared(pid: str, group: str) -> str:
+    return f"'{pid}' does not share {group} data (Trailbook > Settings > MCP)"
+
+
+def tool(
+    name: str,
+    description: str,
+    properties: dict,
+    required: tuple[str, ...] = (),
+    group: str | None = None,
+):
+    """`group`: the data group the whole tool belongs to; without one the tool checks what it
+    reads itself."""
     schema = {"type": "object", "properties": properties, "additionalProperties": False}
     if required:
         schema["required"] = list(required)
 
     def register(fn: Callable[[Ctx, dict], dict]):
-        TOOLS[name] = {"name": name, "description": description, "schema": schema, "run": fn}
+        TOOLS[name] = {
+            "name": name, "description": description, "schema": schema, "run": fn,
+            "group": group,
+        }  # fmt: skip
         return fn
 
     return register
@@ -173,13 +201,15 @@ def person_row(ctx: Ctx, pid: str) -> sqlite3.Row:
         else None
     )
     if row is None:
+        if ctx.group and pid in ctx.grants:
+            raise ToolError(not_shared(pid, ctx.group))
         raise ToolError(f"unknown person '{pid}' (shared: {', '.join(ctx.allowed) or 'nobody'})")
     return row
 
 
 def activity(ctx: Ctx, activity_id: int) -> sqlite3.Row:
     row = ctx.conn.execute("SELECT * FROM activities WHERE id = ?", (activity_id,)).fetchone()
-    if row is None or row["person_id"] not in ctx.allowed:
+    if row is None or not ctx.has(row["person_id"], "activities"):
         raise ToolError(f"activity {activity_id} not found")
     return row
 
@@ -214,6 +244,8 @@ def first_day(ctx: Ctx, pid: str) -> date:
                 SELECT MIN({DAY}) d FROM activities WHERE person_id = :p
                 UNION ALL SELECT MIN(day) FROM garmin_days WHERE person_id = :p
                 UNION ALL SELECT MIN(day) FROM garmin_sleep WHERE person_id = :p
+                UNION ALL SELECT MIN(day) FROM garmin_web_data
+                    WHERE person_id = :p AND kind = 'sleep'
                 UNION ALL SELECT MIN(substr(ts, 1, 10)) FROM garmin_weights WHERE person_id = :p
                 UNION ALL SELECT MIN(q.day) FROM daily_parts q JOIN files f ON f.id = q.file_id
                     WHERE f.person_id = :p
@@ -463,6 +495,27 @@ def offset_of(args: dict) -> int:
 
 def cursor(offset: int, total: int) -> str | None:
     return base64.urlsafe_b64encode(str(offset).encode()).decode() if offset < total else None
+
+
+def file_group(fit_type: str | None) -> str | None:
+    """The data group of a stored file by its FIT type; None: not known."""
+    if fit_type in ("activity", "course", "workout"):
+        return "activities"
+    if fit_type in ("sleep", "hrv", "skin_temperature"):
+        return "sleep"
+    if fit_type and (
+        fit_type.startswith("monitoring")
+        or fit_type in ("weight", "health_snapshot", "respiration")
+    ):
+        return "fitness"
+    return None
+
+
+def may_read_file(ctx: Ctx, pid: str, fit_type: str | None, linked: bool) -> bool:
+    """Whether a file may be given out; `linked`: it belongs to an activity. A file of an
+    unknown kind may hold anything kept in files, so it takes all those groups."""
+    group = file_group(fit_type) or ("activities" if linked and not fit_type else None)
+    return all(ctx.has(pid, g) for g in ([group] if group else ("activities", "sleep", "fitness")))
 
 
 def safe_name(rel: str) -> str:

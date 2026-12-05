@@ -255,13 +255,18 @@ def snapshot(conn: sqlite3.Connection, now: float | None = None) -> None:
 
 
 def with_new(conn: sqlite3.Connection, counted: dict, now: float | None = None) -> dict:
-    """Add `new` = {person: records more than a day ago} to the rows of `records`. The base is
-    the newest snapshot at least 24 h old (and no older than 36 h); without one, nothing."""
+    """Add `new` = {person: records more than a day ago} to the rows of `records`, and `since`,
+    the time of the snapshot compared with. That is the newest one at least 24 h old (and no
+    older than 36 h); while there is none yet, the oldest younger one; else nothing."""
     now = time.time() if now is None else now
-    base = [s for s in _snapshots(conn) if _DAY_S <= now - s["at"] <= _DAY_S * 1.5]
-    if not base:
+    kept = [s for s in _snapshots(conn) if now - s["at"] <= _DAY_S * 1.5]
+    if not kept:
         return counted
-    before = max(base, key=lambda s: s["at"])["counts"]
+    old_enough = [s for s in kept if now - s["at"] >= _DAY_S]
+    at = max if old_enough else min
+    base = at(old_enough or kept, key=lambda s: s["at"])
+    before = base["counts"]
+    counted["since"] = base["at"]
     for g in counted["groups"]:
         for r in g["rows"]:
             old = before.get(f"{g['title']}|{r['label']}|{r['source']}", {})

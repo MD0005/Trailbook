@@ -196,6 +196,18 @@ def _build(tmp_path):
         for back in range(20, 0, -1):
             _night(c, "p", back)
         _extended(c, "p")
+        for kind, mode, metres, semantic, town in (
+            ("visit", None, None, "INFERRED_HOME", "Hometown"),
+            ("move", "car", 12000.0, None, None),
+        ):
+            c.execute(
+                """INSERT INTO travel_segments (person_id, kind, start_utc, end_utc, day, minute,
+                       seconds, mode, distance_m, lat, lon, semantic, place, country, town)
+                   VALUES ('p', ?, ?, ?, ?, 480, 600, ?, ?, 50.1234, 18.5678, ?, 'PLACEID',
+                           'POL', ?)""",
+                (kind, _day(2) + "T08:00:00Z", _day(2) + "T08:10:00Z", _day(2), mode, metres,
+                 semantic, town),
+            )  # fmt: skip
         c.execute(
             """INSERT INTO segments (id, name, polyline, point_count, distance_m, start_lat,
                    start_lon, end_lat, end_lon, bbox_min_lat, bbox_min_lon, bbox_max_lat,
@@ -242,8 +254,13 @@ def _client(path, **kw):
     return TestClient(create_app(path), **kw)
 
 
-def _enable(client, persons=("p",)):
-    r = client.put("/api/mcp", json={"enabled": True, "persons": list(persons)})
+def _share(*persons, groups=access.GROUPS):
+    return {p: list(groups) for p in persons}
+
+
+def _enable(client, persons=("p",), groups=access.GROUPS):
+    shared = _share(*persons, groups=groups)
+    r = client.put("/api/mcp", json={"enabled": True, "persons": shared})
     assert r.status_code == 200, r.text
     return r.json()["token"]
 
@@ -266,7 +283,7 @@ def _call(client, token, name, **arguments):
 def test_off_by_default_and_token(path):
     c = _client(path)
     assert c.get("/api/mcp").json() == {
-        "enabled": False, "persons": [], "token": None, "addon": False, "port": None,
+        "enabled": False, "persons": {}, "token": None, "addon": False, "port": None,
     }  # fmt: skip
     assert _rpc(c, "x", "ping").status_code == 403
     token = _enable(c)
@@ -278,7 +295,7 @@ def test_off_by_default_and_token(path):
     assert new != token and _rpc(c, token, "ping").status_code == 401
     c.put("/api/mcp", json={"enabled": False})
     assert _rpc(c, new, "ping").status_code == 403
-    assert c.put("/api/mcp", json={"persons": ["nobody"]}).status_code == 400
+    assert c.put("/api/mcp", json={"persons": {"nobody": []}}).status_code == 400
 
 
 def test_protocol(path):
@@ -291,7 +308,7 @@ def test_protocol(path):
     assert r["protocolVersion"] == protocol.VERSIONS[0]
     assert _rpc(c, token, "notifications/initialized", rid=None).status_code == 202
     tools = _rpc(c, token, "tools/list").json()["result"]["tools"]
-    assert [t["name"] for t in tools] == list(protocol.ORDER) and len(tools) == 24
+    assert [t["name"] for t in tools] == list(protocol.ORDER) and len(tools) == 25
     assert all(t["annotations"]["readOnlyHint"] for t in tools)
     assert _rpc(c, token, "resources/list").json()["error"]["code"] == -32601
     # a client of the stateless revision falls back on an empty 400
@@ -333,7 +350,7 @@ def test_only_shared_people(path):
     text, failed = _call(c, token, "search_activities", equipment_id="sn999")
     assert failed
     # nobody shared: nothing to read
-    c.put("/api/mcp", json={"persons": []})
+    c.put("/api/mcp", json={"persons": {}})
     assert _call(c, token, "list_people")[0]["people"] == []
     assert _call(c, token, "search_activities", person_id="p")[1]
 
@@ -355,6 +372,8 @@ CALLS = [
         "split_value": 7000, "metrics": ["resting_hr", "hrv"]}),
     ("get_sleep", {"last": "30d", "limit": 5}),
     ("get_sleep", {"day": _day(2)}),
+    ("get_travel", {"last": "30d"}),
+    ("get_travel", {"day": _day(2)}),
     ("get_recovery", {"last": "30d", "limit": 5}),
     ("get_recovery", {"day": _day(2)}),
     ("get_training_status", {}),
@@ -428,13 +447,12 @@ def test_answers_in_detail(path):
     c = _client(path)
     token = _enable(c, ["p", "q"])
     health, _ = _call(c, token, "get_health_trends", person_id="p", last="30d",
-                      bucket="day", metrics=["steps", "stress", "skin_temperature"])  # fmt: skip
+                      bucket="day", metrics=["steps", "stress"])  # fmt: skip
     steps = health["metrics"]["steps"]
     assert steps["sources"] == {
         "garmin_connect": {"days": steps["coverage"]["days_with_value"],
                            "first": steps["first_value_day"], "last": steps["last_value_day"]}
     }  # fmt: skip
-    assert health["unavailable"] == {"skin_temperature": "not imported yet"}
     assert health["metrics"]["stress"]["coverage"]["days_with_value"] == 0  # -1 = not measured
     cover, _ = _call(c, token, "get_data_coverage", person_id="p", last="30d",
                      metrics=["steps", "activities"])  # fmt: skip
@@ -560,9 +578,9 @@ def test_download_links(path, monkeypatch):
     rebuilt, _ = _call(c, token, "download_activity", activity_id=39, variant="export_fit")
     assert rebuilt["origin"].startswith("REBUILT")
     assert c.get(link["url"] + "x").status_code == 404
-    c.put("/api/mcp", json={"persons": []})  # access is checked again when it is opened
+    c.put("/api/mcp", json={"persons": {}})  # access is checked again when it is opened
     assert c.get(link["url"]).status_code == 404
-    c.put("/api/mcp", json={"persons": ["p"]})
+    c.put("/api/mcp", json={"persons": _share("p")})
     c.post("/api/mcp/token")  # a new token ends every link
     assert c.get(link["url"]).status_code == 404
     assert access.open_ticket("s", access.ticket("s", {"file_id": 1}, ttl=-5)) is None
@@ -630,7 +648,7 @@ def test_large_answers_ask_for_less(path, monkeypatch):
     monkeypatch.setattr(protocol, "MAX_RESULT_CHARS", 200)
     with closing(access.read_only(path)) as conn:
         result = protocol.call_tool(
-            Ctx(conn, ["p"], path.parent, "s", "http://x"), "search_activities", {}
+            Ctx(conn, _share("p"), path.parent, "s", "http://x"), "search_activities", {}
         )
     assert result["isError"] and "too large" in result["content"][0]["text"]
 
@@ -778,7 +796,7 @@ def test_another_persons_files_do_not_come_with_an_activity(path):
     text, failed = _call(c, token, "download_activity", activity_id=40)
     assert failed and "no original FIT" in text
     # q sees the own copy, without the id and day of p's activity
-    c.put("/api/mcp", json={"persons": ["q"]})
+    c.put("/api/mcp", json={"persons": _share("q")})
     listed, _ = _call(c, token, "list_source_files", person_id="q", import_status="duplicate")
     assert listed["files"][0]["file_id"] == 10 and "activity_id" not in listed["files"][0]
 
@@ -846,7 +864,7 @@ def test_a_token_replaced_during_a_request_ends_it(path, monkeypatch):
 
     def replaced(message, context):
         with closing(db.connect(path)) as w:  # between letting it in and running it
-            access.save(w, chosen=["p", "q"])
+            access.save(w, chosen=_share("p", "q"))
             access.new_token(w)
         return real(message, context)
 
@@ -867,3 +885,85 @@ def test_a_link_does_not_follow_a_reused_id(path):
     _sql(path, "UPDATE files SET person_id = 'q' WHERE id = 1")
     assert c.get(by_activity["url"]).status_code == 404
     assert c.get(by_file["url"]).status_code == 404
+
+
+def test_each_group_is_shared_on_its_own(path):
+    c = _client(path)
+    own = {"activities": "search_activities", "sleep": "get_sleep", "travel": "get_travel",
+           "fitness": "get_recovery"}  # fmt: skip
+    for group, tool in own.items():
+        token = _enable(c, groups=[g for g in access.GROUPS if g != group])
+        listed = [t["name"] for t in _rpc(c, token, "tools/list").json()["result"]["tools"]]
+        assert tool not in listed
+        text, failed = _call(c, token, tool, person_id="p")
+        assert failed, (group, text)
+    # a metric of a group not shared is refused by every tool that takes metrics
+    for group, metric in (
+        ("activities", "distance_km"),
+        ("sleep", "hrv"),
+        ("fitness", "weight_kg"),
+    ):
+        token = _enable(c, groups=[g for g in access.GROUPS if g != group])
+        for name, arguments in (
+            ("get_health_trends", {"metrics": [metric]}),
+            ("get_daily_context", {"metrics": [metric]}),
+            ("correlate_metrics", {"x": metric, "y": metric}),
+            ("evaluate_goals", {"goals": [
+                {"metric": metric, "window": "week", "op": ">=", "threshold": 1}]}),
+        ):  # fmt: skip
+            text, failed = _call(c, token, name, **arguments)
+            assert failed and "does not share" in text, (name, metric, text)
+        for name in ("list_people", "get_daily_context", "get_data_coverage"):
+            result, failed = _call(c, token, name)
+            assert not failed, (group, name, result)
+            assert f'"{metric}"' not in json.dumps(result), (group, name)
+
+
+def test_nothing_comes_through_another_group(path):
+    c = _client(path)
+    token = _enable(c, groups=["fitness"])
+    day, _ = _call(c, token, "get_recovery", day=_day(3))
+    assert day["activities"] == [] and "hrv_ms" not in day["values"]
+    context, _ = _call(c, token, "get_daily_context")
+    assert "activity_ids" not in context["columns"]
+    people, _ = _call(c, token, "list_people")
+    assert people["people"][0]["activities_by_sport"] == []
+    assert _call(c, token, "list_source_files")[0]["files"] == []
+    for name, arguments in (
+        ("inspect_fit", {"file_id": 1}),
+        ("download_activity", {"activity_id": 40}),
+        ("analyze_event_response", {"event": {}, "outcomes": ["resting_hr"]}),
+    ):
+        assert _call(c, token, name, **arguments)[1], name
+
+
+def test_travel_and_the_old_list_of_people(path):
+    c = _client(path)
+    token = _enable(c)
+    found, _ = _call(c, token, "get_travel")
+    assert found["totals"] == {"car": [12, 10, 1]} and found["rows"][0][2] == ["Hometown"]
+    day, _ = _call(c, token, "get_travel", day=_day(2))
+    assert day["rows"][0][-1] == "home"
+    for secret in ("50.12", "18.56", "PLACEID"):
+        assert secret not in json.dumps([found, day])
+    # people shared before there were groups keep what the MCP read then
+    _sql(path, "UPDATE settings SET value = ? WHERE key = ?", '["p"]', access.SETTING_PERSONS)
+    assert c.get("/api/mcp").json()["persons"] == _share("p", groups=access.BEFORE_GROUPS)
+
+
+def test_skin_temperature_and_restless_moments(path):
+    start = int(datetime.fromisoformat(_day(4)).replace(tzinfo=UTC).timestamp() * 1000)
+    with closing(db.connect(path)) as w:
+        _web(w, "p", 4, "sleep", {
+            "avgSkinTempDeviationC": -0.3,
+            "dailySleepDTO": {"sleepStartTimestampGMT": start - 1800_000,
+                              "sleepEndTimestampGMT": start + 7 * 3600_000},
+            "sleepRestlessMoments": [{"startGMT": start + 3600_000}],
+        })  # fmt: skip
+    c = _client(path)
+    token = _enable(c)
+    night, _ = _call(c, token, "get_sleep", day=_day(4))
+    assert night["night"]["skin_temp_change_c"] == -0.3
+    assert night["restless_moments"] == ["01:00"]
+    health, _ = _call(c, token, "get_health_trends", metrics=["skin_temp_change_c"])
+    assert health["metrics"]["skin_temp_change_c"]["min"] == -0.3

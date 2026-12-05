@@ -3,8 +3,9 @@
 Only `semanticSegments` is read: moves (`activity`), stays (`visit`) and the route points
 (`timelinePath`). The raw signals (30 days of GPS fixes, Wi-Fi scans) are never read.
 
-A new file is merged by local day: the days it holds replace the stored ones, every other
-day stays - a shorter or thinned export never removes anything.
+A new file only adds: the local days not stored yet. A stored day is never read again, except
+the latest one when the file reaches further into it (it was exported before the day ended).
+A way of travel the person chose (set_mode) stays.
 
 The file is read one segment at a time, so a large export fits a small computer.
 """
@@ -53,6 +54,7 @@ SIMPLIFY_M = 12.0
 CHUNK = 1 << 20
 _PENDING = "travel_pending:"
 _ERROR = "travel_error:"
+_ADDED = "travel_added:"
 
 # UN M49 sub-regions with the UN members and the two observer states in each (ISO 3166-1).
 _REGIONS = {
@@ -303,10 +305,22 @@ def _iso(epoch: float) -> str:
 
 
 def import_file(conn: sqlite3.Connection, person_id: str, path: str | Path) -> dict:
-    """Read a file and merge it into the person's travels. {days, moves, visits}."""
+    """Read a file and add what is new to the person's travels. {days (new ones), completed
+    (the latest day was filled up), moves, visits (both of what was written)}."""
     rows = parse(path)
     if not rows:
         raise ValueError("the file holds no trips and no places")
+    stored = dict(
+        conn.execute(
+            "SELECT day, MAX(end_utc) FROM travel_segments WHERE person_id = ? GROUP BY day",
+            (person_id,),
+        ).fetchall()
+    )
+    last = max(stored, default=None)
+    ends = [_iso(r["end"]) for r in rows if r["day"] == last]
+    again = last if ends and max(ends) > stored[last] else None
+    new = {r["day"] for r in rows} - set(stored)
+    rows = [r for r in rows if r["day"] in new or r["day"] == again]
     known: dict[tuple[float, float], str | None] = {}
 
     def country(point) -> str | None:
@@ -338,12 +352,15 @@ def import_file(conn: sqlite3.Connection, person_id: str, path: str | Path) -> d
         )  # fmt: skip
         for r in rows
     ]
-    days = sorted({r["day"] for r in rows})
     conn.execute("BEGIN")
     try:
-        conn.executemany(
-            "DELETE FROM travel_segments WHERE person_id = ? AND day = ?",
-            [(person_id, d) for d in days],
+        chosen = conn.execute(
+            """SELECT set_mode, start_utc FROM travel_segments
+               WHERE person_id = ? AND day = ? AND set_mode IS NOT NULL""",
+            (person_id, again),
+        ).fetchall()
+        conn.execute(
+            "DELETE FROM travel_segments WHERE person_id = ? AND day = ?", (person_id, again)
         )
         conn.executemany(
             """INSERT INTO travel_segments (person_id, kind, start_utc, end_utc, day, minute,
@@ -351,12 +368,36 @@ def import_file(conn: sqlite3.Connection, person_id: str, path: str | Path) -> d
                    end_country, town) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             values,
         )
+        conn.executemany(
+            """UPDATE travel_segments SET mode = ?1, set_mode = ?1
+               WHERE person_id = ?3 AND start_utc = ?2 AND kind = 'move'""",
+            [(mode, start, person_id) for mode, start in chosen],
+        )
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
         raise
     moves = sum(r["kind"] == "move" for r in rows)
-    return {"days": len(days), "moves": moves, "visits": len(rows) - moves}
+    return {
+        "days": len(new),
+        "completed": bool(again),
+        "moves": moves,
+        "visits": len(rows) - moves,
+    }
+
+
+# every way a trip can be given (the pages' groups are not among them)
+CHOICES = (*dict.fromkeys(MODES.values()), "other")
+
+
+def set_mode(conn: sqlite3.Connection, person_id: str, segment_id: int, mode: str) -> bool:
+    """The person's own way of travel for a trip. False: no such trip of theirs."""
+    done = conn.execute(
+        """UPDATE travel_segments SET mode = ?1, set_mode = ?1
+           WHERE id = ?2 AND person_id = ?3 AND kind = 'move'""",
+        (mode, segment_id, person_id),
+    )
+    return done.rowcount > 0
 
 
 def timeline_file(uploads_dir: Path, person_id: str) -> Path:
@@ -368,6 +409,7 @@ def timeline_file(uploads_dir: Path, person_id: str) -> Path:
 def queue(conn: sqlite3.Connection, person_id: str) -> None:
     db.set_setting(conn, _PENDING + person_id, "1")
     db.set_setting(conn, _ERROR + person_id, None)
+    db.set_setting(conn, _ADDED + person_id, None)
 
 
 def run_pending(conn: sqlite3.Connection, uploads_dir: Path) -> list[str]:
@@ -380,8 +422,10 @@ def run_pending(conn: sqlite3.Connection, uploads_dir: Path) -> list[str]:
     for (pid,) in waiting:
         try:
             result = import_file(conn, pid, timeline_file(uploads_dir, pid))
+            db.set_setting(conn, _ADDED + pid, str(result["days"]))
             done.append(
-                f"{pid}: {result['days']} days, {result['moves']} trips, {result['visits']} places"
+                f"{pid}: {result['days']} new days, {result['moves']} trips, "
+                f"{result['visits']} places"
             )
         except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
             db.set_setting(conn, _ERROR + pid, str(exc)[:300])
@@ -422,6 +466,7 @@ def info(conn: sqlite3.Connection, person_id: str) -> dict:
         "segments": count,
         "pending": db.get_setting(conn, _PENDING + person_id) == "1",
         "error": db.get_setting(conn, _ERROR + person_id),
+        "added": int(db.get_setting(conn, _ADDED + person_id) or 0),  # days, by the last file
     }
 
 

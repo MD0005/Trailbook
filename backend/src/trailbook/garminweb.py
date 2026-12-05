@@ -42,6 +42,12 @@ PENDING_S = 600  # a started sign-in waits this long for its code
 KINDS = ("sleep", "stress", "readiness")
 EXTRA = ("steps",)  # asked for every day too; days settled before it existed get only this
 EXTRA_PER_RUN = 90  # such days a run
+# settings, per person: the days with an answer Garmin refused ({day: runs it did}) ...
+FAILED_SETTING = "garmin_web_failed:"
+# ... and, per person and history kind, the oldest day asked for so far
+ASKED_SETTING = "garmin_web_asked:"
+# ... and, per person, that the days closed with something missing were opened again (once)
+REOPENED_SETTING = "garmin_web_reopened:"
 NOTIFIED_SETTING = "garmin_web_notified"  # person ids with an open Home Assistant notification
 # Garmin Connect's data API, as the library routes it (it swaps the host for the right one).
 API_BASE = "https://connect.garmin.com/gc-api"
@@ -303,6 +309,36 @@ def _floor(conn: sqlite3.Connection, person_id: str, today: date) -> date:
     return date.fromisoformat(first) if first else today - timedelta(days=365)
 
 
+def _reopen(conn: sqlite3.Connection, person_id: str) -> None:
+    """Once per person: older versions closed a day also when Garmin refused one of its answers,
+    and did not note which. So every closed day lacking a kind the person has on other days is
+    asked again (a day that really had nothing is closed again by that run)."""
+    key = REOPENED_SETTING + person_id
+    if db.get_setting(conn, key):
+        return
+    has = {
+        r[0]
+        for r in conn.execute(
+            "SELECT DISTINCT kind FROM garmin_web_data WHERE person_id = ?", (person_id,)
+        )
+    }
+    opened = 0
+    for flag, kinds in (("done", KINDS), ("extra", EXTRA)):
+        for kind in (k for k in kinds if k in has):
+            opened += conn.execute(
+                f"""UPDATE garmin_web_days SET {flag} = 0
+                    WHERE person_id = ? AND {flag} = 1 AND NOT EXISTS (
+                        SELECT 1 FROM garmin_web_data d
+                        WHERE d.person_id = garmin_web_days.person_id
+                          AND d.day = garmin_web_days.day AND d.kind = ?)""",  # noqa: S608
+                (person_id, kind),
+            ).rowcount
+    db.set_setting(conn, key, _now())
+    if opened:
+        log.info("Extra data of %s: %s days with something missing are asked again", person_id,
+                 opened)  # fmt: skip
+
+
 def _todo(
     conn: sqlite3.Connection, person_id: str, floor: date, today: date
 ) -> list[tuple[date, tuple[str, ...]]]:
@@ -347,10 +383,15 @@ def _request_of(kind: str, day: str, name: str | None = None) -> tuple[str, dict
 
 async def _fetch_days(conn, client, lib, person_id, days, today, progress, gap, name=None) -> int:
     """Ask for each day's kinds, one request at a time; returns the days that gave data. A
-    refused sign-in, a limit or a connection error stops the run (the rest is asked next time)."""
+    refused sign-in, a limit or a connection error stops the run (the rest is asked next time).
+
+    A day with an answer Garmin refused stays open, so what is missing is asked again: while it
+    is young (LATE_DAYS) every run, an older one once more; then it is given up."""
     base, got_days, fails = _base(lib), 0, 0
+    key = FAILED_SETTING + person_id
+    failed = json.loads(db.get_setting(conn, key) or "{}")
     for d, kinds in days:
-        day, got = d.isoformat(), False
+        day, got, refused = d.isoformat(), False, False
         if not name:  # the steps need the name of the profile
             kinds = tuple(k for k in kinds if k not in EXTRA)
             if not kinds:
@@ -367,13 +408,21 @@ async def _fetch_days(conn, client, lib, person_id, days, today, progress, gap, 
                 fails += 1
                 if fails >= API_FAILS:
                     raise
-                data = None
+                data, refused = None, True
             got = _store(conn, person_id, day, kind, data) or got
             if gap:
                 await asyncio.sleep(gap)
         age = (today - d).days
         regular = any(k in KINDS for k in kinds)
-        settled = regular and age >= RECENT - 1 and (got or age >= LATE_DAYS)
+        before = failed.get(day, 0)
+        give_up = refused and before >= 1 and age >= LATE_DAYS
+        closed = not refused or give_up  # nothing more to wait for from this day
+        settled = regular and closed and age >= RECENT - 1 and (got or age >= LATE_DAYS)
+        if refused and not give_up:
+            failed[day] = before + 1
+        else:
+            failed.pop(day, None)
+        db.set_setting(conn, key, json.dumps(failed))
         conn.execute(
             """INSERT INTO garmin_web_days (person_id, day, asked_at, done, extra)
                VALUES (?, ?, ?, ?, ?)
@@ -386,7 +435,7 @@ async def _fetch_days(conn, client, lib, person_id, days, today, progress, gap, 
                 day,
                 _now(),
                 int(settled),
-                int(any(k in EXTRA for k in kinds)),
+                int(closed and any(k in EXTRA for k in kinds)),
                 int(regular),
             ),
         )
@@ -635,7 +684,7 @@ def _num(v) -> bool:
 async def _fetch_history(conn, client, lib, person_id, names, floor, today, gap) -> None:
     base, fails = _base(lib), 0
 
-    async def ask(kind, path, params, a: date, b: date) -> None:
+    async def ask(kind, path, params, a: date, b: date) -> bool:
         nonlocal fails
         if gap:
             await asyncio.sleep(gap)
@@ -651,8 +700,9 @@ async def _fetch_history(conn, client, lib, person_id, names, floor, today, gap)
             fails += 1
             if fails >= API_FAILS:
                 raise
-            return
+            return False
         _keep_history(conn, person_id, kind, data)
+        return True
 
     for kind, path, params in HISTORY:
         await ask(kind, path, params, today - timedelta(days=HISTORY_RECENT), today)
@@ -660,14 +710,18 @@ async def _fetch_history(conn, client, lib, person_id, names, floor, today, gap)
             "SELECT MIN(day) FROM garmin_web_data WHERE person_id = ? AND kind = ?",
             (person_id, kind),
         ).fetchone()[0]
+        # further back from the older of: the oldest value kept, the oldest day asked for (a
+        # year without a value is not asked for again and again)
+        key = f"{ASKED_SETTING}{person_id}:{kind}"
+        reached = min(filter(None, (first, db.get_setting(conn, key))), default=None)
         end = (
-            date.fromisoformat(first) - timedelta(days=1)
-            if first
+            date.fromisoformat(reached) - timedelta(days=1)
+            if reached
             else today - timedelta(days=HISTORY_RECENT + 1)
         )
         start = max(floor, end - timedelta(days=HISTORY_STEP))
-        if first is None or (end >= start and first > floor.isoformat()):
-            await ask(kind, path, params, start, end)
+        if end >= start and await ask(kind, path, params, start, end):
+            db.set_setting(conn, key, start.isoformat())
 
 
 def _text(exc: Exception) -> str:
@@ -719,6 +773,7 @@ async def _run_person(conn, row, lib, today, progress, gap, now) -> int:
         (now.strftime("%Y-%m-%dT%H:%M:%SZ"), pid),
     )
     floor = _floor(conn, pid, today)
+    _reopen(conn, pid)
     days = _todo(conn, pid, floor, today)
     got = 0
     log.info("Extra data of %s: started, %s days to ask for (back to %s)", pid, len(days), floor)
@@ -801,6 +856,22 @@ def next_run_at(conn: sqlite3.Connection) -> datetime | None:
         if a["status"] in ("new", "ok", "error")
     ]
     return min(due, default=None)
+
+
+def job_status(conn: sqlite3.Connection) -> dict | None:
+    """The sign-in's own automatic download for Settings › Imported: {every_h, next_run_at,
+    last_run_at}, or None with nobody to ask."""
+    signed = [a for a in accounts(conn).values() if a["status"] in ("new", "ok", "error")]
+    due = next_run_at(conn)
+    if due is None:
+        return None
+    today = date.today()
+    rows = conn.execute("SELECT * FROM garmin_web WHERE status IN ('new', 'ok', 'error')")
+    return {
+        "every_h": min(_every_h(conn, r, today) for r in rows.fetchall()),
+        "next_run_at": due.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "last_run_at": max((a["last_run_at"] for a in signed if a["last_run_at"]), default=None),
+    }
 
 
 def _every_h(conn: sqlite3.Connection, row: sqlite3.Row, today: date) -> int:

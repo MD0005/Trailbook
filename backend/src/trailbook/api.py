@@ -1203,10 +1203,16 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             # what else the person has of the activity's local day (the "Go to" badge)
             local = datetime.strptime(a["start_time_utc"], "%Y-%m-%dT%H:%M:%SZ")
             a["day"] = (local + timedelta(seconds=a["utc_offset_s"] or 0)).date().isoformat()
-            a["has_sleep"] = any(
-                nights.night(d, data)
-                for d, data in nights.records(c, a["person_id"], "sleep", a["day"], a["day"])
-            )
+            # a night belongs to the day of waking up: the one before the activity is its day's,
+            # the one after is the next day's
+            after = (date.fromisoformat(a["day"]) + timedelta(days=1)).isoformat()
+            slept = {
+                d
+                for d, data in nights.records(c, a["person_id"], "sleep", a["day"], after)
+                if nights.night(d, data)
+            }
+            a["has_sleep"] = a["day"] in slept
+            a["night_after"] = after if after in slept else None
             a["has_travel"] = bool(
                 c.execute(
                     "SELECT 1 FROM travel_segments WHERE person_id = ? AND day = ? LIMIT 1",
@@ -1638,6 +1644,13 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             root = importer.folder_root(c)
             due = scheduler.next_scan_at(c)
             interval = scheduler.interval_min(c)
+            # each automatic job has its own last run (a Connect-only run is not a scan)
+            last_scan = c.execute(
+                f"""SELECT * FROM import_runs WHERE finished_at IS NOT NULL AND trigger IN
+                    ({", ".join("?" * len(scheduler.SCAN_TRIGGERS))}) ORDER BY id DESC LIMIT 1""",
+                scheduler.SCAN_TRIGGERS,
+            ).fetchone()
+            web = garminweb.job_status(c) if garminweb.available() else None
             garmin_connected = c.execute(
                 "SELECT COUNT(*) FROM garmin_accounts WHERE status != 'auth_error'"
             ).fetchone()[0]
@@ -1654,6 +1667,8 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                 "missing_to_review": undismissed_missing,
                 "garmin_connected": garmin_connected,
                 "last_run": dict(last) if last else None,
+                "last_scan": dict(last_scan) if last_scan else None,
+                "web": web,
                 "scan_interval_min": interval,
                 "next_scan_at": due.strftime("%Y-%m-%dT%H:%M:%SZ") if due else None,
             }
@@ -1844,6 +1859,17 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             raise HTTPException(400, "date as YYYY-MM-DD")
         with closing(conn()) as c:
             return JSONResponse(travel.day(c, _single_person(c, request), when))
+
+    async def travel_segment(request: Request):
+        """The way of travel the person chose for one trip."""
+        mode = (await request.json()).get("mode")
+        if mode not in travel.CHOICES:
+            raise HTTPException(400, "unknown way of travel")
+        with closing(conn()) as c:
+            pid = _single_person(c, request)
+            if not travel.set_mode(c, pid, request.path_params["id"], mode):
+                raise HTTPException(404, "no such trip")
+        return JSONResponse({"ok": True})
 
     async def travel_weather(request: Request):
         when = request.path_params["day"]
@@ -3648,6 +3674,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         Route("/api/travel/overview", travel_overview),
         Route("/api/travel/tracks", travel_tracks),
         Route("/api/travel/day/{day}", travel_day),
+        Route("/api/travel/segment/{id:int}", travel_segment, methods=["PATCH"]),
         Route("/api/travel/weather/{day}", travel_weather),
         Route("/api/travel/records", travel_records),
         Route("/api/thumbs", thumbs_get),
@@ -3680,6 +3707,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
 
     async def surface_loop():
         in_batch, importing = 0, False
+        progress = applog.Progress("surface", "Road surface")
         while True:
             wait = 3600.0
             left = surface.cooldown_left()
@@ -3689,7 +3717,12 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                 with closing(conn()) as c:
                     on = (db.get_setting(c, "surface_mode") or "background") == "background"
                     aid = surface.next_missing(c) if on else None
+                    if aid is not None and progress.due():
+                        p = surface.progress(c)
+                        progress.note(f"{p['total'] - p['done']} activities")
                 if aid is None:
+                    if on and not surface.waiting():
+                        progress.finish()
                     in_batch = 0
                 else:
 
@@ -3700,6 +3733,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                     try:
                         await run_in_threadpool(work)
                         in_batch += 1
+                        progress.done += 1
                     except OSError:  # logged by surface.compute, cooldown set
                         in_batch = 0
                     except Exception:  # noqa: BLE001 - keep the loop alive
@@ -3731,6 +3765,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
     # hour (an import brings new ones).
     async def weather_loop():
         in_batch = 0
+        progress = applog.Progress("weather", "Weather and air quality")
         while True:
             wait = 3600.0
             left = weather.cooldown_left()
@@ -3739,7 +3774,11 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             else:
                 with closing(conn()) as c:
                     next_one = weather.next_job(c)
+                    if next_one is not None and progress.due():
+                        left_of = weather.remaining(c).items()
+                        progress.note(", ".join(f"{k} {n}" for k, n in left_of if n))
                 if next_one is None:
+                    progress.finish()
                     in_batch = 0
                     if job.running():
                         wait = 60.0
@@ -3753,6 +3792,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                     try:
                         await run_in_threadpool(work)
                         in_batch += 1
+                        progress.done += 1
                     except OSError:  # logged by weather, cooldown set
                         in_batch = 0
                     except Exception:  # noqa: BLE001 - keep the loop alive

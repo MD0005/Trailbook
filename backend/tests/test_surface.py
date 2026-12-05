@@ -67,10 +67,13 @@ def test_refused_server_cools_down(monkeypatch):
     assert surface._refused(None, now=1000) == surface.COOLDOWN_S
     assert surface.cooldown_left(now=1000) == surface.COOLDOWN_S
     assert surface._refused(None, now=1000) == 2 * surface.COOLDOWN_S  # doubled
-    surface._answered()  # one step back, not a reset: the next refusal waits 2x again
+    surface._answered()  # starts over
     assert surface.cooldown_left() == 0
-    assert surface._refused(None, now=1000) == 2 * surface.COOLDOWN_S
-    assert surface._refused(10**6, now=1000) == surface.COOLDOWN_MAX_S  # capped
+    assert surface._refused(None, now=1000) == surface.COOLDOWN_S
+    for _ in range(9):
+        longest = surface._refused(None, now=1000)
+    assert longest == surface.COOLDOWN_MAX_S  # capped
+    assert surface._refused(10**6, now=1000) == surface.RETRY_AFTER_MAX_S
     reset()
     assert surface._refused(5000, now=0) == 5000  # Retry-After wins when longer
     reset()
@@ -146,7 +149,7 @@ def test_a_busy_server_falls_back_to_a_mirror(monkeypatch):
             urllib.error.HTTPError(req.full_url, 504, "Gateway Timeout", {}, None)
         ),
     )
-    with pytest.raises(surface.Refused, match="504"):
+    with pytest.raises(surface.Refused, match="openstreetmap.fr: HTTP 504.*overpass-api.de"):
         surface.fetch_ways(points, urls)
     # the person's own server is the only one asked
     monkeypatch.setattr(surface.db, "get_setting", lambda c, k: "https://own.example/api")

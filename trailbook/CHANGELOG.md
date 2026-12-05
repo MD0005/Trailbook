@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.2.0
+
+### Added
+- MCP: choose per person what the assistant may read: activities, sleep, travel, fitness.
+- MCP: a travel tool (off until you turn it on), skin temperature, restless moments and SpO2.
+- Sleep: skin temperature, restlessness, breathing disruptions and a minute-by-minute SpO2 curve
+  (Garmin Connect sign-in).
+- Sleep: nights from the Garmin Connect sign-in when the API key has none.
+- Travels: change the way of travel of a trip; your change is kept.
+- Activity: Go to the night before, the night after and the travel day.
+- Settings > Imported: one tile per automatic download or scan, with the time to the next run.
+- Settings > Storage: how many records were added since a day ago.
+- Log: progress of road surface, weather and air quality fetching.
+- First start: a short guide to adding your first data.
+
+### Changed
+- A newer Timeline file only adds new days, and the upload says how many.
+- Activity: Export and Create segment are in Options.
+- Sleep: new layout of the night page.
+- MCP: a warning that shared data leaves your home for an AI company; reconnect the assistant to
+  get the new tools.
+- Backup: exports also hold your device photos and virtual rides waiting for download.
+
+### Fixed
+- Garmin Connect sign-in: days with a refused answer are asked again, and the history download
+  goes on past years without values.
+
+### Docs
+- README: new screenshots and a Travels section.
+
 ## 0.1.40
 
 ### Added

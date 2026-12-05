@@ -7,7 +7,9 @@ Layout of an export::
     ├── trailbook.db      consistent snapshot (SQLite online backup API)
     └── files/
         ├── root/...      watched-folder files not archived yet, same structure
-        └── uploads/...   the whole archive: uploads, Garmin downloads, folder copies (_folder/)
+        ├── uploads/...   the whole archive: uploads, Garmin downloads, folder copies (_folder/)
+        ├── icu-files/... virtual rides waiting for their download (icufiles.py)
+        └── device-images/...  own device photos
 
 Settings live in the database, so they travel with it. Garmin access tokens never do; Garmin
 API keys only when asked for. The archive is written and read in chunks (ZIP64), never held
@@ -52,6 +54,8 @@ TRANSIENT_SETTINGS = (
     "import_progress", "garmin_ha_notified", "ha_sensors_sent", "restore_id", "mcp_token",
 )  # fmt: skip
 KEY_TABLES = ("garmin_accounts", "icu_accounts")  # every table with a person's API key
+# Other folders next to the database with files of the person's own; always exported.
+EXTRA_DIRS = ("icu-files", "device-images")
 
 ProgressFn = Callable[..., None]
 
@@ -155,7 +159,9 @@ def _collect(base: Path | None, arc_prefix: str, every: bool = False) -> list[tu
     return found
 
 
-def _snapshot(db_path: str | Path, target: Path, include_secrets: bool) -> dict:
+def _snapshot(
+    db_path: str | Path, target: Path, include_secrets: bool, include_files: bool = True
+) -> dict:
     """Consistent copy of the live database, cleaned of secrets and transient state."""
     with closing(db.connect(db_path, apply_migrations=False)) as src:
         with closing(sqlite3.connect(target)) as dst:
@@ -163,6 +169,8 @@ def _snapshot(db_path: str | Path, target: Path, include_secrets: bool) -> dict:
     with closing(sqlite3.connect(target, isolation_level=None)) as c:
         c.execute("PRAGMA journal_mode = DELETE")  # one self-contained file
         c.executemany("DELETE FROM settings WHERE key = ?", [(k,) for k in TRANSIENT_SETTINGS])
+        if not include_files:  # an uploaded Timeline file still waiting stays behind
+            c.execute("DELETE FROM settings WHERE key LIKE 'travel_pending:%'")
         c.execute("UPDATE garmin_accounts SET token = NULL, token_expires = NULL")
         # the optional sign-in: the tokens never go along, the password only when asked for
         c.execute("UPDATE garmin_web SET token = NULL, refresh_token = NULL, client_id = NULL")
@@ -244,11 +252,13 @@ def export(
             if arc[len(prefix):] not in archived
         ]  # fmt: skip
         items = root_items + _collect(uploads_dir(db_path), "files/uploads", every=True)
+    for name in EXTRA_DIRS:
+        items += _collect(data_dir(db_path) / name, f"files/{name}", every=True)
     total_bytes = sum(p.stat().st_size for p, _ in items)
 
     try:
         report(phase="database", done=0, total=len(items))
-        meta = _snapshot(db_path, snap, include_secrets)
+        meta = _snapshot(db_path, snap, include_secrets, include_files)
         entries: dict[str, dict] = {}
         result = ExportResult(final)
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
@@ -435,9 +445,9 @@ def _check_space(folder: Path, needed: int) -> None:
         raise BackupError(f"not enough free space: the restore needs {mb[0]} MB, {mb[1]} MB free")
 
 
-def _prepare_database(path: Path, folder_files: list[str], restore_id: str) -> int:
+def _prepare_database(path: Path, folder_files: list[str], restore_id: str, base: Path) -> int:
     """Check the database of the export and make it ready to go live: migrated, folder rows
-    pointing at the archive, no settings of the old device. Returns its activity count."""
+    pointing at the archive, no paths or settings of the old device. Returns its activity count."""
     with closing(sqlite3.connect(path)) as c:
         if c.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise BackupError("the database in the export is damaged")
@@ -446,6 +456,15 @@ def _prepare_database(path: Path, folder_files: list[str], restore_id: str) -> i
             "UPDATE files SET rel_path = ? WHERE source_rel = ? AND rel_path = source_rel",
             [(importer.folder_archive_rel(rel), rel) for rel in folder_files],
         )
+        waiting = c.execute(
+            "SELECT person_id, icu_id, path FROM icu_files WHERE path IS NOT NULL"
+        ).fetchall()
+        for pid, aid, old in waiting:  # absolute paths: of the old device
+            tail = re.split(r"[\\/]", old)[-2:]
+            c.execute(
+                "UPDATE icu_files SET path = ? WHERE person_id = ? AND icu_id = ?",
+                (str(base.joinpath("icu-files", *tail)), pid, aid),
+            )
         root = db.get_setting(c, "root")
         if root and not Path(root).is_dir():
             db.set_setting(c, "root", None)  # a folder of the old device: choose one here
@@ -507,6 +526,7 @@ def _restore(
             raise BackupError(f"the archive is incomplete ({len(missing)} files missing)")
         wanted: dict[str, str] = {}  # path in `uploads/` → its entry
         folder_files: list[str] = []  # watched-folder paths restored into the archive
+        extras: dict[str, str] = {}  # path next to the database (EXTRA_DIRS) → its entry
         for arcname in entries:
             if arcname == DB_NAME:
                 continue
@@ -515,6 +535,8 @@ def _restore(
                 folder_files.append(rel.as_posix())
             elif (rel := _safe_rel(arcname, "files/uploads")) is not None:
                 wanted[rel.as_posix()] = arcname
+            elif (rel := _safe_rel(arcname, "files")) is not None and rel.parts[0] in EXTRA_DIRS:
+                extras[rel.as_posix()] = arcname
             else:
                 raise BackupError(f"unexpected path in the archive: {arcname}")
             result.files += 1
@@ -523,7 +545,7 @@ def _restore(
         #    and for the database (its copy, the migrations, the live database's journal).
         report(phase="files", done=0, total=len(wanted))
         new = {r: a for r, a in wanted.items() if not _same_file(up_dir / r, entries[a])}
-        size = sum(entries[a].get("size", 0) for a in new.values())
+        size = sum(entries[a].get("size", 0) for a in [*new.values(), *extras.values()])
         _check_space(base, size + 3 * entries[DB_NAME].get("size", 0))
 
         # 2. Everything is unpacked and checked aside: nothing in use is touched yet.
@@ -531,11 +553,13 @@ def _restore(
             _extract(zf, arcname, entries[arcname], staging / "uploads" / rel)
             if i % 20 == 0 or i == len(new):
                 report(phase="files", done=i, total=len(new))
+        for rel, arcname in extras.items():
+            _extract(zf, arcname, entries[arcname], staging / "extra" / rel)
         report(phase="database", done=len(new), total=len(new))
         database = staging / DB_NAME
         _extract(zf, DB_NAME, entries[DB_NAME], database)
         restore_id = uuid.uuid4().hex
-        result.activities = _prepare_database(database, folder_files, restore_id)
+        result.activities = _prepare_database(database, folder_files, restore_id, base)
 
     # 3. Into place. The journal comes first, so an interruption at any point can be undone.
     plan = {"id": restore_id, "files": [[rel, (up_dir / rel).is_file()] for rel in new]}
@@ -558,6 +582,11 @@ def _restore(
     with closing(sqlite3.connect(database)) as src:
         with closing(db.connect(db_path, apply_migrations=False)) as dst:
             src.backup(dst)
+    for rel in extras:  # only now: nothing of the old data depends on them
+        (base / rel).parent.mkdir(parents=True, exist_ok=True)
+        os.replace(staging / "extra" / rel, base / rel)
+    # cached pictures are keyed by activity number: those of the replaced data go
+    shutil.rmtree(base / "thumbs", ignore_errors=True)
     for rel, arcname in wanted.items():  # files that stayed get the time they had
         if rel not in new and (mtime := entries[arcname].get("mtime_ns")):
             os.utime(up_dir / rel, ns=(mtime, mtime))

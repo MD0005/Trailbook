@@ -203,7 +203,7 @@ function trSmooth(points) {
 
 // The day's 24 hours as bands flowing into each other: what each hour goes to, as shares.
 function trHours(el, hours, height = TR_CARD_H) {
-  const W = Math.round(el.clientWidth) || 440, H = height - 22, L = 40, R = 8, T = 8, B = 36, pw = W - L - R, ph = H - T - B;
+  const W = Math.round(el.clientWidth) || 440, H = height, L = 40, R = 8, T = 8, B = 18, pw = W - L - R, ph = H - T - B;
   const X = (h) => L + (h / 24) * pw, Y = (v) => T + ph * (1 - v / 100);
   const shares = hours.map((h) => { const total = TR_PARTS.reduce((a, [k]) => a + h[k], 0); return TR_PARTS.map(([k]) => (total ? (h[k] / total) * 100 : 0)); });
   // a point at the middle of each hour, the two ends meeting over midnight
@@ -221,13 +221,12 @@ function trHours(el, hours, height = TR_CARD_H) {
   }).join("");
   const grid = [0, 25, 50, 75, 100].map((v) => `<line x1="${L}" x2="${L + pw}" y1="${Y(v)}" y2="${Y(v)}" class="wb-row-line"/><text x="${L - 5}" y="${Y(v)}" class="wb-tick" text-anchor="end" dominant-baseline="central">${v}</text>`).join("");
   const hits = hours.map((_, i) => {
-    const tip = [`${i}:00 – ${i + 1}:00`, ...TR_PARTS.map(([, l], k) => `${l} ${num(shares[i][k], 1)} %`)].join("\n");
-    return `<rect x="${X(i).toFixed(1)}" y="${T}" width="${(pw / 24).toFixed(1)}" height="${ph}" class="tr-hit" data-tip="${esc(tip)}"/>`;
+    const tip = [`<b>${i}:00 – ${i + 1}:00</b>`, ...TR_PARTS.map(([, l, c], k) => `<span class="tr-dot" style="--c:${c}"></span>${l} ${num(shares[i][k], 1)} %`)].join("\n");
+    return `<rect x="${X(i).toFixed(1)}" y="${T}" width="${(pw / 24).toFixed(1)}" height="${ph}" class="tr-hit" data-tip-html="${esc(tip)}"/>`;
   }).join("");
   const ticks = [0, 6, 12, 18, 24].map((h) => `<text x="${X(h)}" y="${T + ph + 14}" class="wb-tick" text-anchor="${h === 24 ? "end" : h ? "middle" : "start"}">${h}:00</text>`).join("");
   el.innerHTML = `<svg class="wb-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${grid}${bands}<rect class="wb-frame" x="${L}" y="${T}" width="${pw}" height="${ph}"/>${ticks}
-    <text class="wb-xtitle" transform="translate(10 ${T + ph / 2}) rotate(-90)" text-anchor="middle">Share of time (%)</text><text class="wb-xtitle" x="${L + pw / 2}" y="${H - 4}" text-anchor="middle">Hour of the day</text>${hits}</svg>
-    <div class="tr-key tr-center">${TR_PARTS.map(([, l, c]) => `<span><span class="tr-dot" style="--c:${c}"></span>${l}</span>`).join("")}</div>`;
+    <text class="wb-xtitle" transform="translate(10 ${T + ph / 2}) rotate(-90)" text-anchor="middle">Share of time (%)</text>${hits}</svg>`;
 }
 
 // The columns of the period: days while they fit (half a year on a wide screen), else weeks
@@ -255,15 +254,17 @@ const TR_COL_MIN = 4, TR_L = 48;
 // (pointing shows it alone, a click keeps it). on(days | null, mode | null): what is pointed at.
 function trPerChart(card, days, from, to, byTime, height, on, zoom) {
   const plot = card.querySelector(".chart-plot-box");
-  const W = Math.max(280, plot.clientWidth), H = height, T = 24, B = 34, R = 6, ph = H - T - B, pw = W - TR_L - R;
+  const W = Math.max(280, plot.clientWidth), H = height, B = 34, R = 6, pw = W - TR_L - R;
   const page = trColumns(days, from, to, Math.max(8, Math.floor(pw / TR_COL_MIN)));
   const n = page.cols.length, cw = pw / n, at = byTime ? 1 : 0, per = byTime ? 3600 : 1000;
   const stacked = (k) => byTime || k !== "flight";
   const sizeOf = (m) => TR_MODES.reduce((a, [k]) => a + (stacked(k) ? (m[k]?.[at] || 0) : 0), 0) / per;
-  const top = Math.max(1, ...page.cols.map((c) => sizeOf(c.m))), step = niceStep(top / 5), max = Math.ceil(top / step) * step;
+  const top = Math.max(1, ...page.cols.map((c) => sizeOf(c.m))), step = niceStep(top / 6), max = top * 1.02;
+  // above the frame: room for the planes, if any
+  const T = !byTime && page.cols.some((c) => c.m.flight) ? 18 : 8, ph = H - T - B;
   const Y = (v) => T + ph - (v / max) * ph, fmt = (v) => (byTime ? durMin(v) : trKm(v));
   let body = "", year = null;
-  for (let v = 0; v <= max + step / 2; v += step) body += `<line class="wb-row-line" x1="${TR_L}" x2="${TR_L + pw}" y1="${Y(v)}" y2="${Y(v)}"/><text class="wb-tick" x="${TR_L - 5}" y="${Y(v)}" text-anchor="end" dominant-baseline="central">${num(v, step < 1 ? 1 : 0)}</text>`;
+  for (let v = 0; v <= max; v += step) body += `<line class="wb-row-line" x1="${TR_L}" x2="${TR_L + pw}" y1="${Y(v)}" y2="${Y(v)}"/><text class="wb-tick" x="${TR_L - 5}" y="${Y(v)}" text-anchor="end" dominant-baseline="central">${num(v, step < 1 ? 1 : 0)}</text>`;
   const every = Math.max(1, Math.ceil((page.step === 1 ? 46 : 34) / cw));
   page.cols.forEach((c, i) => {
     const x = TR_L + i * cw, mid = x + cw / 2, bw = Math.max(1.5, Math.min(44, cw * 0.8));
@@ -389,7 +390,20 @@ async function trMap(id, moves, places) {
   return map;
 }
 
-const trLegend = (modes) => `<div class="tr-key">${TR_MODES.filter(([k]) => modes.has(k)).map(([k, l]) => `<span data-mode="${k}">${trIcon(k)}${l}</span>`).join("")}</div>`;
+// The ways shown on a map: a small bar of icons over its top left corner.
+const trLegend = (modes) => TR_MODES.filter(([k]) => modes.has(k)).map(([k, l]) => `<span data-mode="${k}" data-tip="${l}">${trIcon(k)}</span>`).join("");
+const trMapBox = (id) => `<div class="route-wrap"><div id="${id}" class="map tr-map"></div><div class="route-overlays"><div class="tr-maplegend" data-trkey hidden></div></div></div>`;
+function trShowLegend(root, modes) {
+  const bar = root.querySelector("[data-trkey]");
+  bar.innerHTML = trLegend(modes);
+  bar.hidden = !modes.size;
+}
+// The map card's height is dragged at its bottom edge, kept while the app is open.
+function trMapResize(id, key, map) {
+  const el = document.getElementById(id);
+  if (TAB[key]) { el.style.height = `${TAB[key]}px`; map.resize(); }
+  cardResize(el.closest(".card"), () => el.offsetHeight, (h) => { TAB[key] = h; el.style.height = `${h}px`; map.resize(); }, 220, 1000);
+}
 
 // ---- pages ------------------------------------------------------------------------------
 
@@ -444,7 +458,7 @@ async function renderTravels(tab, params) {
       <div class="card tl-card" data-tr="hours">${trHead("timer_time", "Hours of the day", "What each hour of the day goes to, as shares of the recorded time")}<div class="tl-chart" data-body></div></div>
     </div>
     <div class="card" data-tr="per">${trHead("distance_total", "")}<div class="chart-row" style="--side-w:92px"><div class="chart-plot-box"></div><div class="chart-stats"></div></div></div>
-    <div class="card">${trHead("position", "Map")}<div class="route-wrap"><div id="tr-map" class="map tr-map"></div></div><div data-trkey></div></div>`);
+    <div class="card">${trHead("position", "Map")}${trMapBox("tr-map")}</div>`);
   head.querySelector("[data-trsum]").onclick = (e) => {
     const on = !(TAB.trSummary ?? true);
     TAB.trSummary = on;
@@ -530,8 +544,9 @@ async function renderTravels(tab, params) {
   ro.observe(card);
 
   const found = await api("travel/tracks?" + q);
-  view.querySelector("[data-trkey]").innerHTML = trLegend(new Set(found.items.map((t) => t.mode)));
+  trShowLegend(view, new Set(found.items.map((t) => t.mode)));
   map = await trMap("tr-map", found.items, found.places);
+  trMapResize("tr-map", "trMapHeight", map);
   view.querySelectorAll("[data-trkey] [data-mode]").forEach((el) => {
     el.onmouseenter = () => map.trMark(["==", ["get", "mode"], el.dataset.mode]);
     el.onmouseleave = () => map.trMark(null);
@@ -638,7 +653,7 @@ function trDayStrip(segments) {
     return `<span class="tr-seg ${move ? "move" : "stay"}" data-seg="${i}" style="left:${left}%;width:${width}%${move ? `;background:${muteDark(trColor(s.mode))}` : ""}" data-tip="${esc(`${trClock(s.minute)} ${name}\n${durMin(s.seconds)}${move ? ` · ${trKm(s.distance_m)}` : ""}`)}"></span>`;
   }).join("");
   const icons = segments.filter((s) => s.kind === "move" && s.seconds >= 900).map((s) =>
-    `<span style="left:clamp(9px, ${Math.min(100, ((s.minute + s.seconds / 120) / 1440) * 100).toFixed(2)}%, calc(100% - 9px))">${trIcon(s.mode, 18)}</span>`).join("");
+    `<span data-seg="${segments.indexOf(s)}" data-pickway style="left:clamp(9px, ${Math.min(100, ((s.minute + s.seconds / 120) / 1440) * 100).toFixed(2)}%, calc(100% - 9px))">${trIcon(s.mode, 18)}</span>`).join("");
   return `<div class="tr-strip-icons">${icons}</div><div class="tr-strip">${parts}</div><div class="tr-hours">${[0, 3, 6, 9, 12, 15, 18, 21, 24].map((h) => `<span style="left:${(h / 24) * 100}%">${h}:00</span>`).join("")}</div>`;
 }
 
@@ -698,8 +713,9 @@ async function renderTravelDay(day) {
 
   const stays = trTile("", `Places visited (${num(visits.length)})`, "The stays of the day in order. Point at one to find it on the map.", metricIcon("position", 18), places);
   page.insertAdjacentHTML("beforeend", `<div class="tr-row1 tr-top" style="--n:${top.length}">${top.join("")}</div><div class="tr-row1 tr-mid">${pie}${stays}${activities}</div><div class="tr-waytiles" style="--n:${Math.max(6, ways.length)}">${ways.join("")}</div>
-    <div class="card">${trHead("timer_time", "The day hour by hour")}${trDayStrip(d.segments)}</div>
-    <div class="card">${trHead("position", "Routes")}<div class="route-wrap"><div id="tr-day-map" class="map tr-map"></div></div>${trLegend(new Set(Object.keys(mine)))}</div>`);
+    <div class="card tr-hourly">${trHead("timer_time", "The day hour by hour", "Click a trip to change its way of travel.")}${trDayStrip(d.segments)}</div>
+    <div class="card">${trHead("position", "Routes")}${trMapBox("tr-day-map")}</div>`);
+  trShowLegend(page, new Set(Object.keys(mine)));
 
   const box = page.querySelector(".tr-day-pie");
   api(`travel/weather/${day}?` + new URLSearchParams({ person: CURRENT })).then((w) => {
@@ -713,6 +729,7 @@ async function renderTravelDay(day) {
   }
   let map = null;
   map = await trMap("tr-day-map", moves.map((s) => ({ ...s, day })), visits.map((v) => [day, v.lat, v.lon, v.semantic]));
+  trMapResize("tr-day-map", "trDayMapHeight", map);
   const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
   const none = { type: "FeatureCollection", features: [] };
   // what a tile points at: a line (in its own colour) or a place
@@ -733,7 +750,11 @@ async function renderTravelDay(day) {
   const line = (polyline) => ({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: lonLat(polyline) } });
   const dot = (v) => ({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [v.lon, v.lat] } });
   // A way (tile, ring, legend, strip) or a stay (list, strip) pointed at is lit everywhere.
-  const strip = [...page.querySelectorAll("[data-seg]")];
+  const strip = [...page.querySelectorAll(".tr-seg")];
+  page.querySelector(".tr-hourly").onclick = (e) => {
+    const seg = d.segments[e.target.closest("[data-seg]")?.dataset.seg];
+    if (seg?.kind === "move") trWayMenu(e, seg, () => renderTravelDay(day));
+  };
   let shownNow = "";
   const link = (el) => {
     const seg = el?.dataset.seg != null ? d.segments[+el.dataset.seg] : null;
@@ -763,6 +784,41 @@ async function renderTravelDay(day) {
   };
   page.onmouseover = (e) => link(e.target.closest("[data-seg], [data-visit], [data-activity], [data-mode], [data-key]"));
   page.onmouseleave = () => link(null);
+}
+
+const TR_CHOICES = ["car", "motorcycle", "bus", "train", "tram", "subway", "ferry", "flight", "cycle", "walk", "run", "ski", "other"];
+
+// A trip of the strip: pick its way of travel and save it.
+function trWayMenu(event, seg, saved) {
+  document.querySelector(".tr-pop")?.remove();
+  const pop = Object.assign(document.createElement("div"), { className: "tr-pop tr-waymenu" });
+  pop.innerHTML = `<header><b>${trClock(seg.minute)} · ${trKm(seg.distance_m || 0)}</b><button class="badge" data-save>Save</button></header>
+    <div>${pickList("tr-way", TR_CHOICES.map((k) => [k, trLabel(k)]), seg.mode, () => "", (k) => trIcon(k))}</div>`;
+  document.body.appendChild(pop);
+  let mode = seg.mode;
+  pop.querySelectorAll("[data-pick]").forEach((b) => b.onclick = () => {
+    mode = b.dataset.value;
+    pop.querySelectorAll("[data-pick]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", x === b); });
+  });
+  const types = ["pointerdown", "keydown", "hashchange", "scroll"];
+  const close = (e) => {
+    if (e && ((e.type !== "hashchange" && pop.contains(e.target)) || (e.type === "keydown" && e.key !== "Escape"))) return;
+    pop.remove();
+    types.forEach((t) => removeEventListener(t, close, true));
+  };
+  types.forEach((t) => addEventListener(t, close, true));
+  pop.querySelector("[data-save]").onclick = async () => {
+    if (mode !== seg.mode) {
+      await api(`travel/segment/${seg.id}?` + new URLSearchParams({ person: CURRENT }), { method: "PATCH", body: JSON.stringify({ mode }) });
+      const at = scrollY;
+      close();
+      await saved();
+      scrollTo(0, at);
+    } else close();
+  };
+  const { width, height } = pop.getBoundingClientRect();
+  pop.style.left = `${Math.max(8, Math.min(innerWidth - width - 8, event.clientX - width / 2))}px`;
+  pop.style.top = `${Math.max(8, Math.min(innerHeight - height - 8, event.clientY + 12))}px`;
 }
 
 // ---- Statistics › Records ----------------------------------------------------------------
