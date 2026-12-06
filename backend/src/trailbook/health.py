@@ -83,7 +83,7 @@ AREAS = [
     ("dermatology", "Dermatology"),
     ("gastroenterology", "Gastroenterology"),
     ("ophthalmology", "Ophthalmology"),
-    ("ent", "ENT"),
+    ("ent", "Otolaryngology"),
     ("gynecology", "Gynecology"),
     ("urology", "Urology"),
     ("pulmonology", "Pulmonology"),
@@ -249,6 +249,10 @@ def seed(c: sqlite3.Connection) -> None:
             c.execute("INSERT OR IGNORE INTO health_kinds VALUES (?, ?, ?)", (code, name, i))
         for i, (code, name) in enumerate(AREAS):
             c.execute("INSERT OR IGNORE INTO health_areas VALUES (?, ?, ?)", (code, name, i))
+        c.execute(
+            "UPDATE health_areas SET name = ? WHERE code = 'ent' AND name = 'ENT'",
+            (dict(AREAS)["ent"],),
+        )
         for i, (code, scope, grp, name, color) in enumerate(DENTAL_CODES):
             c.execute(
                 "INSERT OR IGNORE INTO health_dental_codes (code, scope, grp, name, color, sort)"

@@ -316,7 +316,7 @@ HA_RECORDS_RETRY_S = 300  # how often record events Home Assistant missed are se
 
 # Time filter `last`: a period ending today, kept relative (a saved link stays "the last 3
 # months"): months back from today, or "ytd" from 1 January.
-LAST_MONTHS = {"1m": 1, "3m": 3, "6m": 6, "1y": 12, "2y": 24}
+LAST_MONTHS = {"1m": 1, "3m": 3, "6m": 6, "1y": 12, "2y": 24, "3y": 36}
 
 
 def last_since(key: str | None, today: date | None = None) -> str | None:

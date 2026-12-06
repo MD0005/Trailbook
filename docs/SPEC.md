@@ -1815,7 +1815,7 @@ visit, fixed — decided with the owner; the slider spans the person's entries),
 *Doctor visits › Orthopedics*, *Dentistry* — tests by kind, then *Vaccinations* and
 *Infections, illnesses, injuries*; URL `htypes` = leaves like `visit:orthopedics`,
 `test:blood`, `vaccination`, `illness`), **Add** (an `opt-panel` of rows with a hint and a badge:
-*Form*, *JSON*, *AI prompt*); at the right the switch **Overview** · **List**. No other header
+*Form*, *JSON*, *AI prompt*); on the List also **Group related** (Off | On, URL `hgroup=on`: what belongs to an illness is shown under it, indented, with a connector line, ordered by date among themselves); at the right the switch **Overview** · **List**. An entry page has **Add file** next to *Edit* (a small window: drop or *Browse*); the *Teeth* cards show the date of the state. No other header
 badges. What waits for review (proposed catalog items, unclassified results) is a **To review**
 card at the top of List, not a badge. **List** is the Activities table (date, type with icon,
 area, doctor, place, summary, files, delete; sortable); a row opens the **entry page** (`#/health/entry/<id>`, like an activity: Edit in the header, Previous / Next at the right; cards: first the type (icon and name in capitals, then *Visit date* / *Results date*, *Added date*, *Last revision*), *Doctor and place* (with how many visits there), *Attachments*; then *Reason*, *Findings*, *Recommendations* in one row, notes, *Results*, one row of **tiles of the parameters read more than once** (the current value, a mini plot of the readings around it with the printed range, the previous and next reading as links; a qualitative parameter is a row of dated chips instead), *Teeth* and dental records, related; no big Entry card). The timeline sits in one
@@ -2021,7 +2021,7 @@ Top to bottom, one card each, one left and right edge (CHARTS.md):
    Five colour groups everywhere: visits teal, procedures purple, tests blue, vaccinations yellow, illnesses and
    injuries orange. The row *Illnesses & injuries*; a short illness is an icon, a long one a bar.
    The timeline is as wide as the screen and scrolls only for histories over ~4 years.
-   Under it three cards: **Visits by specialty** (ranked bars by area), **Illnesses and injuries
+   The Overview opens on the last 3 years (all time when the record is shorter). Hovering an entry that belongs to an illness (or the illness) draws thin right-angle lines from each related entry to the illness. Under it three cards: **Visits by specialty** (ranked bars by area), **Illnesses and injuries
    per year** and **Doctor visits per year** (columns).
 2. **Dental chart** (below).
 3. **Entries per period** — stacked columns of visits, procedures, tests, vaccinations and illnesses per

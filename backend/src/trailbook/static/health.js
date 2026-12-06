@@ -118,6 +118,13 @@ function heSearchBadge(params) {
   return `<div class="badge-wrap"><label class="badge he-search ${params.q ? "on" : ""}" data-tip="Searches all text of the entries: reasons, findings, notes, drugs, results, teeth, file names. Several words must all occur. Enter applies."><span class="badge-label">Search</span><input type="search" data-he-search value="${esc(params.q || "")}" placeholder="e.g. a drug name" autocomplete="off"></label></div>`;
 }
 
+// List only: what belongs to an illness is shown under it, a little indented.
+function heGroupBadge(params) {
+  const v = params.hgroup === "on" ? "on" : "off";
+  return badgeHtml("hgroup", "Group related", v === "on" ? "On" : "Off",
+    { on: v === "on", panel: `<div class="opt-panel">${pickList("hgroup", [["off", "Off"], ["on", "On"]], v)}</div>` });
+}
+
 function heAddBadge() {
   const panel = `<div class="opt-panel he-add-panel">
     ${row(heOpt("Form", "Fill in one entry by hand."), '<button class="badge" data-he-add="form">Open form</button>')}
@@ -132,14 +139,18 @@ async function renderHealth(tab, params) {
   const route = tab === "list" ? "#/health/list" : "#/health";
   const sw = switchHtml("hetab", [["overview", "<span>Overview</span>"], ["list", "<span>List</span>"]], tab);
   view.innerHTML = `${pageHead("Health", "", sw)}<div class="he-body"><div class="page-loader">${loaderHtml()}</div></div>`;
+  // the overview opens on the last 3 years (all time when the record is shorter)
+  const dflt = tab === "overview" && !timeActive(params);
+  if (dflt) params = { ...params, last: "3y" };
   const q = heQuery(params);
   const [data, cat] = await Promise.all([heApi("entries?" + new URLSearchParams(q)), heApi("catalog")]);
   TIME_RANGE = { first: data.span.first, last: data.span.last, years: data.span.years };
+  if (dflt && data.span.first >= lastSince("3y")) params = { ...params, last: "all" };
   const head = view.querySelector(".page-head");
-  head.querySelector(".badges").innerHTML = timeBadge(params) + heTypeBadge(params, cat) + heAddBadge() + heSearchBadge(params);
+  head.querySelector(".badges").innerHTML = timeBadge(params) + heTypeBadge(params, cat) + heAddBadge() + heSearchBadge(params) + (tab === "list" ? heGroupBadge(params) : "");
   bindBadges(head);
   bindFilterBadges(head, route, params);
-  const keep = Object.fromEntries(["from", "to", "last", "years", "htypes", "q"].filter((k) => params[k]).map((k) => [k, params[k]]));
+  const keep = Object.fromEntries(["from", "to", "last", "years", "htypes", "q", "hgroup"].filter((k) => params[k]).map((k) => [k, params[k]]));
   head.querySelectorAll("[data-switch=hetab]").forEach((b) => b.onclick = () => {
     location.hash = (b.dataset.value === "list" ? "#/health/list" : "#/health") + (Object.keys(keep).length ? "?" + new URLSearchParams(keep) : "");
   });
@@ -152,6 +163,11 @@ async function renderHealth(tab, params) {
   head.querySelectorAll("[data-fapply=htype]").forEach((b) => b.onclick = () => goType(readType().types));
   head.querySelectorAll("[data-fclear=htype]").forEach((b) => b.onclick = () => goType(""));
   heBindAdd(head, cat);
+  head.querySelectorAll('[data-pick="hgroup"]').forEach((b) => b.onclick = () => {
+    const next = { ...keep };
+    if (b.dataset.value === "on") next.hgroup = "on"; else delete next.hgroup;
+    location.hash = route + (Object.keys(next).length ? "?" + new URLSearchParams(next) : "");
+  });
   const search = head.querySelector("[data-he-search]");
   search.onkeydown = (ev) => {
     if (ev.key !== "Enter") return;
@@ -162,7 +178,7 @@ async function renderHealth(tab, params) {
   const box = view.querySelector(".he-body");
   if (tab === "overview") heOverview(box, data, cat, params);
   else heList(box, data, cat, params);
-  box.insertAdjacentHTML("beforeend", `<p class="he-disclaimer">Your own record, not medical advice. Trailbook diagnoses and recommends nothing. Ask a doctor, not an AI. No warranty.</p>`);
+  box.insertAdjacentHTML("beforeend", `<p class="he-disclaimer">This is your personal record, not medical advice. Trailbook makes no diagnoses and gives no recommendations; consult a physician, not an AI assistant. Provided without warranty.</p>`);
 }
 
 // ---- Add ----------------------------------------------------------------------------------
@@ -207,7 +223,7 @@ function heOverview(box, data, cat, params) {
   const holder = box.querySelector("[data-he-timeline]");
   if (!data.entries.length) { holder.innerHTML = hint("No entries yet. Use Add to enter a visit, a test, a vaccination or an illness."); return; }
   box.insertAdjacentHTML("beforeend", `<div class="card" data-he-count>${heHead(heIcon("other", 18), "Entries per period", "How many visits, tests, vaccinations and illnesses fall into each day, week, month or year of the range.")}<div class="chart-row" style="--side-w:54px"><div class="chart-plot-box"></div><div class="chart-stats"></div></div></div>`);
-  box.insertAdjacentHTML("beforeend", `<div class="card night-tile he-tile wide he-teeth-card"><h3 class="tile-title" data-tip="The teeth today. Point at a tooth for its records and visits.">${heIcon("dentistry", 18)}<span>Teeth</span></h3><div data-he-teeth></div></div>`);
+  box.insertAdjacentHTML("beforeend", `<div class="card night-tile he-tile wide he-teeth-card"><h3 class="tile-title" data-tip="The teeth today. Point at a tooth for its records and visits.">${heIcon("dentistry", 18)}<span>Teeth</span><span class="he-asof">Latest state as of ${esc(todayDay())}</span></h3><div data-he-teeth></div></div>`);
   heTeethCard(box.querySelector(".he-teeth-card"), `dental?upto=${todayDay()}`, new Set());
   box.querySelector(".he-card-wide").insertAdjacentHTML("afterend", `<div class="he-minis"><div class="card" data-he-spec></div><div class="card" data-he-ill></div><div class="card" data-he-vis></div></div>`);
   const eligible = heEligible(data.entries, cat);
@@ -215,9 +231,11 @@ function heOverview(box, data, cat, params) {
   const draw = () => {
     heTimeline(holder, data.entries, cat, params);
     heCountChart(box.querySelector("[data-he-count]"), data.entries, params);
+    for (const k of ["ill", "vis"]) box.querySelector(`[data-he-${k}]`).innerHTML = ""; // the row is as high as the first tile
     heSpecialtyChart(box.querySelector("[data-he-spec]"), data.entries, cat);
-    heYearChart(box.querySelector("[data-he-ill]"), data.entries, params, "illness", "Illnesses and injuries per year", "How many infections, illnesses and injuries began in each year (a line).");
-    heYearChart(box.querySelector("[data-he-vis]"), data.entries, params, "visit", "Doctor visits per year", "How many doctor visits fall into each year (planned ones included).");
+    const rowH = box.querySelector("[data-he-spec]").offsetHeight;
+    heYearChart(box.querySelector("[data-he-ill]"), data.entries, params, "illness", "Illnesses and injuries per year", "How many infections, illnesses and injuries began in each year (a line).", rowH);
+    heYearChart(box.querySelector("[data-he-vis]"), data.entries, params, "visit", "Doctor visits per year", "How many doctor visits fall into each year (planned ones included).", rowH);
     const rc = box.querySelector("[data-he-res]");
     if (rc) heResultChart(rc, eligible);
   };
@@ -294,7 +312,7 @@ function heSpecialtyChart(card, entries, cat) {
     + (list.length ? `<div class="he-rank">${list.map((r) => `<div class="he-rank-row" data-ids="${r.ids}" data-tip="${esc(`${r.name}: ${num(r.v)}`)}"><span class="he-rank-name">${r.code ? heName(heAreaIcon(r.code), r.name, 16) : esc(r.name)}</span><span class="he-rank-bar"><i style="width:${(r.v / list[0].v) * 100}%"></i></span><b>${num(r.v)}</b></div>`).join("")}</div>` : hint("No doctor visits yet."));
 }
 
-function heYearChart(card, entries, params, type, title, tip) {
+function heYearChart(card, entries, params, type, title, tip, rowH = 0) {
   card.innerHTML = `${heHead(heIcon(type, 18, heGroup({ type })), title, tip)}<div class="chart-plot-box"></div>`;
   const plot = card.querySelector(".chart-plot-box");
   const { lo, hi } = heRange(entries, params);
@@ -303,7 +321,8 @@ function heYearChart(card, entries, params, type, title, tip) {
   const inYear = years.map((y) => entries.filter((e) => e.type === type && e.date.slice(0, 4) === String(y)));
   const n = inYear.map((l) => l.length), ids = inYear.map((l) => l.map((e) => e.id).join(" "));
   if (!n.some(Boolean)) { plot.innerHTML = hint(type === "illness" ? "No illnesses or injuries yet." : "No doctor visits yet."); return; }
-  const L = 28, R = 8, B = 24, T = 8, H = 150, W = Math.max(280, plot.clientWidth), pw = W - L - R, ph = H - T - B;
+  const own = plot.getBoundingClientRect().top - card.getBoundingClientRect().top;
+  const L = 28, R = 8, B = 24, T = 8, H = Math.max(150, Math.round(rowH - own - 14)), W = Math.max(280, plot.clientWidth), pw = W - L - R, ph = H - T - B;
   const top = Math.max(1, ...n), step = Math.max(1, Math.ceil(niceStep(top / 4))), max = Math.ceil(top / step) * step;
   const Y = (v) => T + ph - (v / max) * ph, cw = pw / years.length, color = HE_COLORS[type];
   let body = "";
@@ -327,11 +346,30 @@ function heCouple(box) {
     box.querySelectorAll(".he-dim").forEach((g) => g.classList.remove("he-dim"));
     box.querySelectorAll(".he-band").forEach((g) => g.remove());
   };
+  // thin right-angle lines from what belongs to an illness to that illness, on the timeline
+  const links = (src) => {
+    const svg = src.ownerSVGElement, group = src.dataset.type === "illness" ? src.dataset.entry : src.dataset.ep;
+    if (!svg || !group) return;
+    const ill = svg.querySelector(`.he-item[data-entry="${group}"]`);
+    if (!ill) return;
+    const R = 13, iy = +ill.dataset.cy, bar = ill.dataset.ax != null && ill.dataset.ax !== "";
+    let d = "";
+    for (const k of svg.querySelectorAll(`.he-item[data-ep="${group}"]`)) {
+      const kx = +k.dataset.cx, ky = +k.dataset.cy, dir = Math.sign(iy - ky) || 1;
+      let tx, endY = iy;
+      if (bar) { const ax = +ill.dataset.ax, bx = +ill.dataset.bx; tx = Math.min(Math.max(kx, ax), bx); }
+      else { tx = +ill.dataset.cx; if (Math.abs(tx - kx) < 1) endY = iy - dir * R; else tx -= Math.sign(tx - kx) * R; }
+      const sameRow = Math.abs(iy - ky) < 2;
+      d += sameRow ? `M${kx + Math.sign(tx - kx) * R} ${ky}H${tx}` : `M${kx} ${ky + dir * R}V${endY}${tx !== kx && (bar || endY === iy) ? `H${tx}` : ""}`;
+    }
+    if (d) svg.insertAdjacentHTML("beforeend", `<path class="he-band he-link" pointer-events="none" d="${d}" fill="none" stroke="var(--accent)" stroke-width="1" opacity=".7"/>`);
+  };
   box.onmouseleave = clear;
   box.onmouseover = (ev) => {
     const src = ev.target.closest?.("[data-ids]");
     clear();
     if (!src || !box.contains(src)) return;
+    if (src.classList.contains("he-item")) links(src);
     const mine = new Set(src.dataset.ids.split(" "));
     const home = src.ownerSVGElement;
     box.querySelectorAll("[data-ids]").forEach((g) => {
@@ -496,10 +534,10 @@ function heTimelineAt(entries, cat, lo, hi, today, W) {
       if (bar) {
         const b = end;
         const cy = y + 6 + lane * r.pitch;
-        body.push(`<g class="he-item he-bar he-g-${heGroup(e)} ${e.end_date ? "" : "open"}" data-entry="${e.id}" data-from="${e.date}" data-to="${e.end_date || e.date}" data-ids="${e.id}" data-tip-html="${esc(tip)}"><rect x="${a}" y="${cy}" width="${b - a}" height="16" rx="8"/>${b - a > 60 ? `<text x="${a + 8}" y="${cy + 12}">${esc(e.title.slice(0, Math.floor((b - a) / 7)))}</text>` : ""}</g>`);
+        body.push(`<g class="he-item he-bar he-g-${heGroup(e)} ${e.end_date ? "" : "open"}" data-entry="${e.id}" data-from="${e.date}" data-to="${e.end_date || e.date}" data-ids="${e.id}" data-type="${e.type}" data-ep="${e.episode_id || ""}" data-cy="${cy + 8}" data-ax="${a}" data-bx="${b}" data-tip-html="${esc(tip)}"><rect x="${a}" y="${cy}" width="${b - a}" height="16" rx="8"/>${b - a > 60 ? `<text x="${a + 8}" y="${cy + 12}">${esc(e.title.slice(0, Math.floor((b - a) / 7)))}</text>` : ""}</g>`);
       } else {
         const cx = a + S / 2, cy = y + 5 + lane * r.pitch + S / 2;
-        body.push(`<g class="he-item he-g-${heGroup(e)} ${e.planned ? "planned" : ""}" data-entry="${e.id}" data-from="${e.date}" data-to="${e.date}" data-ids="${e.id}" data-tip-html="${esc(tip)}"><circle cx="${cx}" cy="${cy}" r="${S / 2}"/><svg x="${cx - 9}" y="${cy - 9}" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="none">${HE_ICON[e.type === "visit" ? heAreaIcon(e.area) : heIconOf(e)]}</svg></g>`);
+        body.push(`<g class="he-item he-g-${heGroup(e)} ${e.planned ? "planned" : ""}" data-entry="${e.id}" data-from="${e.date}" data-to="${e.date}" data-ids="${e.id}" data-type="${e.type}" data-ep="${e.episode_id || ""}" data-cx="${cx}" data-cy="${cy}" data-tip-html="${esc(tip)}"><circle cx="${cx}" cy="${cy}" r="${S / 2}"/><svg x="${cx - 9}" y="${cy - 9}" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="none">${HE_ICON[e.type === "visit" ? heAreaIcon(e.area) : heIconOf(e)]}</svg></g>`);
       }
     }
     y += r.h;
@@ -548,6 +586,20 @@ function heList(box, data, cat, params) {
     const x = HE_SORT[sort](a, cat), y = HE_SORT[sort](b, cat);
     return (x < y ? -1 : x > y ? 1 : b.id - a.id) * (dir === "asc" ? 1 : -1);
   });
+  // Group related: the entries of an illness follow it (by date among themselves, not among
+  // the others); an entry whose illness is not in the list stays where its date puts it.
+  const kids = new Set();
+  if (params.hgroup === "on") {
+    const ids = new Set(rows.map((r) => r.id)), by = new Map();
+    for (const r of rows) if (r.episode_id && ids.has(r.episode_id) && r.type !== "illness") (by.get(r.episode_id) ?? by.set(r.episode_id, []).get(r.episode_id)).push(r);
+    const grouped = [];
+    for (const r of rows) {
+      if (r.episode_id && ids.has(r.episode_id) && r.type !== "illness") continue;
+      grouped.push(r);
+      for (const k of by.get(r.id) || []) { grouped.push(k); kids.add(k.id); }
+    }
+    rows.splice(0, rows.length, ...grouped);
+  }
   const dim = (t) => (t ? esc(t) : `<span class="hint">–</span>`);
   const columns = [
     { key: "date", label: "Date", icon: "date", sort: true, render: (e) => `${e.date_tbd ? `<span class="hint">to be set</span>` : esc(e.date)}${e.planned ? ` <span class="hint">planned</span>` : ""}` },
@@ -561,6 +613,7 @@ function heList(box, data, cat, params) {
   const body = data.entries.length ? tableHtml(columns, rows, { ...params, sort, dir }, rows.length) : hint("No entries for these filters. Use Add to enter a visit, a test, a vaccination or an illness.");
   box.innerHTML = `<div class="card he-list">${body}</div>`;
   bindTable("#/health/list", { ...params, sort, dir });
+  box.querySelectorAll("tbody tr").forEach((tr, i) => tr.classList.toggle("he-child", kids.has(rows[i]?.id)));
   const open = (id) => { location.hash = `#/health/entry/${id}`; };
   box.querySelectorAll("tbody tr").forEach((tr, i) => tr.onclick = (ev) => {
     if (ev.target.closest("[data-he-del]")) return;
@@ -684,17 +737,20 @@ function heEntryCards(e, cat, hist = {}) {
   // An illness has its symptoms and what belongs to it instead of the doctor and the attachments.
   if (illness) top.push(heCard("text", "Symptoms", "What the illness showed.", heIcon("illness", 18), heText(e.title)), related());
   else top.push(heCard("who", "Doctor and place", "Who did it and where.", heIcon("visit", 18), who), related());
-  if (!illness) top.push(heCard("files", `Attachments${e.files.length ? ` (${num(e.files.length)})` : ""}`, "Scans, photos and documents of this entry. Drop files here to add them.", heIcon("clip", 18),
-    `${heFilesHtml(e)}<div class="he-drop-hint" data-he-zone>${e.files.length ? "Drop more files here" : "Drop files here"}</div>`));
+  if (!illness) top.push(heCard("files", `Attachments${e.files.length ? ` (${num(e.files.length)})` : ""}`, "Scans, photos and documents of this entry. Add a file with the button at the top, or drop it on the page.", heIcon("clip", 18),
+    e.files.length ? heFilesHtml(e) : hint("No files yet.")));
   const text = [];
-  if (e.reason) text.push(heCard("text he-min3", "Reason", "Why it was done.", heIcon("visit", 18), heText(e.reason)));
-  if (e.findings) text.push(heCard("text he-min3", "Findings", "What was found.", heIcon("imaging", 18), heText(e.findings)));
-  if (e.recommendations) text.push(heCard("text he-min3", "Recommendations", "What the doctor advises. Referrals are the last lines.", heIcon("other", 18), heText(e.recommendations)));
-  cards.push(...text);
-  if (e.notes) cards.push(heCard("text", "Notes", "Your own notes.", heIcon("other", 18), heText(e.notes)));
+  const texts = [
+    [e.reason, "Reason", "Why it was done.", "visit"], [e.findings, "Findings", "What was found.", "imaging"],
+    [e.recommendations, "Recommendations", "What the doctor advises. Referrals are the last lines.", "other"], [e.notes, "Notes", "Your own notes.", "other"],
+  ].filter(([t]) => t);
+  // a long text (over 300 characters) takes the empty places left in the last row of the cards
+  const free = (3 - (texts.length % 3)) % 3;
+  const longest = free ? texts.reduce((best, t, i) => (i >= texts.length - (3 - free) && t[0].length > 300 && (best < 0 || t[0].length > texts[best][0].length) ? i : best), -1) : -1;
+  texts.forEach(([t, title, tip, icon], i) => cards.push(heCard(`text he-min3${i === longest ? ` span${1 + free}` : ""}`, title, tip, heIcon(icon, 18), heText(t))));
   const reviewAt = cards.length; // the review sits under the notes, right before the results
   if (e.results.length) cards.push(heCard("wide", `Results (${num(e.results.length)})`, "Every measured value with the range printed on the document.", heIcon("blood", 18), heResultsHtml(e)));
-  if (e.dental.length || e.area === "dentistry") cards.push(`<div class="card night-tile he-tile wide he-teeth-card"><h3 class="tile-title" data-tip="The teeth as of this visit. Point at a tooth for its records and visits; the teeth treated at this visit have a frame.">${heIcon("dentistry", 18)}<span>Teeth</span></h3><div data-he-teeth></div></div>`);
+  if (e.dental.length || e.area === "dentistry") cards.push(`<div class="card night-tile he-tile wide he-teeth-card"><h3 class="tile-title" data-tip="The teeth as of this visit. Point at a tooth for its records and visits; the teeth treated at this visit have a frame.">${heIcon("dentistry", 18)}<span>Teeth</span><span class="he-asof">State as of ${esc(e.date)}</span></h3><div data-he-teeth></div></div>`);
   const tiles = heHistoryTiles(e, hist);
   if (tiles) cards.push(tiles);
   if (e.dental.length) {
@@ -919,9 +975,9 @@ async function renderHealthEntry(id) {
   const kind = heKindName(e, cat);
   view.innerHTML = `${backFrom("hentry", "#/health/list", "Health list")}
     <div class="page-head"><h2 class="tb-activity-name">${heIcon(heIconOf(e), 24, heGroup(e))}<span>${esc(kind)}</span><span class="head-date">${esc(heWhen(e))}</span></h2>
-      <div class="badges"><button class="badge" data-edit>Edit</button>
+      <div class="badges"><button class="badge" data-edit>Edit</button>${e.type !== "illness" ? `<button class="badge" data-add-file>Add file</button>` : ""}
         ${e.planned ? `<button class="badge" data-done>Mark done</button>` : ""}${e.review ? `<button class="badge" data-confirm>Mark reviewed</button>` : ""}
-        <input type="file" multiple hidden data-input></div><span class="spacer"></span>
+        </div><span class="spacer"></span>
       ${prevNextHtml(e.prev_id && `#/health/entry/${e.prev_id}`, e.next_id && `#/health/entry/${e.next_id}`, "entry")}</div>
     <div class="night-page he-cards">${heEntryCards(e, cat, hist)}</div>`;
   view.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => { location.hash = b.dataset.go; }));
@@ -931,9 +987,7 @@ async function renderHealthEntry(id) {
   act("[data-done]", "done");
   act("[data-confirm]", "confirm");
   const add = async (files) => { await heUploadAll(+id, files); route(); };
-  const input = q("[data-input]");
-  q("[data-he-zone]")?.addEventListener("click", () => input.click());
-  input.onchange = () => add([...input.files]);
+  q("[data-add-file]")?.addEventListener("click", () => heAddFileDialog(add));
   // the description of each parameter from MedlinePlus (once; only the name is sent); without a
   // sure match a link to its search
   const pending = [...view.querySelectorAll("[data-he-info]")];
@@ -953,9 +1007,8 @@ async function renderHealthEntry(id) {
   const histBox = q(".he-hist");
   if (histBox) heFitHist(histBox);
   const page = q(".he-cards");
-  page.addEventListener("dragover", (ev) => { if (ev.dataTransfer?.types?.includes("Files")) { ev.preventDefault(); q("[data-he-zone]")?.classList.add("dropping"); } });
-  page.addEventListener("dragleave", (ev) => { if (!page.contains(ev.relatedTarget)) q("[data-he-zone]")?.classList.remove("dropping"); });
-  page.addEventListener("drop", (ev) => { ev.preventDefault(); add([...ev.dataTransfer.files]); });
+  page.addEventListener("dragover", (ev) => { if (ev.dataTransfer?.types?.includes("Files")) ev.preventDefault(); });
+  page.addEventListener("drop", (ev) => { ev.preventDefault(); if (e.type !== "illness") add([...ev.dataTransfer.files]); });
   view.querySelectorAll("[data-he-view]").forEach((b) => b.onclick = async (ev) => {
     const f = e.files.find((x) => x.id === +b.dataset.heView);
     if (ev.target.closest("[data-he-file-del]")) {
@@ -1038,6 +1091,22 @@ function heConfirm(text, ok) {
     dlg.addEventListener("close", () => resolve(answer));
     dlg.showModal();
   });
+}
+
+// A small window to drop files into or to browse for them; `add` uploads them.
+function heAddFileDialog(add) {
+  const dlg = heDialog("he-addfile", `<div class="wo-head"><h3>Add files</h3></div>
+    <div class="he-zone" data-he-zone><span>Drop files here</span><span class="hint">or</span><button type="button" class="badge" data-he-pick>Browse</button><input type="file" multiple hidden></div>
+    <div class="wo-foot"><span class="spacer"></span><button class="badge" data-close>Cancel</button></div>`);
+  const input = dlg.querySelector("input[type=file]"), zone = dlg.querySelector("[data-he-zone]");
+  const take = async (list) => { if (!list.length) return; dlg.close(); await add(list); };
+  dlg.querySelector("[data-close]").onclick = () => dlg.close();
+  dlg.querySelector("[data-he-pick]").onclick = () => input.click();
+  input.onchange = () => take([...input.files]);
+  zone.addEventListener("dragover", (ev) => { ev.preventDefault(); zone.classList.add("dropping"); });
+  zone.addEventListener("dragleave", () => zone.classList.remove("dropping"));
+  zone.addEventListener("drop", (ev) => { ev.preventDefault(); ev.stopPropagation(); take([...ev.dataTransfer.files]); });
+  dlg.showModal();
 }
 
 function heViewer(f) {
