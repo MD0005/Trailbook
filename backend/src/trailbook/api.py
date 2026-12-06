@@ -257,7 +257,7 @@ IMPORT_ITEMS_SQL = """
            'Garmin extended ' || e.day,
            'extended',
            'extended stress sleep stages breathing readiness steps training status endurance '
-               || 'gear ftp lactate threshold race predictions',
+               || 'gear ftp lactate threshold race predictions fitness age',
            e.day,
            'Garmin extended'
     FROM garmin_web_data e
@@ -2127,6 +2127,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         # one, None before the first
         with closing(conn()) as c:
             kept = garminweb.thresholds(c, pid)
+            aged = garminweb.fitness_age(c, pid)
         days = [d["date"] for d in series]
         fields = {
             "ftp_w": kept["ftp"], "lt_speed": kept["lactate_speed"], "lt_hr": kept["lactate_hr"],
@@ -2138,6 +2139,10 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                 ("race_half", "timeHalfMarathon"), ("race_marathon", "timeMarathon"),
             )
         }  # fmt: skip
+        fields |= {
+            name: {day: round(v[key], 1) for day, v in aged["days"].items() if key in v}
+            for name, key in (("fitness_age", "value"), ("fitness_age_goal", "achievable"))
+        }
         for name, by_day in fields.items():
             for d, v in zip(series, garminweb.fill_forward(days, by_day), strict=True):
                 d[name] = v
@@ -2146,6 +2151,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                 "series": shown,
                 "first": series[0]["date"] if series else None,
                 "methods": methods,
+                "age": aged["age"],
                 "thresholds": th["effective"],
                 "pending": th["pending"],
                 "warnings": warnings,

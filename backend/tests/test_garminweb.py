@@ -105,6 +105,15 @@ def make_lib(script: Script):
                     "lactateThresholdSpeed": [{"from": "2026-07-02", "value": 0.4}],
                     "lactateThresholdHeartRate": [{"from": "2026-07-02", "value": 170.0}],
                     "trainingstatus": {"mostRecentVO2Max": {}},
+                    "fitnessage-service/fitnessage": {
+                        "chronologicalAge": 40, "fitnessAge": 31.4,
+                        "achievableFitnessAge": 29.0, "lastUpdated": "2026-07-10T00:00:00.0",
+                    },
+                    "fitnessage-service/stats": [
+                        {"calendarDate": "2026-07-01",
+                         "values": {"fitnessAge": 32.5, "achievableFitnessAge": 29.0, "rhr": 50}},
+                        {"calendarDate": "2026-07-02", "values": {}},
+                    ],
                     "endurancescore": {"overallScore": 60},
                     "filterGear": [{"uuid": "g1"}],
                     "gear/stats/g1": {
@@ -403,6 +412,12 @@ def test_the_persons_own_numbers_are_kept_once_a_run(conn, person):
     }  # fmt: skip
     assert garminweb.record(conn, "alice", "race", "2026-07-10") is None
     assert garminweb.record(conn, "alice", "ftp", "2026-07-01") == {"value": 250.0}
+    # the fitness age: the daily history and the answer with the person's age
+    aged = garminweb.fitness_age(conn, "alice")
+    assert aged["age"] == 40
+    assert aged["days"]["2026-07-01"] == {"value": 32.5, "achievable": 29.0, "rhr": 50}
+    assert aged["days"]["2026-07-10"] == {"value": 31.4, "achievable": 29.0}
+    assert "2026-07-02" not in aged["days"]
     assert garminweb.record(conn, "alice", "lactate_speed", "2026-07-02") == {"value": 0.4}
     assert garminweb.record(conn, "alice", "lactate_hr", "2026-07-02") == {"value": 170.0}
 

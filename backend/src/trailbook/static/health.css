@@ -22,10 +22,6 @@
 .he-item.planned circle { stroke-dasharray: 3 3; fill: transparent; }
 .he-item:hover circle { fill: color-mix(in srgb, currentColor 14%, var(--surface)); }
 .he-item .he-clip { color: var(--fg); }
-.he-bar rect { fill: color-mix(in srgb, currentColor 22%, var(--surface)); stroke: currentColor; stroke-width: 1.2; }
-.he-bar.open rect { fill: color-mix(in srgb, currentColor 14%, var(--surface)); }
-.he-bar:hover rect { fill: color-mix(in srgb, currentColor 36%, var(--surface)); }
-.he-bar text { fill: var(--fg); font-size: 11px; pointer-events: none; }
 
 /* list: the Activities table */
 .he-list tbody tr { cursor: pointer; }
@@ -385,3 +381,13 @@ table.he-res tr[data-he-row].hl td { background: color-mix(in srgb, var(--accent
 .he-eye-metrics a.he-eye-reading:hover { border-color: var(--accent); }
 a.he-eye-axis:hover b { color: var(--accent); }
 .he-eye-reading:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Timeline: how long an illness lasted, barely there */
+.he-item .he-span { fill: color-mix(in srgb, currentColor 8%, transparent); stroke: currentColor; stroke-width: 1; stroke-dasharray: 3 3; stroke-opacity: .4; }
+.he-item:hover .he-span { fill: color-mix(in srgb, currentColor 16%, transparent); stroke-opacity: .7; }
+/* Eyes: the eyes and their readings in the middle of a tall card */
+.he-eyes-card { display: flex; flex-direction: column; }
+.he-eyes-card > .he-eyes { width: 100%; margin: auto; }
+/* a dimmed icon stays opaque inside, so a line behind it does not show through */
+.he-item.he-dim { opacity: 1; }
+.he-item.he-dim circle { stroke-opacity: .2; } .he-item.he-dim svg, .he-item.he-dim .he-span { opacity: .2; }

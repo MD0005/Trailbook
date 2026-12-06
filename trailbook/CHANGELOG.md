@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.5
+
+### Added
+- Fitness age (with the optional Garmin sign-in): a chart at the bottom of Fitness and a tile in
+  Wellbeing > Body instead of VO2 max, shown only when there is data.
+
+### Changed
+- Health timeline: an illness with a duration has its icon at the start and a faint capsule to the
+  end; pointing at an icon dims the unrelated ones.
+- Health: the content of the Eyes card is centred.
+
+### Fixed
+- Health timeline: the pointer line and the links to an illness no longer run over the icons.
+
 ## 0.2.4
 
 ### Added

@@ -224,6 +224,25 @@ def thresholds(conn: sqlite3.Connection, person_id: str) -> dict[str, dict]:
     return out
 
 
+def fitness_age(conn: sqlite3.Connection, person_id: str) -> dict:
+    """Garmin's fitness age: {"days": {day: {value, achievable?, body_fat?, rhr?,
+    vigorous_days?}}, "age": the person's age in the latest answer or None}."""
+    days = dict(records(conn, person_id, "fitness_age", "0000-01-01", "9999-12-31"))
+    now = conn.execute(
+        "SELECT data FROM garmin_web_data WHERE person_id = ? AND kind = 'fitness_age_now'"
+        " ORDER BY day DESC LIMIT 1",
+        (person_id,),
+    ).fetchone()
+    latest = decode(now[0]) if now else {}
+    if _num(latest.get("fitnessAge")) and (day := str(latest.get("lastUpdated") or "")[:10]):
+        achievable = latest.get("achievableFitnessAge")
+        days.setdefault(day, {"value": latest["fitnessAge"]})
+        if _num(achievable):
+            days[day].setdefault("achievable", achievable)
+    age = latest.get("chronologicalAge")
+    return {"days": dict(sorted(days.items())), "age": age if _num(age) else None}
+
+
 def fill_forward(days: list[str], by_day: dict) -> list:
     """The latest value up to each of `days` (in order); None before the first."""
     known, k, cur, out = sorted(by_day.items()), 0, None, []
@@ -455,6 +474,7 @@ SNAPSHOTS = (
     ("training_status", "/metrics-service/metrics/trainingstatus/aggregated/{day}", None),
     ("endurance", "/metrics-service/metrics/endurancescore", {"calendarDate": "{day}"}),
     ("gear", "/gear-service/gear/filterGear", {"userProfilePk": "{pk}"}),
+    ("fitness_age_now", "/fitnessage-service/fitnessage/{day}", None),  # with the person's age
 )
 _LT = {"sport": "RUNNING", "aggregation": "daily", "aggregationStrategy": "LATEST"}
 HISTORY = (  # kind, path, parameters of a range a..b
@@ -478,6 +498,15 @@ HISTORY = (  # kind, path, parameters of a range a..b
         "/biometric-service/stats/lactateThresholdHeartRate/range/{a}/{b}",
         lambda a, b: _LT,
     ),
+    ("fitness_age", "/fitnessage-service/stats/daily/{a}/{b}", lambda a, b: None),
+)
+SHORT_SPAN = {"fitness_age": 27}  # Garmin refuses a longer range: more requests a run instead
+AGE_KEYS = (  # kept name, Garmin's name in `values`
+    ("value", "fitnessAge"),
+    ("achievable", "achievableFitnessAge"),
+    ("body_fat", "bodyFat"),
+    ("rhr", "rhr"),
+    ("vigorous_days", "vigorousDaysAvg"),
 )
 RACE_KEYS = ("time5K", "time10K", "timeHalfMarathon", "timeMarathon")
 HISTORY_RECENT = 14  # days a run asks again
@@ -635,7 +664,7 @@ async def _fetch_gear_use(conn, client, lib, person_id, names, gap) -> None:
 
 
 EXTRA_CONTENT = ("sleep", "stress", "readiness", "steps", "training_status", "endurance", "gear",
-                 "race", "ftp", "lactate_speed", "lactate_hr")  # fmt: skip
+                 "race", "ftp", "lactate_speed", "lactate_hr", "fitness_age")  # fmt: skip
 
 
 def contents(kinds: list[str]) -> list[str]:
@@ -669,7 +698,12 @@ def _keep_history(conn, person_id: str, kind: str, data) -> None:
     for item in data if isinstance(data, list) else []:
         if not isinstance(item, dict):
             continue
-        if kind == "race":
+        if kind == "fitness_age":
+            got = item.get("values") if isinstance(item.get("values"), dict) else {}
+            values = {name: got[key] for name, key in AGE_KEYS if _num(got.get(key))}
+            if "value" in values and item.get("calendarDate"):
+                _store(conn, person_id, item["calendarDate"], kind, values)
+        elif kind == "race":
             values = {k: item[k] for k in RACE_KEYS if _num(item.get(k))}
             if values and item.get("calendarDate"):
                 _store(conn, person_id, item["calendarDate"], kind, values)
@@ -719,9 +753,13 @@ async def _fetch_history(conn, client, lib, person_id, names, floor, today, gap)
             if reached
             else today - timedelta(days=HISTORY_RECENT + 1)
         )
-        start = max(floor, end - timedelta(days=HISTORY_STEP))
-        if end >= start and await ask(kind, path, params, start, end):
+        step = SHORT_SPAN.get(kind, HISTORY_STEP)
+        for _ in range(HISTORY_STEP // step):  # a year further back a run
+            start = max(floor, end - timedelta(days=step))
+            if end < start or not await ask(kind, path, params, start, end):
+                break
             db.set_setting(conn, key, start.isoformat())
+            end = start - timedelta(days=1)
 
 
 def _text(exc: Exception) -> str:

@@ -3006,3 +3006,12 @@ td.content-cell:has(.day-parts) { white-space: nowrap; } /* name and its content
 /* Wellbeing › HRV: illnesses and procedures under the axis */
 .rc-health { cursor: pointer; } .rc-health:hover g { opacity: .75; }
 .rc-health-n { font-size: 9px; font-weight: 600; fill: var(--muted); }
+
+/* Wellbeing > Body: the fitness age tile */
+.wb-age-main { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.wb-age-main b { font-size: 44px; font-weight: 600; line-height: 1; color: var(--c); }
+.wb-age-main span { font-size: 13px; color: var(--muted); }
+.wb-age-scale { position: relative; height: 6px; border-radius: 3px; margin: 14px 8px 12px; background: color-mix(in srgb, var(--fg) 18%, transparent); flex: none; }
+.wb-age-scale i { position: absolute; top: 50%; width: 13px; height: 13px; border-radius: 50%; transform: translate(-50%, -50%); border: 2px solid var(--surface); }
+.wb-age-scale::before { content: ""; position: absolute; inset: -8px -8px; } /* a wider area for the tooltip */
+i.wb-age-now { background: var(--c); } i.wb-age-goal { background: #e8833a; } i.wb-age-age { background: var(--muted); }

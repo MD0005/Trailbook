@@ -814,6 +814,13 @@ With the Garmin Connect sign-in, from what Garmin keeps itself (the history is r
   from your recent training and fitness; Garmin gives one for every day. The trend is the same fit as
   the weight's. *Progress* is the change of the predicted time over the period (negative: faster).
 
+## Fitness age
+
+With the Garmin Connect sign-in, Garmin's own number, taken as it is (not computed by Trailbook):
+the age your body performs like, from vigorous activity, resting heart rate and body fat or BMI.
+Lower is younger. *Achievable* is Garmin's own value too; it can be above your current fitness
+age. *Your age* is the age in Garmin Connect. Not every account or watch has it.
+
 ## Wellbeing › Body
 
 - **Weigh-ins** come from a scale's FIT files and from Garmin Connect (scale and manual entries);

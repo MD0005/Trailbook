@@ -725,8 +725,10 @@ const ICON_VO2 = svg(`<path d="M12 4v7"/><path d="M12 11c-1.5 0-2.5 1-4 1.5S4 14
 const ICON_FTP = svg(`<path d="M13.5 2.5 5 13.5h6l-1 8 8.5-11h-6Z"/>`);
 const ICON_LT = svg(`<path d="M12 3s-6 6.5-6 11a6 6 0 0 0 12 0c0-4.5-6-11-6-11Z"/>`);
 const ICON_RACE = svg(`<path d="M5 21V4"/><path d="M5 4h12l-2.5 4 2.5 4H5"/>`);
+const ICON_AGE = svg(`<circle cx="12" cy="5.5" r="2.5"/><path d="M7 21l2-7-2-3 3-2h4l3 2-2 3 2 7M12 14v7"/>`);
 const FITNESS_SECTIONS = [["fitness", "Fitness", ICON_FITNESS], ["form", "Form", ICON_FORM], ["vo2max", "VO2 max", ICON_VO2],
-  ["ftp", "FTP", ICON_FTP], ["lactate", "Lactate threshold", ICON_LT], ["race", "Race predictions", ICON_RACE]];
+  ["ftp", "FTP", ICON_FTP], ["lactate", "Lactate threshold", ICON_LT], ["race", "Race predictions", ICON_RACE], ["fitness_age", "Fitness age", ICON_AGE]];
+const BOTTOM_CHARTS = ["race", "fitness_age"]; // their own group, under the others
 // VO2 max lines (pastel, docs/CHARTS.md): running and cycling, each the watch's own estimate
 const VO2_COLORS = { run: "#e0a36f", ride: "#6fb3a4" };
 // Pastel zone colours (docs/CHARTS.md): the form line, its bands and the summary use them.
@@ -772,7 +774,8 @@ async function renderFitness(params) {
   const { types, workouts, ...time } = filterQuery(params); // Fitness: the time filter only
   const data = await api("fitness?" + new URLSearchParams({ person: CURRENT, ...time }));
   const s = data.series;
-  const toggles = `<div class="switch" role="group">${FITNESS_SECTIONS.map(([k, l, icon]) =>
+  const aged = s.some((d) => d.fitness_age != null); // its button only when there is something
+  const toggles = `<div class="switch" role="group">${FITNESS_SECTIONS.filter(([k]) => k !== "fitness_age" || aged).map(([k, l, icon]) =>
     `<button class="${shown.has(k) ? "on" : ""}" data-fsec="${k}" aria-pressed="${shown.has(k)}">${icon}<span>${l}</span></button>`).join("")}</div>`;
   const showSummary = TAB.kpis ?? false;
   const optionsPanel = `<div class="opt-panel">
@@ -811,8 +814,9 @@ async function renderFitness(params) {
     x: Date.parse(a.day + "T00:00:00Z") / 1000, icon: typeIcon(a.activity_type, 16), href: `#/activity/${a.id}`, act: a,
   })).sort((p, q) => p.x - q.x);
   const health = typeof heBriefMarks === "function" ? await heBriefMarks(s[0].date, s[s.length - 1].date) : [];
-  const rest = () => fitnessSeries(days, { marks, health, opt }).filter((x) => x.key !== "race");
-  const raceOf = () => fitnessSeries(days, { marks, health, opt }).find((x) => x.key === "race");
+  const built = () => fitnessSeries(days, { marks, health, opt, age: data.age });
+  const rest = () => built().filter((x) => !BOTTOM_CHARTS.includes(x.key));
+  const bottomOf = () => built().filter((x) => BOTTOM_CHARTS.includes(x.key));
   const all = rest();
   const order = UI.data["fitness-chart-order"] || [];
   all.sort((p, q) => (order.indexOf(p.key) + 1 || 99) - (order.indexOf(q.key) + 1 || 99));
@@ -829,19 +833,19 @@ async function renderFitness(params) {
       saveUi("fitness-chart-order", full);
     },
   });
-  const race = raceOf();
-  FITNESS_RACE = race ? chartGroup(view.querySelector("[data-frace]"), {
-    x: { date: xs }, kind: "date", series: [race], shared, hidden: shown.has("race") ? [] : ["race"], onState: realign,
+  const bottom = bottomOf();
+  FITNESS_RACE = bottom.length ? chartGroup(view.querySelector("[data-frace]"), {
+    x: { date: xs }, kind: "date", series: bottom, shared, hidden: BOTTOM_CHARTS.filter((k) => !shown.has(k)), onState: realign,
   }) : null;
   realign();
-  bindFitnessHead(params, (key, on) => (key === "race" ? FITNESS_RACE : FITNESS_CHARTS)?.show(key, on));
+  bindFitnessHead(params, (key, on) => (BOTTOM_CHARTS.includes(key) ? FITNESS_RACE : FITNESS_CHARTS)?.show(key, on));
   // the distance of the race predictions: buttons in the chart's header; they stay where they are
   // when the chart is built again, so the click is caught on its box
   view.querySelector("[data-frace]").onclick = (e) => {
     const b = e.target.closest("[data-race]");
     if (!b || !FITNESS_RACE) return;
     TAB.fRace = b.dataset.race;
-    FITNESS_RACE.setSeries([raceOf()]);
+    FITNESS_RACE.setSeries(bottomOf());
   };
   const rebuild = () => FITNESS_CHARTS.setSeries(rest());
   // Options: pick, save, apply (the panel stays open).
@@ -872,7 +876,7 @@ function withGaps(s) {
 // takes the colour of its zone, the zones are bands behind it). Ramp rate is only a number in
 // the summary: it is the slope of the fitness line.
 // The pills on the right: the value at the end of the period, at its height (label = series).
-function fitnessSeries(s, { marks = [], health = [], opt = FITNESS_OPTIONS } = {}) {
+function fitnessSeries(s, { marks = [], health = [], opt = FITNESS_OPTIONS, age = null } = {}) {
   const vals = (k) => s.map((d) => d[k] ?? null);
   const last = s.length - 1;
   const signed = (v, d = 0) => { const r = Number(v.toFixed(d)) || 0; return `${r > 0 ? "+" : ""}${num(r, d)}`; };
@@ -909,6 +913,7 @@ function fitnessSeries(s, { marks = [], health = [], opt = FITNESS_OPTIONS } = {
       tags: [tag("Form", tsb, last, zc(FORM_ZONES, tsb[last])), tag("Freshest", tsb, fresh, zc(FORM_ZONES, tsb[fresh])), tag("Most tired", tsb, tired, zc(FORM_ZONES, tsb[tired]))] },
     ...vo2Series(s, tag),
     ...thresholdSeries(s, tag),
+    ...ageSeries(s, tag, age),
   ].map((x) => ({ ...x, breaks }));
   return out;
 }
@@ -965,6 +970,25 @@ function thresholdSeries(s, tag) {
       stats: c ? [["Progress", `${c[0] < 0 ? "−" : "+"}${secText(Math.abs(c[0]))}`, null, "How far the predicted time moved over the period (negative: faster)"]] : [] });
   }
   return out;
+}
+
+// Garmin's fitness age (the optional sign-in), with the age Garmin says is within reach; lower is
+// younger. Only when there is something.
+const AGE_COLOR = "#5aa9a0";
+function ageSeries(s, tag, age) {
+  if (!s.some((d) => d.fitness_age != null)) return [];
+  const v = s.map((d) => d.fitness_age ?? null), goal = s.map((d) => d.fitness_age_goal ?? null), last = s.length - 1;
+  const best = v.reduce((b, x, i) => (x != null && (b < 0 || x < v[b]) ? i : b), -1);
+  const first = v.find((x) => x != null), now = v[v.findLastIndex((x) => x != null)];
+  return [{ key: "fitness_age", label: "Fitness age", title: "Fitness age", yTitle: "Years", unit: "", dec: 1, height: 259, color: AGE_COLOR, iconHtml: ICON_AGE,
+    values: v, fill: false, lines: goal.some((x) => x != null) ? [{ label: "Achievable", color: "#e8833a", values: goal, dash: [3, 4] }] : [],
+    tip: "Garmin's estimate of the age your body performs like (Garmin Connect), from vigorous activity, resting heart rate and body fat or BMI. Lower is younger. The dashed line: what Garmin says is within reach.",
+    tags: [tag("Fitness age", v, last, AGE_COLOR, 1, false),
+      ...(goal[last] != null ? [tag("Achievable", goal, last, "#e8833a", 1, false)] : []),
+      ...(best >= 0 && best !== last ? [tag("Youngest", v, best, AGE_COLOR, 1, false, `Lowest in this period: ${s[best].date}`)] : [])],
+    stats: [...(age != null ? [["Your age", num(age), null, "Your age in Garmin Connect"]] : []),
+      ...(first != null && first !== now ? [["Change", `${now > first ? "+" : "−"}${num(Math.abs(now - first), 1)}`, null, "How far the fitness age moved over the period"]] : [])],
+    statsStacked: true }];
 }
 
 // VO2 max: the watch's estimate after each run and ride (running and cycling apart), standing

@@ -87,6 +87,7 @@ async function renderWellbeing(tab, params) {
     // Fitness's whole series, once: the daily load (Additional series) and VO2 max (its tile)
     const f = await api("fitness?" + new URLSearchParams({ person: CURRENT })).catch(() => null);
     data.fitness = f?.series || [];
+    data.age = f?.age ?? null;
     data.loads = Object.fromEntries(data.fitness.map((d) => [d.date, d.load || 0]));
     draw = () => wbBody(box, data, x, draw);
   } else {
@@ -776,12 +777,30 @@ function wbTiles(el, data) {
   const sports = [["run", "Running"], ["ride", "Cycling"]].map(([g, label]) => ({ key: "vo2", note: label, color: VO2_COLORS[g], fmt: (v) => num(v),
     list: (data.fitness || []).filter((d) => d.date >= data.from && d.date <= data.to && d[`vo2_${g}`] != null)
       .map((d) => ({ day: d.date, vo2: d[`vo2_${g}`] })) })).filter((s) => s.list.length);
-  if (sports.length) {
+  // Garmin's fitness age takes the tile of VO2 max; without it, VO2 max stays
+  const aged = (data.fitness || []).filter((d) => d.date >= data.from && d.date <= data.to && d.fitness_age != null);
+  if (aged.length) html += wbAgeTile(aged, data.age);
+  else if (sports.length) {
     html += tile("VO2 max", ICON_VO2.replace("<svg", '<svg class="tb-metric-icon" width="18" height="18" style="color:var(--m-breath)"'), sports[0].color,
       "VO2 max the watch estimated (ml/kg/min), running and cycling apart: the latest estimate in the period. The bar runs from the period's lowest to its highest.",
       sports);
   }
   el.innerHTML = html;
+}
+
+// Fitness age: the latest value large, how it compares with the person's age, and a scale with
+// the fitness age, the age within reach and the real age on it.
+function wbAgeTile(aged, age) {
+  const last = aged[aged.length - 1], now = last.fitness_age, goal = last.fitness_age_goal;
+  const marks = [["now", "Fitness age", now], ["goal", "Achievable", goal], ["age", "Your age", age]].filter(([, , v]) => v != null);
+  const lo = Math.floor(Math.min(...marks.map((m) => m[2])) - 3), hi = Math.ceil(Math.max(...marks.map((m) => m[2])) + 3);
+  const at = (v) => (((v - lo) / (hi - lo)) * 100).toFixed(1);
+  const diff = age != null ? age - now : null;
+  const word = diff == null ? "years" : Math.abs(diff) < 0.5 ? "your age" : `${num(Math.abs(diff), 0)} years ${diff > 0 ? "younger" : "older"} than you`;
+  return `<div class="card wb-tile wb-age" style="--c:${AGE_COLOR}">
+    <h3 class="tile-title" data-tip="${esc(`Garmin's fitness age on ${wbShort(last.date)}: the age your body performs like. Lower is younger.`)}">${ICON_AGE.replace("<svg", `<svg class="tb-metric-icon" width="18" height="18" style="color:${AGE_COLOR}"`)}<span>Fitness age</span></h3>
+    <div class="wb-age-main"><b>${num(now, 0)}</b><span>${word}</span></div>
+    <div class="wb-age-scale" data-tip="${esc(marks.map(([, label, v]) => `${label}: ${num(v, 1)}`).join("\n"))}">${marks.map(([k, , v]) => `<i class="wb-age-${k}" style="left:${at(v)}%"></i>`).join("")}</div></div>`;
 }
 
 // Front-view silhouettes. The outline runs from the top of the head to the inseam and is mirrored.

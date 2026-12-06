@@ -4424,6 +4424,7 @@ const EXT_CONTENT = {
   ftp: ["Cycling FTP", () => ICON_FTP],
   lactate_speed: ["Lactate threshold pace", () => ICON_LT],
   lactate_hr: ["Lactate threshold heart rate", () => ICON_LT],
+  fitness_age: ["Fitness age", () => ICON_AGE],
 };
 function extendedContent(f) {
   const icons = (f.extended_contents || []).filter((k) => EXT_CONTENT[k]).map((k) =>

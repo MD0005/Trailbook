@@ -366,29 +366,40 @@ function heCouple(box) {
   };
   // thin right-angle lines from what belongs to an illness to that illness, on the timeline
   const links = (src) => {
-    const svg = src.ownerSVGElement, group = src.dataset.type === "illness" ? src.dataset.entry : src.dataset.ep;
+    // what belongs to the entry hovered, else what it belongs to (an illness or a visit)
+    const svg = src.ownerSVGElement, own = svg?.querySelector(`.he-item[data-ep="${src.dataset.entry}"]`), group = own ? src.dataset.entry : src.dataset.ep;
     if (!svg || !group) return;
     const ill = svg.querySelector(`.he-item[data-entry="${group}"]`);
     if (!ill) return;
-    const R = 13, iy = +ill.dataset.cy, bar = ill.dataset.ax != null && ill.dataset.ax !== "";
-    const edge = bar ? 8 : R; // the lines come out from under the illness icon: its edge, not its middle
+    const R = 13, iy = +ill.dataset.cy;
+    const edge = R; // the lines come out from under the illness icon: its edge, not its middle
     let d = "";
     for (const k of svg.querySelectorAll(`.he-item[data-ep="${group}"]`)) {
       const kx = +k.dataset.cx, ky = +k.dataset.cy, dir = Math.sign(iy - ky);
-      const tx = bar ? Math.min(Math.max(kx, +ill.dataset.ax + 6), +ill.dataset.bx - 6) : +ill.dataset.cx;
+      const tx = +ill.dataset.cx;
       if (!dir) { d += `M${kx + Math.sign(tx - kx) * R} ${ky}H${tx - Math.sign(tx - kx) * edge}`; continue; }
       const y0 = ky + dir * R, y1 = iy - dir * edge;
       const mid = dir > 0 ? Math.max(y0 + 2, y1 - 6) : Math.min(y0 - 2, y1 + 6); // the sideways run, just before the icon
       d += `M${kx} ${y0}V${mid}${tx !== kx ? `H${tx}` : ""}V${y1}`;
     }
-    if (d) svg.insertAdjacentHTML("beforeend", `<path class="he-band he-link" pointer-events="none" d="${d}" fill="none" stroke="var(--accent)" stroke-width="1" opacity=".7"/>`);
+    // before the first item: the lines run under the icons, never over them
+    if (d) svg.querySelector(".he-item").insertAdjacentHTML("beforebegin", `<path class="he-band he-link" pointer-events="none" d="${d}" fill="none" stroke="var(--accent)" stroke-width="1" opacity=".7"/>`);
   };
   box.onmouseleave = clear;
   box.onmouseover = (ev) => {
     const src = ev.target.closest?.("[data-ids]");
     clear();
     if (!src || !box.contains(src)) return;
-    if (src.classList.contains("he-item")) links(src);
+    if (src.classList.contains("he-item")) {
+      links(src);
+      // on the timeline everything unrelated to the icon hovered steps back
+      const { entry, ep } = src.dataset;
+      src.ownerSVGElement.querySelectorAll(".he-item").forEach((g) => {
+        const d = g.dataset;
+        const related = d.entry === entry || d.ep === entry || (ep && (d.entry === ep || d.ep === ep));
+        g.classList.toggle("he-dim", !related);
+      });
+    }
     const mine = new Set(src.dataset.ids.split(" "));
     const home = src.ownerSVGElement;
     box.querySelectorAll("[data-ids]").forEach((g) => {
@@ -515,9 +526,9 @@ function heTimelineAt(entries, cat, lo, hi, today, W) {
   const rows = HE_ROWS.map(([type, label]) => {
     const items = entries.filter((e) => e.type === type).map((e) => {
       const a = x(e.date < lo ? lo : e.date);
+      // an illness that lasted: the icon at its start, a faint capsule to its end
       const end = type === "illness" && e.end_date ? x(e.end_date > hi ? hi : e.end_date) : 0;
-      const bar = end - a >= S * 1.5; // an illness lasting long enough is a bar, else a point
-      return { e, bar, a: bar ? a : a - S / 2, b: bar ? end : a + S / 2 };
+      return { e, end, a: a - S / 2, b: Math.max(a + S / 2, end) };
     }).sort((p, q) => p.a - q.a);
     // Items go side by side when they fit, else one row under another, up to a limit per kind;
     // past it they overlap, spread over all the rows (each circle stays at least 2/5 visible).
@@ -533,7 +544,7 @@ function heTimelineAt(entries, cat, lo, hi, today, W) {
       it.lane = lane;
     }
     const n = Math.max(1, lanes.length);
-    const pitch = items.every((it) => it.bar) ? 22 : S + 4;
+    const pitch = S + 4;
     return { type, label, items, n, pitch, h: n * pitch + 10 };
   }).filter((r) => r.items.length);
   let y = top;
@@ -554,16 +565,11 @@ function heTimelineAt(entries, cat, lo, hi, today, W) {
   rows.forEach((r, i) => {
     if (i) { body.push(`<line class="he-sep" x1="0" x2="${W}" y1="${y - 1}" y2="${y - 1}"/>`); labels.push(`<line class="he-sep" x1="0" x2="${LW}" y1="${y - 1}" y2="${y - 1}"/>`); }
     labels.push(`<text class="he-rowlabel he-g-${heGroup({ type: r.type })}" x="0" y="${y + 18}">${esc(r.label)}</text>`);
-    for (const { e, a, lane, bar, b: end } of r.items) {
+    for (const { e, a, lane, end } of r.items) {
       const tip = heTip(esc(e.title), [[null, HE_TYPE_NAME[e.type] || e.type, esc(heWhen(e))], ...(e.planned ? [[null, "Status", "planned"]] : [])]);
-      if (bar) {
-        const b = end;
-        const cy = y + 6 + lane * r.pitch;
-        body.push(`<g class="he-item he-bar he-g-${heGroup(e)} ${e.end_date ? "" : "open"}" data-entry="${e.id}" data-from="${e.date}" data-to="${e.end_date || e.date}" data-ids="${e.id}" data-type="${e.type}" data-ep="${e.episode_id || ""}" data-cy="${cy + 8}" data-ax="${a}" data-bx="${b}" data-tip-html="${esc(tip)}"><rect x="${a}" y="${cy}" width="${b - a}" height="16" rx="8"/>${b - a > 60 ? `<text x="${a + 8}" y="${cy + 12}">${esc(e.title.slice(0, Math.floor((b - a) / 7)))}</text>` : ""}</g>`);
-      } else {
-        const cx = a + S / 2, cy = y + 5 + lane * r.pitch + S / 2;
-        body.push(`<g class="he-item he-g-${heGroup(e)} ${e.planned ? "planned" : ""}" data-entry="${e.id}" data-from="${e.date}" data-to="${e.date}" data-ids="${e.id}" data-type="${e.type}" data-ep="${e.episode_id || ""}" data-cx="${cx}" data-cy="${cy}" data-tip-html="${esc(tip)}"><circle cx="${cx}" cy="${cy}" r="${S / 2}"/><svg x="${cx - 9}" y="${cy - 9}" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="none">${HE_ICON[e.type === "visit" ? heAreaIcon(e.area) : heIconOf(e)]}</svg></g>`);
-      }
+      const cx = a + S / 2, cy = y + 5 + lane * r.pitch + S / 2;
+      const lasted = end > cx + S / 2 ? `<rect class="he-span" x="${cx}" y="${cy - 8}" width="${(end - cx).toFixed(1)}" height="16" rx="8"/>` : "";
+      body.push(`<g class="he-item he-g-${heGroup(e)} ${e.planned ? "planned" : ""}" data-entry="${e.id}" data-from="${e.date}" data-to="${e.end_date || e.date}" data-ids="${e.id}" data-type="${e.type}" data-ep="${e.episode_id || ""}" data-cx="${cx}" data-cy="${cy}" data-tip-html="${esc(tip)}">${lasted}<circle cx="${cx}" cy="${cy}" r="${S / 2}"/><svg x="${cx - 9}" y="${cy - 9}" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="none">${HE_ICON[e.type === "visit" ? heAreaIcon(e.area) : heIconOf(e)]}</svg></g>`);
     }
     y += r.h;
   });
@@ -596,10 +602,12 @@ function heTimeline(holder, entries, cat, params) {
   if (firstItem) firstItem.insertAdjacentHTML("beforebegin", crossHtml); else svg.insertAdjacentHTML("beforeend", crossHtml);
   const cross = svg.querySelector(".he-cross");
   svg.addEventListener("mousemove", (ev) => {
-    // over an icon the line sits at its centre and shows the day of that entry
-    const item = ev.target.closest?.(".he-item");
+    // over an icon the line sits at its centre, starts under it and shows the day of that entry
+    // (over the capsule of an illness it follows the pointer as elsewhere)
+    const item = ev.target.classList?.contains("he-span") ? null : ev.target.closest?.(".he-item");
     let x = ev.clientX - svg.getBoundingClientRect().left;
-    if (item) x = +(item.dataset.cx ?? item.dataset.ax);
+    if (item) x = +item.dataset.cx;
+    cross.querySelector("line").setAttribute("y1", item ? +item.dataset.cy + 13 : yTop);
     if (x < x0 || x > x0 + w) { cross.setAttribute("hidden", ""); return; }
     const label = item ? item.dataset.from : fromDay(Math.round(t0 + ((x - x0) / w) * (t1 - t0)));
     cross.removeAttribute("hidden");
