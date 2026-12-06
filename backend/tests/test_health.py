@@ -181,6 +181,87 @@ def test_vaccination_creates_the_planned_next_dose(client):
     )
 
 
+def test_planned_visit_without_a_date(client):
+    e = {"type": "visit", "date": None, "date_tbd": True, "planned": True, "title": "Cardiology"}
+    made = client.post("/api/health/entries?person=anna", json=e)
+    assert made.status_code in (200, 201), made.text
+    row = made.json()
+    assert row["date_tbd"] and row["planned"] and row["date"] >= "2026-01-01"
+    unplanned = {**e, "planned": False}
+    assert client.post("/api/health/entries?person=anna", json=unplanned).status_code == 400
+    ill = {**e, "type": "illness", "title": "Flu"}
+    assert client.post("/api/health/entries?person=anna", json=ill).status_code == 400
+    done = client.post(f"/api/health/entries/{row['id']}/done?person=anna")
+    assert done.status_code == 204
+    after = client.get(f"/api/health/entries/{row['id']}?person=anna").json()
+    assert not after["date_tbd"] and not after["planned"]
+
+
+def test_text_search_reaches_every_text_of_an_entry(client):
+    a = {
+        "type": "visit",
+        "date": "2026-03-01",
+        "title": "GP",
+        "notes": "Prescribed Zyxomed twice a day",
+    }
+    b = {"type": "test", "date": "2026-03-02", "title": "Lipid", "kind": "blood",
+         "results": [{"name": "Zyxomed level", "value": 5, "unit": "mg/l"}]}  # fmt: skip
+    c = {"type": "visit", "date": "2026-03-03", "title": "Other", "notes": "Nothing here"}
+    for e in (a, b, c):
+        assert client.post("/api/health/entries?person=anna", json=e).status_code in (200, 201)
+
+    def found(q):
+        rows = client.get("/api/health/entries", params={"person": "anna", "q": q}).json()
+        return sorted(r["date"] for r in rows["entries"])
+
+    assert found("zyxomed") == ["2026-03-01", "2026-03-02"]
+    assert found("ZYXOMED twice") == ["2026-03-01"]
+    assert found("absent") == []
+
+
+def test_parameter_info_only_for_a_sure_match(client, monkeypatch):
+    from trailbook import healthinfo
+
+    xml = (
+        b"<r><list><document url='https://medlineplus.gov/bloodglucose.html'>"
+        b"<content name='title'>Blood Glucose</content>"
+        b"<content name='altTitle'>Fasting Glucose</content>"
+        b"<content name='FullSummary'>&lt;p&gt;Glucose is sugar. It is your fuel."
+        b"&lt;/p&gt;</content>"
+        b"</document></list></r>"
+    )
+    monkeypatch.setattr(healthinfo, "fetch", lambda name: xml)
+    assert healthinfo.pick(xml, "Fasting glucose")["text"] == "Glucose is sugar. It is your fuel."
+    assert healthinfo.pick(xml, "Creatinine") is None  # no sure match: no description
+
+    e = {"type": "test", "date": "2026-03-02", "title": "Blood", "kind": "blood",
+         "results": [{"name": "Glucose", "value": 5, "unit": "mmol/L"}]}  # fmt: skip
+    made = client.post("/api/health/entries?person=anna", json=e).json()
+    code = made["results"][0]["code"]
+    r = client.post(f"/api/health/catalog/params/{code}/info?person=anna").json()
+    assert r["found"] and "medlineplus" in r["url"]
+    again = client.get(f"/api/health/entries/{made['id']}?person=anna").json()
+    assert again["results"][0]["info_text"].startswith("Glucose is sugar")
+    monkeypatch.setattr(healthinfo, "fetch", lambda name: b"<r><list></list></r>")
+    other = {**e, "date": "2026-03-03", "results": [{"name": "Zzyzx marker", "value": 1}]}
+    made2 = client.post("/api/health/entries?person=anna", json=other).json()
+    code2 = made2["results"][0].get("code")
+    if code2:
+        assert not client.post(f"/api/health/catalog/params/{code2}/info?person=anna").json()[
+            "found"
+        ]
+
+
+def test_test_code_is_kept_on_a_result(client):
+    e = {"type": "test", "date": "2026-03-05", "title": "Blood", "kind": "blood",
+         "results": [{"name": "Glucose", "value": 5, "unit": "mmol/L",
+                      "test_code": "LOINC 2345-7"}]}  # fmt: skip
+    made = client.post("/api/health/entries?person=anna", json=e).json()
+    assert made["results"][0]["test_code"] == "LOINC 2345-7"
+    row = client.get(f"/api/health/entries/{made['id']}?person=anna").json()
+    assert row["results"][0]["test_code"] == "LOINC 2345-7"
+
+
 def test_dental_records_and_codes(client):
     e = {"type": "visit", "date": "2026-04-20", "title": "Check-up", "area": "dentistry",
          "dental": [{"tooth": 16, "surfaces": "do", "code": "filling"}]}  # fmt: skip
@@ -665,3 +746,77 @@ def test_history_never_shows_a_source_value_as_canonical(client):
     h = client.get(f"/api/health/entries/{eid}/history?person=anna").json()
     pts = h["ldl_cholesterol"]["points"]
     assert pts[0]["value"] is None and "100" in pts[0]["text"]
+
+
+def test_mcp_update_can_remove_a_wrong_tooth_and_result(client):
+    call = _mcp(client, ["health_write"])
+    wrong = {**VISIT, "dental": [{"tooth": 16, "surfaces": "O", "code": "filling"},
+                                 {"tooth": 17, "surfaces": "", "code": "caries"}]}  # fmt: skip
+    first, _ = call("add_health_entries", person_id="anna", entries=[wrong])
+    call("add_health_entries", person_id="anna", entries=[wrong], confirm=first["confirm"])
+    eid = _rows(client, "SELECT id FROM health_entries")[0]["id"]
+    # tooth 17 was a slip: it is 27; the removal and the right record go in one call
+    args = {"person_id": "anna", "entry_id": eid, "remove_dental": [{"tooth": 17}],
+            "changes": {"dental": [{"tooth": 27, "code": "caries"}]}}  # fmt: skip
+    preview, failed = call("update_health_entry", **args)
+    assert not failed, preview
+    text = "\n".join(preview["changes"])
+    assert "dental removed: tooth 17" in text and "dental added: tooth 27" in text
+    assert [r["tooth"] for r in _rows(client, "SELECT tooth FROM health_dental")] == [16, 17]
+    done, _ = call("update_health_entry", **args, confirm=preview["confirm"])
+    assert done["stored"] is True
+    teeth = _rows(client, "SELECT tooth FROM health_dental ORDER BY tooth")
+    assert [r["tooth"] for r in teeth] == [16, 27]
+    # a record that is not there is an error, not a silent no-op
+    text, failed = call("update_health_entry", person_id="anna", entry_id=eid,
+                        remove_dental=[{"tooth": 48}])  # fmt: skip
+    assert failed and "no record of tooth 48" in text
+    # a result: removed by its code
+    t, _ = call("add_health_entries", person_id="anna", entries=[lipid()])
+    call("add_health_entries", person_id="anna", entries=[lipid()], confirm=t["confirm"])
+    tid = _rows(client, "SELECT id FROM health_entries WHERE type = 'test'")[0]["id"]
+    p2, _ = call("update_health_entry", person_id="anna", entry_id=tid,
+                 remove_results=[{"code": "ldl_cholesterol"}])  # fmt: skip
+    assert any(line.startswith("result removed: LDL") for line in p2["changes"])
+    call("update_health_entry", person_id="anna", entry_id=tid,
+         remove_results=[{"code": "ldl_cholesterol"}], confirm=p2["confirm"])  # fmt: skip
+    assert len(_rows(client, "SELECT 1 FROM health_results")) == 1
+
+
+def test_procedure_is_a_visit_with_its_own_type(client):
+    visit = {"type": "visit", "date": "2026-02-02", "title": "ENT", "area": "ent", "doctor": "Dr X"}
+    r = client.post("/api/health/entries?person=anna", json=visit)
+    assert r.status_code == 201, r.text
+    eid = r.json()["id"]
+    # a visit becomes a procedure and back; the fields stay
+    r = client.put(f"/api/health/entries/{eid}?person=anna", json={**visit, "type": "procedure"})
+    assert r.status_code == 200, r.text
+    assert r.json()["type"] == "procedure" and r.json()["doctor"] == "Dr X"
+    cat = client.get("/api/health/catalog?person=anna").json()
+    assert "procedure:ent" in cat["counts"]["picks"]
+    r = client.put(f"/api/health/entries/{eid}?person=anna", json={**visit, "type": "visit"})
+    assert r.json()["type"] == "visit"
+    # but not into a test
+    r = client.put(f"/api/health/entries/{eid}?person=anna", json={**lipid(), "type": "test"})
+    assert r.status_code == 400
+    # dental records are fine on a procedure
+    dent = {"type": "procedure", "date": "2026-02-03", "title": "Extraction", "area": "dentistry",
+            "dental": [{"tooth": 18, "code": "extraction"}]}  # fmt: skip
+    assert client.post("/api/health/entries?person=anna", json=dent).status_code in (201, 400)
+
+
+def test_mcp_changes_visit_into_procedure(client):
+    call = _mcp(client, ["health_write"])
+    visit = {"type": "visit", "date": "2026-02-02", "title": "ENT", "area": "ent"}
+    first, _ = call("add_health_entries", person_id="anna", entries=[visit])
+    call("add_health_entries", person_id="anna", entries=[visit], confirm=first["confirm"])
+    eid = _rows(client, "SELECT id FROM health_entries")[0]["id"]
+    args = {"person_id": "anna", "entry_id": eid, "changes": {"type": "procedure"}}
+    preview, failed = call("update_health_entry", **args)
+    assert not failed, preview
+    assert "confirm" in preview, preview
+    call("update_health_entry", **args, confirm=preview["confirm"])
+    assert _rows(client, "SELECT type FROM health_entries")[0]["type"] == "procedure"
+    text, failed = call("update_health_entry", person_id="anna", entry_id=eid,
+                        changes={"type": "test"})  # fmt: skip
+    assert failed

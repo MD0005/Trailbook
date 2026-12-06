@@ -61,9 +61,12 @@ work in two steps and you must follow both: the first call stores nothing and re
 and a token; SHOW THAT PREVIEW to the person in the chat (what is added, or what changes from
 what to what) and wait for their clear OK; only then repeat the call with the token as confirm.
 Never confirm on your own. Copy values exactly as printed on the document; do not guess or
-fill gaps. Nothing is ever deleted. After storing, give the person the upload link of each
-entry so they can attach the original file. Health values are the person's own record, not
-a diagnosis: do not give medical orders.
+fill gaps. An entry or a file is never deleted; a wrong result or dental record is removed with
+remove_results / remove_dental of update_health_entry (shown in the preview too). After
+storing, give the person the upload link of each entry so they can attach the original file.
+Health values are the person's own record, not
+a diagnosis: do not give medical orders, do not tell the person what a result means for their
+health or what to do about it, and remind them to ask a doctor, not an AI.
 
 Race preparation (e.g. marathons over several years): find the races with search_activities
 (sport run, distance_km_min 41.5 - a marathon is often not marked as training type race, so

@@ -2,8 +2,9 @@
 
 Writing never happens at the first call: it returns a readable preview and a short-lived token
 bound to the exact request; the assistant shows the preview to the person, and only after their
-OK repeats the call with the token. Nothing is ever deleted; an update replaces values and adds
-what is missing. Files for an entry come through a signed upload link (web.py)."""
+OK repeats the call with the token. Entries and files are never deleted; an update replaces
+values, adds what is missing and can remove a wrong result or dental record.
+Files for an entry come through a signed upload link (web.py)."""
 
 from __future__ import annotations
 
@@ -31,11 +32,13 @@ MAX_ENTRIES = 50
 READ = ("health", "health_write")  # a person who may write may look up the catalog too
 
 ENTRY_HELP = (
-    "An entry of the Trailbook health JSON (schema_version 1): type visit | test | vaccination | "
-    "illness; date YYYY-MM-DD; title; optional end_date (illness), planned, kind (tests) or area "
+    "An entry of the Trailbook health JSON (schema_version 1): type visit | procedure (a surgery "
+    "or other procedure; the same fields as a visit) | test | vaccination | illness; "
+    "date YYYY-MM-DD; title; optional end_date (illness), planned, kind (tests) or area "
     "(visits) as catalog codes, doctor, place, place_address, reason, findings, recommendations, "
     "notes, summary; test: results [{name, code?, printed?, value, unit, ref_low, ref_high, "
-    "ref_text, flag, comment}] or exam {modality, region, side, findings}; visit: dental "
+    'ref_text, flag, comment, test_code (as printed, with its system, e.g. "LOINC 718-7")}] '
+    "or exam {modality, region, side, findings}; visit: dental "
     "[{tooth (FDI), surfaces (letters MDOBL), code, material, note, baseline}]; vaccination: "
     "vaccine, disease, dose, batch, next_due; episode {title, date} to pin it to an illness. "
     "Call get_health_catalog for the codes."
@@ -127,7 +130,8 @@ def _short(v, n: int = 300):
 
 
 FIELDS = (
-    "date", "end_date", "planned", "title", "kind", "area", "doctor", "place", "place_address",
+    "type", "date", "end_date", "planned", "title", "kind", "area", "doctor", "place",
+    "place_address",
     "reason", "findings", "recommendations", "notes", "summary", "vaccine", "disease", "dose",
     "batch", "next_due",
 )  # fmt: skip
@@ -230,6 +234,7 @@ def _entry_out(e: dict) -> dict:
                 "ref_text": r["ref_text"],
                 "flag": r["flag"],
                 "comment": r["comment"],
+                "test_code": r["test_code"],
             }
         )
     dental = [
@@ -240,8 +245,8 @@ def _entry_out(e: dict) -> dict:
         }
         for d in e["dental"]
     ]  # fmt: skip
-    keep = ("id", "type", "date", "end_date", "planned", "title", "kind", "area", "doctor",
-            "place", "place_address", "reason", "findings", "recommendations", "notes",
+    keep = ("id", "type", "date", "date_tbd", "end_date", "planned", "title", "kind", "area",
+            "doctor", "place", "place_address", "reason", "findings", "recommendations", "notes",
             "summary", "modality", "region", "side", "vaccine", "disease", "dose", "batch",
             "next_due", "episode_id", "episode_title")  # fmt: skip
     out = {k: e[k] for k in keep if e.get(k) not in (None, "", False)}
@@ -263,7 +268,7 @@ def _entry_out(e: dict) -> dict:
         "person_id": PERSON,
         "from": text("First day, YYYY-MM-DD."),
         "to": text("Last day, YYYY-MM-DD."),
-        "types": listing(text(), "visit, test, vaccination, illness."),
+        "types": listing(text(), "visit, procedure, test, vaccination, illness."),
         "kinds": listing(text(), "Test kinds (blood, urine, ...)."),
         "area": text("Visit area (dentist, ...)."),
         "entry_id": integer("One entry by id."),
@@ -438,7 +443,7 @@ def _raw_of(row: dict) -> dict:
             "value": r["value_num"] if r["value_num"] is not None else r["value_text"],
             "unit": r["unit"],
             "ref_low": r["ref_low"], "ref_high": r["ref_high"], "ref_text": r["ref_text"],
-            "flag": r["flag"], "comment": r["comment"],
+            "flag": r["flag"], "comment": r["comment"], "test_code": r["test_code"],
         }  # fmt: skip
         raw["results"].append({k: v for k, v in res.items() if v is not None})
     raw["dental"] = [
@@ -468,10 +473,12 @@ def _result_key(c, r: dict) -> str:
     )
 
 
-def _merge(c, raw: dict, changes: dict, append: str | None) -> dict:
+def _merge(
+    c, raw: dict, changes: dict, append: str | None, drop_results=(), drop_dental=()
+) -> dict:
     """The entry with the changes laid over it: a given value replaces, an empty one changes
-    nothing, results and dental records are matched and the unmatched ones are added; nothing
-    is removed."""
+    nothing, results and dental records are matched and the unmatched ones are added. Only a
+    result or dental record named in `drop_*` is removed."""
     out = json.loads(json.dumps(raw))
     for key, value in changes.items():
         if key in ("results", "dental", "exam", "episode", "files"):
@@ -523,14 +530,35 @@ def _merge(c, raw: dict, changes: dict, append: str | None) -> dict:
         else:
             out["dental"].append(item)
             dindex[key] = len(out["dental"]) - 1
+    for item in drop_results:
+        if not isinstance(item, dict) or not (item.get("code") or item.get("name")):
+            raise ToolError("remove_results: objects with a code or a name expected")
+        key = _result_key(c, item)
+        kept = [x for x in out["results"] if _result_key(c, x) != key]
+        if len(kept) == len(out["results"]):
+            raise ToolError(f"remove_results: no result '{item.get('code') or item.get('name')}'")
+        out["results"] = kept
+    for item in drop_dental:
+        if not isinstance(item, dict) or item.get("tooth") is None:
+            raise ToolError("remove_dental: objects with a tooth (and a code) expected")
+        kept = [
+            d
+            for d in out["dental"]
+            if not (d.get("tooth") == item["tooth"] and item.get("code") in (None, d.get("code")))
+        ]
+        if len(kept) == len(out["dental"]):
+            raise ToolError(f"remove_dental: no record of tooth {item['tooth']}")
+        out["dental"] = kept
     return out
 
 
-RESULT_FIELDS = ("code", "value", "unit", "ref_low", "ref_high", "ref_text", "flag", "comment")
+RESULT_FIELDS = (
+    "code", "value", "unit", "ref_low", "ref_high", "ref_text", "flag", "comment", "test_code",
+)  # fmt: skip
 DENTAL_FIELDS = ("surfaces", "material", "note", "baseline")
 
 
-def _diff(old: dict, new: dict) -> tuple[list[str], list[dict]]:
+def _diff(c, old: dict, new: dict) -> tuple[list[str], list[dict]]:
     """(readable lines, changes as data) between two normalized entries."""
     lines, data = [], []
 
@@ -547,24 +575,38 @@ def _diff(old: dict, new: dict) -> tuple[list[str], list[dict]]:
             note(f"exam {k}", ox.get(k), nx.get(k))
     if new["episode"] and new["episode"] != old.get("episode"):
         note("pinned to illness", old.get("episode"), new["episode"]["title"])
-    for i, r in enumerate(new["results"]):
-        if i >= len(old["results"]):
-            lines.append(f"result added: {_result_line(r)}")
-            data.append({"field": "result added", "will_be": _result_line(r)})
+    old_res = {_result_key(c, x): x for x in old["results"]}
+    new_res = {_result_key(c, x): x for x in new["results"]}
+    for key, res in new_res.items():
+        if key not in old_res:
+            lines.append(f"result added: {_result_line(res)}")
+            data.append({"field": "result added", "will_be": _result_line(res)})
             continue
-        o = old["results"][i]
         for k in RESULT_FIELDS:
-            if o.get(k) != r.get(k):
-                note(f"result {r.get('name') or r.get('code')} {k}", o.get(k), r.get(k))
-    for i, d in enumerate(new["dental"]):
-        if i >= len(old["dental"]):
+            if old_res[key].get(k) != res.get(k):
+                note(
+                    f"result {res.get('name') or res.get('code')} {k}",
+                    old_res[key].get(k),
+                    res.get(k),
+                )
+    for key, res in old_res.items():
+        if key not in new_res:
+            lines.append(f"result removed: {_result_line(res)}")
+            data.append({"field": "result removed", "was": _result_line(res)})
+    old_den = {(x["tooth"], x["code"]): x for x in old["dental"]}
+    new_den = {(x["tooth"], x["code"]): x for x in new["dental"]}
+    for key, d in new_den.items():
+        if key not in old_den:
             lines.append(f"dental added: {_dental_line(d)}")
             data.append({"field": "dental added", "will_be": _dental_line(d)})
             continue
-        o = old["dental"][i]
         for k in DENTAL_FIELDS:
-            if o.get(k) != d.get(k):
-                note(f"dental {d['tooth']} {d['code']} {k}", o.get(k), d.get(k))
+            if old_den[key].get(k) != d.get(k):
+                note(f"dental {d['tooth']} {d['code']} {k}", old_den[key].get(k), d.get(k))
+    for key, d in old_den.items():
+        if key not in new_den:
+            lines.append(f"dental removed: {_dental_line(d)}")
+            data.append({"field": "dental removed", "was": _dental_line(d)})
     return lines, data
 
 
@@ -575,13 +617,21 @@ def _diff(old: dict, new: dict) -> tuple[list[str], list[dict]]:
     "person in the chat and wait for their OK; then call again with the same arguments and "
     "confirm = the token. A given value replaces the stored one; a field you leave out or send "
     "empty stays as it is; results and dental records are matched (by parameter, by tooth and "
-    "code) and the new ones are added. Nothing is deleted. `notes` replaces the notes, "
-    "`append_notes` adds to them. The type cannot change. Fields: " + ENTRY_HELP,
+    "code) and the new ones are added. A wrong result or dental record (a wrong tooth) is removed "
+    "with remove_results / remove_dental, then add the right one in the same call. An entry or "
+    "a file is never deleted. `notes` replaces the notes, `append_notes` adds to them. The type "
+    "can change only between visit and procedure. Fields: " + ENTRY_HELP,
     {
         "person_id": PERSON,
         "entry_id": integer("The entry (get_health_entries).", 1),
         "changes": {"type": "object", "description": "Only the fields to change."},
         "append_notes": text("Text added to the end of the notes."),
+        "remove_results": listing(
+            {"type": "object"}, "Wrong results to remove: [{code} or {name}]."
+        ),
+        "remove_dental": listing(
+            {"type": "object"}, "Wrong dental records to remove: [{tooth, code?}]."
+        ),
         "confirm": text("The token of the preview the person approved."),
     },
     required=("entry_id",),
@@ -591,8 +641,9 @@ def update_health_entry(ctx: Ctx, args: dict) -> dict:
     pid = person(ctx, args)["id"]
     eid = args["entry_id"]
     changes = args.get("changes") or {}
-    if "type" in changes and changes["type"] not in EMPTY:
-        raise ToolError("the type of an entry cannot change")
+    new_type = changes.get("type")
+    if new_type not in EMPTY and new_type != "visit" and new_type != "procedure":
+        raise ToolError("the type can change only between visit and procedure")
     unknown = sorted(set(changes) - health.ENTRY_KEYS)
     if unknown:
         raise ToolError(f"changes: unknown field {', '.join(unknown)}")
@@ -601,14 +652,22 @@ def update_health_entry(ctx: Ctx, args: dict) -> dict:
         raise ToolError(f"entry {eid} not found")
     old_raw = _raw_of(found[0])
     old, _ = health.normalize(old_raw)
-    new_raw = _merge(ctx.conn, old_raw, changes, args.get("append_notes"))
+    drop_results, drop_dental = args.get("remove_results") or [], args.get("remove_dental") or []
+    new_raw = _merge(
+        ctx.conn, old_raw, changes, args.get("append_notes"), drop_results, drop_dental
+    )
     new, errors = health.normalize(new_raw)
     if errors:
         raise ToolError("the change is not valid: " + "; ".join(errors))
-    lines, data = _diff(old, new)
+    if new["type"] != old["type"] and not {new["type"], old["type"]} <= set(health.SWAPPABLE):
+        raise ToolError("the type can change only between visit and procedure")
+    lines, data = _diff(ctx.conn, old, new)
     title = f"{found[0]['type']} {found[0]['date']}: {found[0]['title']}"
     # bound to the stored version: once applied (or edited meanwhile) the token is dead
-    payload = (eid, changes, args.get("append_notes") or "", found[0]["updated_at"])
+    payload = (
+        eid, changes, args.get("append_notes") or "", drop_results, drop_dental,
+        found[0]["updated_at"],
+    )  # fmt: skip
     if not args.get("confirm"):
         out: dict = {
             "stored": False,

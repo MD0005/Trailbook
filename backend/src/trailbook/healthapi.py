@@ -59,6 +59,7 @@ def routes(db_path: str) -> list[Route]:
                 c, pid, types=split(request, "types"), kinds=split(request, "kinds"),
                 picks=split(request, "picks"),
                 since=since, until=q.get("to"), years=years_of(q),
+                text=q.get("q"),
             )  # fmt: skip
             return JSONResponse({"entries": rows, "span": health.span(c, pid)})
 
@@ -141,6 +142,28 @@ def routes(db_path: str) -> list[Route]:
             person_of(c, request)
             body = await body_json(request) if raw else None
             return JSONResponse(health.accept(c, request.path_params["code"], body))
+
+    async def param_info(request: Request):
+        """Look up a description of the parameter at MedlinePlus (the owner asked for it)."""
+        import asyncio
+
+        from . import healthinfo
+
+        with closing(conn()) as c:
+            person_of(c, request)
+            p = health.param(c, request.path_params["code"])
+            if p is None:
+                raise HTTPException(404, "parameter not found")
+        search = healthinfo.search_url(p["name"])
+        try:
+            info = await asyncio.to_thread(healthinfo.lookup, p["name"])
+        except OSError:  # not reached: nothing is kept, it is tried again next time
+            return JSONResponse({"found": False, "failed": True, "search": search})
+        with closing(conn()) as c:
+            health.set_info(c, p["code"], info)
+        return JSONResponse(
+            {"found": bool(info), **(info or {}), "search": healthinfo.search_url(p["name"])}
+        )
 
     async def param_merge(request: Request):
         body = await body_json(request)
@@ -254,7 +277,12 @@ def routes(db_path: str) -> list[Route]:
                 if info["mime"].startswith("image/") or info["mime"] == "application/pdf"
                 else "attachment",
                 "X-Content-Type-Options": "nosniff",
-                "Content-Security-Policy": "sandbox",
+                # a PDF is shown in a frame of the page; anything else cannot run in the browser
+                **(
+                    {}
+                    if info["mime"] == "application/pdf"
+                    else {"Content-Security-Policy": "sandbox"}
+                ),
                 "Cache-Control": "private, max-age=3600",
             },
         )
@@ -281,6 +309,7 @@ def routes(db_path: str) -> list[Route]:
         Route("/api/health/catalog/params", wrap(param_create), methods=["POST"]),
         Route("/api/health/catalog/params/{code}", wrap(param_update), methods=["PUT"]),
         Route("/api/health/catalog/params/{code}/accept", wrap(param_accept), methods=["POST"]),
+        Route("/api/health/catalog/params/{code}/info", wrap(param_info), methods=["POST"]),
         Route("/api/health/catalog/params/{code}/merge", wrap(param_merge), methods=["POST"]),
         Route("/api/health/results/{id:int}/assign", wrap(result_assign), methods=["POST"]),
         Route("/api/health/results/{id:int}/new-param", wrap(result_new_param), methods=["POST"]),

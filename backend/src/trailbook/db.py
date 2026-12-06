@@ -1080,6 +1080,21 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX health_files_entry ON health_files(entry_id);
     """,
+    # v62 — a planned entry whose date is still to be set (health.py: `date_tbd`; its stored
+    # date is the day it was entered and is shown as today until a date is chosen).
+    """
+    ALTER TABLE health_entries ADD COLUMN date_tbd INTEGER NOT NULL DEFAULT 0;
+    """,
+    # v63 — a short description of a parameter and where it comes from (healthinfo.py)
+    """
+    ALTER TABLE health_params ADD COLUMN info_title TEXT;
+    ALTER TABLE health_params ADD COLUMN info_text TEXT;
+    ALTER TABLE health_params ADD COLUMN info_url TEXT;
+    """,
+    # v64 — the code of the test as printed on the document (LOINC, a national procedure code…)
+    """
+    ALTER TABLE health_results ADD COLUMN test_code TEXT;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

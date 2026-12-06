@@ -1105,6 +1105,12 @@ underscores (`Michał Nowak` → `michal_nowak`); renaming the person changes on
 
 ## Health (medical log)
 
+- **Not medical advice.** Health is your own record. Trailbook does not interpret it: *low* and
+  *high* only compare a value with the range printed on the document, the bands in the result
+  chart only show how far a value is from that range, and nothing here is a diagnosis or a
+  recommendation. An AI assistant that reads or writes it can be wrong. Talk about your health
+  with a doctor, not with an AI. The software comes without any warranty (MIT license).
+
 - **Units:** a numeric result keeps the value and unit as printed. For the series it is also
   stored in the parameter's own (canonical) unit: `value × factor + shift`, with the factor
   and shift of the unit set for that parameter (mg/dL → mmol/L for glucose is × 0,0555; HbA1c
@@ -1121,7 +1127,7 @@ underscores (`Michał Nowak` → `michal_nowak`); renaming the person changes on
   canonical unit). Width w = upper − lower limit (with one limit only: half of its value).
   Inside the range: good; up to 0,25 w outside: slightly off; up to 0,75 w: off; further: far
   off. The shades only show distance from the printed range, not a diagnosis.
-- **Teeth:** per surface (M D O B L) the latest record up to the visit's date wins (a filling
+- **Teeth:** per surface (M D O B L) the latest record up to the date of the visit or procedure wins (a filling
   replaces the caries under it); a record without surfaces covers the whole tooth; a missing or
   implanted tooth, or one under a crown, bridge pontic or denture, drops what was recorded on
   it before. A tooth marked *to extract* keeps its fillings (it is only a plan).
@@ -1138,7 +1144,8 @@ planned estimates); these are worked out only here. Nothing is saved.
   returns a preview with a token, the assistant shows it to you in the chat, and only after
   your OK repeats the call with the token (valid 15 minutes, for exactly that request). An
   update replaces the values it names and adds missing results and dental records; it never
-  deletes. What it stores is not marked for review; only a result of an unknown parameter waits
+  deletes an entry or a file; it can remove a wrong result or tooth record, which the preview
+  shows too. What it stores is not marked for review; only a result of an unknown parameter waits
   in To review. After storing, each entry has a link (about 30 minutes) where you drop the
   original file.
 - **Travel:** per day the kilometres, minutes and number of trips of each way, towns of the

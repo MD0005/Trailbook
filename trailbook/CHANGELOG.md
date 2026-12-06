@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.3
+
+### Added
+- Health: a new entry type, Procedure (surgery and other procedures), with the same fields as a
+  visit; a visit can be changed into a procedure and back.
+- Health: search through the text of all entries.
+- Health: planned entries without a date yet, a range bar next to each result, a test code and
+  a short description with a link for each parameter, linked entries, more charts.
+
+### Changed
+- Health: timeline icons of visits follow the specialty; all charts highlight each other.
+- MCP: the assistant can also correct and remove wrong results and teeth, and change the type
+  between visit and procedure.
+
 ## 0.2.2
 
 ### Added

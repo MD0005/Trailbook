@@ -1,10 +1,11 @@
 """Health: a personal medical log (SPEC §12g).
 
-Entries (doctor visits, tests, vaccinations, illnesses) with their results, dental records and
-files, over an open catalog kept in the database (kinds, areas, parameters with aliases and unit
-conversions, dental codes). The catalog is seeded by `seed` and grows: a name the catalog does
-not know becomes a *proposed* parameter or an *unclassified* result, to review. Nothing here
-interprets a result. Files live in `<data>/health-files/<person>/<entry id>/<file id>.<ext>`.
+Entries (doctor visits, procedures, tests, vaccinations, illnesses) with their results, dental
+records and files, over an open catalog kept in the database (kinds, areas, parameters with
+aliases and unit conversions, dental codes). The catalog is seeded by `seed` and grows: a name
+the catalog does not know becomes a *proposed* parameter or an *unclassified* result, to
+review. Nothing here interprets a result. Files live in
+`<data>/health-files/<person>/<entry id>/<file id>.<ext>`.
 """
 
 from __future__ import annotations
@@ -20,7 +21,8 @@ from pathlib import Path
 SCHEMA_VERSION = 1
 FILES_DIR = "health-files"
 MAX_FILE = 50 * 1024 * 1024
-TYPES = ("visit", "test", "vaccination", "illness")
+TYPES = ("visit", "procedure", "test", "vaccination", "illness")
+SWAPPABLE = ("visit", "procedure")  # the same fields: one can become the other
 SIDES = ("L", "R", "both")
 FLAGS = ("low", "high", "normal")
 VALUE_TYPES = ("numeric", "text", "qualitative")
@@ -30,14 +32,14 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TEXT_MAX = 4000
 
 ENTRY_KEYS = {
-    "type", "date", "end_date", "planned", "title", "kind", "area", "doctor", "place",
+    "type", "date", "date_tbd", "end_date", "planned", "title", "kind", "area", "doctor", "place",
     "place_address", "reason", "findings", "recommendations", "notes", "summary", "episode",
     "episode_id",
     "results", "exam", "dental", "vaccine", "disease", "dose", "batch", "next_due", "files",
 }  # fmt: skip
 RESULT_KEYS = {
     "code", "name", "printed", "value", "unit", "ref_low", "ref_high", "ref_text",
-    "flag", "comment",
+    "flag", "comment", "test_code",
 }  # fmt: skip
 EXAM_KEYS = {"modality", "region", "side", "findings"}
 DENTAL_KEYS = {"tooth", "surfaces", "code", "material", "note", "baseline"}
@@ -335,8 +337,16 @@ def normalize(raw: object) -> tuple[dict, list[str]]:
     if e["type"] not in TYPES:
         errors.append(f"type must be one of {', '.join(TYPES)}")
     e["date"] = _day(raw.get("date"), "date", errors)
+    tbd = raw.get("date_tbd", False)
+    if not isinstance(tbd, bool):
+        errors.append("date_tbd must be true or false")
+        tbd = False
+    e["date_tbd"] = False
     if raw.get("date") is None:
-        errors.append("date is required")
+        if tbd and raw.get("planned") is True and e["type"] != "illness":
+            e["date"], e["date_tbd"] = date.today().isoformat(), True
+        else:
+            errors.append("date is required")
     e["end_date"] = _day(raw.get("end_date"), "end_date", errors)
     if e["end_date"] and e["date"] and e["end_date"] < e["date"]:
         errors.append("end_date is before date")
@@ -434,8 +444,8 @@ def normalize(raw: object) -> tuple[dict, list[str]]:
         errors.append("a test needs results, an exam or findings")
     if e["type"] != "test" and (e["results"] or e["exam"]):
         errors.append("results and exam belong to a test")
-    if e["type"] != "visit" and e["dental"]:
-        errors.append("dental records belong to a visit")
+    if e["type"] not in SWAPPABLE and e["dental"]:
+        errors.append("dental records belong to a visit or a procedure")
     if e["type"] != "vaccination" and (e["next_due"] or e["dose"] or e["batch"]):
         errors.append("dose, batch and next_due belong to a vaccination")
     if e["type"] != "illness" and e["end_date"]:
@@ -448,7 +458,7 @@ def _normalize_result(r: object, i: int, errors: list[str]) -> dict:
     out = {
         "code": None, "name": None, "printed": None, "value": None,
         "unit": None, "ref_low": None, "ref_high": None, "ref_text": None, "flag": None,
-        "comment": None,
+        "comment": None, "test_code": None,
     }  # fmt: skip
     if not isinstance(r, dict):
         errors.append(f"{at} must be an object")
@@ -479,6 +489,7 @@ def _normalize_result(r: object, i: int, errors: list[str]) -> dict:
                 errors.append(f"{at}.{k} must be a number")
             out[k] = n
     out["ref_text"] = _text(r.get("ref_text"), f"{at}.ref_text", errors, 120)
+    out["test_code"] = _text(r.get("test_code"), f"{at}.test_code", errors, 60)
     flag = r.get("flag")
     if flag not in (None, *FLAGS):
         errors.append(f"{at}.flag must be low, high, normal or null")
@@ -531,6 +542,15 @@ def _row(r: sqlite3.Row | None) -> dict | None:
 
 def param(c: sqlite3.Connection, code: str) -> dict | None:
     return _row(c.execute("SELECT * FROM health_params WHERE code = ?", (code,)).fetchone())
+
+
+def set_info(c: sqlite3.Connection, code: str, info: dict | None) -> None:
+    """Keep what was found; no sure match is kept as an empty text (asked once, not again)."""
+    info = info or {"title": None, "text": "", "url": None}
+    c.execute(
+        "UPDATE health_params SET info_title = ?, info_text = ?, info_url = ? WHERE code = ?",
+        (info["title"], info["text"], info["url"], code),
+    )
 
 
 def alias_code(c: sqlite3.Connection, name: str | None) -> str | None:
@@ -967,14 +987,16 @@ def _store_results(c: sqlite3.Connection, entry_id: int, e: dict, skip: list[int
         canon = convert(c, code, num, res["unit"]) if code and num is not None else None
         c.execute(
             """INSERT INTO health_results (entry_id, code, raw_name, std_name, value_num,
-                 value_text, unit, value_canon, ref_low, ref_high, ref_text, flag, comment)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                 value_text, unit, value_canon, ref_low, ref_high, ref_text, flag, comment,
+                 test_code)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 entry_id, code, res.get("printed") or res["name"],
                 res["name"] if res.get("printed") else None, num, text, res["unit"], canon,
                 res["ref_low"],
                 res["ref_high"], res["ref_text"],
                 _flag(res["ref_low"], res["ref_high"], num, res["flag"]), res["comment"],
+                res["test_code"],
             ),
         )  # fmt: skip
 
@@ -1004,7 +1026,7 @@ def _columns(e: dict) -> dict:
     x = e["exam"] or {}
     return {
         "type": e["type"], "date": e["date"], "end_date": e["end_date"],
-        "planned": int(e["planned"]),
+        "planned": int(e["planned"]), "date_tbd": int(e["date_tbd"]),
         "area": e["area"], "kind": e["kind"], "title": e["title"], "doctor": e["doctor"],
         "place": e["place"],
         "place_address": e["place_address"],
@@ -1110,8 +1132,8 @@ def _sync_due(c: sqlite3.Connection, person: str, eid: int, e: dict, source: str
 def update(c: sqlite3.Connection, person: str, entry_id: int, e: dict) -> None:
     """Replace the content of an entry (its files stay)."""
     old = get_row(c, person, entry_id)
-    if old["type"] != e["type"]:
-        raise HealthError("the type of an entry cannot change")
+    if old["type"] != e["type"] and not {old["type"], e["type"]} <= set(SWAPPABLE):
+        raise HealthError("only a visit and a procedure can change into each other")
     episode = _find_episode(c, person, e, {})
     cols = _columns(e)
     c.execute("BEGIN")
@@ -1180,7 +1202,9 @@ def neighbours(c: sqlite3.Connection, person: str, entry_id: int) -> dict:
 def mark_done(c: sqlite3.Connection, person: str, entry_id: int) -> None:
     get_row(c, person, entry_id)
     c.execute(
-        "UPDATE health_entries SET planned = 0, updated_at = ? WHERE id = ?", (now_iso(), entry_id)
+        "UPDATE health_entries SET planned = 0, updated_at = ?,"
+        " date = CASE WHEN date_tbd = 1 THEN ? ELSE date END, date_tbd = 0 WHERE id = ?",
+        (now_iso(), date.today().isoformat(), entry_id),
     )
 
 
@@ -1223,6 +1247,7 @@ def entries(
     until: str | None = None,
     years: list[str] | None = None,
     entry_id: int | None = None,
+    text: str | None = None,
 ) -> list[dict]:
     """Entries with results, dental records, files and the entries pinned to an episode.
     A period shows what overlaps it (an illness by its whole duration)."""
@@ -1270,7 +1295,7 @@ def entries(
     rows = [
         dict(r)
         for r in c.execute(
-            f"SELECT e.*, ep.title AS episode_title FROM health_entries e"
+            f"SELECT e.*, ep.title AS episode_title, ep.date AS episode_date FROM health_entries e"
             f" LEFT JOIN health_entries ep ON ep.id = e.episode_id WHERE {' AND '.join(where)}"
             " ORDER BY e.date DESC, e.id DESC",
             args,
@@ -1282,7 +1307,8 @@ def entries(
     marks = ",".join("?" for _ in ids)
     by: dict[str, dict[int, list]] = {"results": {}, "dental": {}, "files": {}}
     for r in c.execute(
-        f"""SELECT r.*, p.name AS param_name, p.unit AS canon_unit, p.status AS param_status
+        f"""SELECT r.*, p.name AS param_name, p.unit AS canon_unit, p.status AS param_status,
+                   p.info_title, p.info_text, p.info_url
             FROM health_results r
             LEFT JOIN health_params p ON p.code = r.code
             WHERE r.entry_id IN ({marks}) ORDER BY r.id""",
@@ -1300,15 +1326,20 @@ def entries(
         by["files"].setdefault(r["entry_id"], []).append(dict(r))
     pinned: dict[int, list[dict]] = {}
     for r in c.execute(
-        f"SELECT id, episode_id, title, date FROM health_entries WHERE episode_id IN ({marks})"
+        f"SELECT id, episode_id, title, date, type FROM health_entries"
+        f" WHERE episode_id IN ({marks})"
         " ORDER BY date DESC",
         ids,
     ):
         pinned.setdefault(r["episode_id"], []).append(
-            {"id": r["id"], "title": r["title"], "date": r["date"]}
+            {"id": r["id"], "title": r["title"], "date": r["date"], "type": r["type"]}
         )
+    today = date.today().isoformat()
     for r in rows:
         r["planned"] = bool(r["planned"])
+        r["date_tbd"] = bool(r["date_tbd"]) and r["planned"]
+        if r["date_tbd"] and r["date"] < today:
+            r["date"] = today  # still to be scheduled: not in the past
         r["results"] = by["results"].get(r["id"], [])
         due = (
             r.get("due_entry_id")
@@ -1320,7 +1351,29 @@ def entries(
         r["dental"] = by["dental"].get(r["id"], [])
         r["files"] = by["files"].get(r["id"], [])
         r["pinned"] = pinned.get(r["id"], [])
+    words = fold(text).split()
+    if words:  # every word must occur somewhere in the entry (any text, result, dental, file)
+        rows = [r for r in rows if all(w in _haystack(r) for w in words)]
     return rows
+
+
+def _haystack(r: dict) -> str:
+    """All the text of a loaded entry, folded (no case, no accents)."""
+    parts: list[str] = []
+
+    def walk(v) -> None:
+        if isinstance(v, dict):
+            for k, x in v.items():
+                if k not in ("created_at", "updated_at", "review", "mime"):
+                    walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+        elif isinstance(v, str | int | float) and not isinstance(v, bool):
+            parts.append(str(v))
+
+    walk(r)
+    return fold(" ".join(parts))
 
 
 def span(c: sqlite3.Connection, person: str) -> dict:
@@ -1343,8 +1396,8 @@ def pick_key(kind_of: str, kind: str | None, area: str | None) -> str:
     """The Type filter's leaf an entry belongs to: visits by area, tests by kind."""
     if kind_of == "test":
         return f"test:{kind or 'none'}"
-    if kind_of == "visit":
-        return f"visit:{area or 'none'}"
+    if kind_of in SWAPPABLE:
+        return f"{kind_of}:{area or 'none'}"
     return kind_of
 
 
@@ -1687,6 +1740,9 @@ def prompt(c: sqlite3.Connection) -> str:
         " patient came, only when the document states it or it is plain from the text, else null."
         " recommendations: what the doctor advises or orders (exercises, follow-up, medicines,"
         " referrals), as written.",
+        '- "procedure": a surgery or other procedure (septum, mole or tonsil removal, appendix):'
+        ' the same fields as "visit"; title = what was done; findings = the course or the'
+        " result; recommendations = care after it.",
         '- "test": type, date, title, kind, area, doctor, place, place_address, notes, planned,'
         " episode, and results (measured values) and / or exam (imaging, ultrasound, scopes:"
         " modality, region, side L/R/both, findings = the conclusions of the report). Measurements"
@@ -1715,8 +1771,11 @@ def prompt(c: sqlite3.Connection) -> str:
         " place: the name of the facility (the branch, not the owner company); place_address:"
         " its address when the document gives one, else null.",
         '- A result: {"code", "name", "printed", "value", "unit", "ref_low", "ref_high",'
-        ' "ref_text", "flag", "comment"}. name: the STANDARD international name of the parameter'
-        " in English (the name a laboratory dictionary such as LOINC uses as the component;"
+        ' "ref_text", "flag", "comment", "test_code"}. test_code: the code of the test when the'
+        ' document prints one, with its system as printed (e.g. "LOINC 718-7" or a national'
+        " procedure code); null when there is none, never invent it. name: the STANDARD"
+        " international name of the parameter in English (the name a laboratory dictionary such"
+        " as LOINC uses as the component;"
         ' Latin for organisms and species, e.g. "Salmonella"), never in the language of the'
         " document. printed: the name exactly as the document prints it (any language). Write"
         ' every name in normal capitalisation, never in capital letters ("Hemoglobin", not'

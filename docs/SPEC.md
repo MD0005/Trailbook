@@ -1827,6 +1827,7 @@ field: the stored title is derived (area, kind, vaccine, or the illness's sympto
 | Type | Time | Planned | Notes |
 |---|---|---|---|
 | Doctor visit | a day | yes | area (specialty), doctor, facility and its address, reason (only when stated or plain from the text), findings, **recommendations** (referrals always as the last lines, each starting `Referral: `); dental visits carry **procedures** (below) |
+| Procedure | a day | yes | a surgery or other procedure (septum, mole removal, tonsils, appendix): **exactly the fields of a doctor visit**, no more; own colour and timeline row; a visit and a procedure can be changed into each other (app and MCP `update_health_entry`), no other type change |
 | Test / exam | a day | yes | a test kind and its results (below) and / or a descriptive exam; an **open referral** for a test is a planned test (date of the referral, its code or validity in notes) |
 | Vaccination | a day | yes | vaccine, target disease, dose number, batch (optional), **next dose due**: creates a planned vaccination entry |
 | Infection / illness / injury | a day, or start … end (no end = a single occurrence, e.g. a flu from that day) | no | name, body area, notes; an **episode** |
@@ -1834,7 +1835,7 @@ field: the stored title is derived (area, kind, vaccine, or the illness's sympto
 **Who and where** (all types but illness): `doctor` = title and full name as printed ("lek. med. Jan Kowalski"; no licence number), `place` = the facility (the branch, not the owner company), `place_address` = its address when the document gives one. Never stored: the patient's name, ID or insurance numbers, birth date, home address.
 
 *Planned* = a date in the future or the flag `planned` (a done entry is the same entry with
-`planned` cleared: *Mark done*). **Episodes**: a visit or a test may point at one illness /
+`planned` cleared: *Mark done*). A planned visit, test or vaccination may have **no date yet** (`date_tbd`, form: Planned › *Yes, date to be set*): it is listed with "date to be set" and sits at today; *Mark done* makes it today. **Episodes**: a visit or a test may point at one illness /
 injury entry (`episode_id`); the illness card lists the entries pinned to it.
 
 ### Catalog (open, in the database, seeded, then grows)
@@ -1892,7 +1893,7 @@ health_params(code PK, name, kind, area, unit, value_type, ref_low, ref_high,
               status /* accepted|proposed */, created_at)
 health_param_aliases(alias PK /* lowercase, folded */, code)
 health_param_units(code, unit, factor, shift, PK(code, unit))    -- unit → canonical unit
-health_entries(id PK, person_id, type /* visit|test|vaccination|illness */, date, end_date,
+health_entries(id PK, person_id, type /* visit|procedure|test|vaccination|illness */, date, end_date,
                planned, area, kind, title, doctor, place, place_address, reason, findings,
                recommendations, notes, summary,
                episode_id /* → illness entry */, modality, region, side,
@@ -2011,14 +2012,19 @@ zone in the manual form and in the JSON import preview.
 ### Overview
 Top to bottom, one card each, one left and right edge (CHARTS.md):
 1. **Timeline** — time across, the period of the Time filter; a row per entry type (visits,
-   tests, vaccinations, illness). An entry = an icon in the app's line SVG set in `preview.js`:
-   visit (stethoscope), vaccination (syringe), test by kind (blood drop, hormone, urine cup,
+   procedures, tests, vaccinations, illness). An entry = an icon in the app's line SVG set in `preview.js`:
+   visit by its specialty (area; the stethoscope when it has none), procedure (scalpel), vaccination (syringe), test by kind (blood drop, hormone, urine cup,
    scan, ECG line, gauge, endoscope, flask), planned = **dashed outline**, **paperclip** badge
    on an entry with attachments, illness / injury = a **bar over its duration** (open end fades
    out, with an arrow). Hover: a tooltip with the title and date; click: opens the entry.
    Icons that would touch shrink, then merge into a dot that opens a list (as Wellbeing).
+   Five colour groups everywhere: visits teal, procedures purple, tests blue, vaccinations yellow, illnesses and
+   injuries orange. The row *Illnesses & injuries*; a short illness is an icon, a long one a bar.
+   The timeline is as wide as the screen and scrolls only for histories over ~4 years.
+   Under it three cards: **Visits by specialty** (ranked bars by area), **Illnesses and injuries
+   per year** and **Doctor visits per year** (columns).
 2. **Dental chart** (below).
-3. **Entries per period** — stacked columns of visits, tests, vaccinations and illnesses per
+3. **Entries per period** — stacked columns of visits, procedures, tests, vaccinations and illnesses per
    day, week, month or year (the unit follows the range, as Travels › Overview); key figures
    on the right.
 4. **Teeth** — always on the Overview, under *Entries per period* (the state today, see Dental chart); empty hint when there are no dental records.
@@ -2127,8 +2133,10 @@ Health gets a **per-person permission** in Settings › MCP, a *Health* badge wi
      not match the request (or has expired, 15 min), so nothing is stored without a preview of
      exactly that request.
 - *Update* replaces a given value and adds what is missing (results matched by parameter,
-  dental records by tooth and code); a field left out or sent empty changes nothing; **nothing
-  is ever deleted**; `notes` replaces, `append_notes` appends; the type cannot change.
+  dental records by tooth and code); a field left out or sent empty changes nothing; **an entry or a
+  file is never deleted**, but a wrong result or dental record is removed with `remove_results`
+  / `remove_dental` (shown in the preview as *removed*, and a right one can be added in the
+  same call); `notes` replaces, `append_notes` appends; the type cannot change.
 - **No review of what an assistant stores** (the entry's source is `mcp`, only bookkeeping).
   The only review stays the existing one: a result of an unknown parameter waits in *To
   review*. A wrong value is corrected by the owner with Edit.

@@ -33,6 +33,7 @@ async function settingsMcp(el) {
   let data = await api("mcp");
   PERSONS = await api("persons");
   let shown = false; // the token, hidden on every visit
+  let changed = false; // something was switched here: the assistant must reload its tools
   const people = realPeople();
   const toggle = (attr, on) => `<button class="badge ${on ? "on" : ""}" ${attr} aria-pressed="${on}">${on ? "On" : "Off"}</button>`;
   const fit = (box) => box.replace('class="ha-copy"', 'class="ha-copy fit"');
@@ -77,6 +78,7 @@ async function settingsMcp(el) {
       <div class="card gen-card">
         <h3>Shared data</h3>
         <div class="hint">The assistant sees only what is switched on.</div>
+        ${changed ? state("After every change restart your AI app, so that it fetches the new MCP tools.", "warn") : ""}
         <div class="garmin-people">${people.map(person).join("")}</div>
         ${Object.keys(data.persons).length ? "" : state("Switch on at least one kind of data.", "warn")}
       </div>
@@ -100,6 +102,7 @@ async function settingsMcp(el) {
   const save = async (body, path = "mcp", method = "PUT") => {
     try {
       data = await api(path, { method, body: JSON.stringify(body) });
+      if (body.persons) changed = true;
     } catch (e) {
       alert(e.message);
     }

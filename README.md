@@ -105,13 +105,18 @@ export, FIT/GPX/TCX files) are there to bring in older history or a second devic
 <table><tr><td align="center" valign="top"><a href="docs/screenshots/fitness.png"><img src="docs/screenshots/fitness.png" alt="Fitness › fitness, fatigue and form" width="520"></a><br><sub><em>Fitness › fitness, fatigue and form</em></sub></td></tr></table>
 
 **Health** (entered by hand or by an AI assistant over MCP)
-- A medical log of visits, tests, vaccinations and illnesses; attach the original PDF or photo.
+> **Not medical advice.** Trailbook only stores and shows what you or your AI assistant enter;
+> it diagnoses and recommends nothing, and the flags (low / high) only compare a value with the
+> range printed on the document. For your health ask a doctor, not an AI. You use it at your own
+> risk; the software comes without any warranty (see [LICENSE](LICENSE)).
+
+- A medical log of visits, procedures, tests, vaccinations and illnesses; attach the original PDF or photo.
 - Lab results are matched to parameters with their own units; charts show a result over time
   against its reference range, and repeated tests get a tile of their own.
 - A dental chart of the teeth, built from the records of each visit.
 - Add entries by hand, paste JSON (the app writes the prompt for your assistant) or let an
   [AI assistant](#ai-assistant-mcp) add them: it shows you what it will store and waits for
-  your OK. It never deletes anything.
+  your OK. It never deletes an entry or a file; it can only remove a wrong result or tooth record, shown in the same preview.
 
 **Wellbeing**
 - **Movement**: steps, floors and intensity minutes against your goals, with the best and
