@@ -32,6 +32,8 @@
   --m-energy: #db2777;
   --m-oxygen: #4f46e5;
   --m-stress: #ea7a0c;
+  --m-speed: #3f7ae0;
+  --m-weight: #6b7f9e;
   --map-halo: #ffffff;     /* outline of route lines, dots and markers on maps */
   color-scheme: light;
 }
@@ -65,6 +67,8 @@
   --m-energy: #f472b6;
   --m-oxygen: #818cf8;
   --m-stress: #fdab5c;
+  --m-speed: #86aef5;
+  --m-weight: #9bb0cf;
   color-scheme: dark;
 }
 
@@ -651,7 +655,8 @@ body.fullmap .heat-overlay { right: var(--sbw, 0px); }
 .tb-metric-icon.m-breath { color: var(--m-breath); }
 .tb-metric-icon.m-battery { color: var(--m-battery); }
 .tb-metric-icon.m-temp { color: var(--m-temp); }
-.tb-metric-icon.m-speed { color: var(--accent); }
+.tb-metric-icon.m-speed { color: var(--m-speed); }
+.tb-metric-icon.m-weight { color: var(--m-weight); }
 .tb-metric-icon.m-elev { color: var(--m-elev); }
 .tb-metric-icon.m-cadence { color: var(--m-cadence); }
 .tb-metric-icon.m-energy { color: var(--m-energy); }
@@ -1323,6 +1328,7 @@ tr.th-row > td { padding: 4px 8px 16px; }
 /* Icon strip under the x axis (activities on the Fitness charts) */
 .chart-marks { grid-column: 2; position: relative; height: 24px; margin-top: 6px; }
 .chart-marks[hidden] { display: none; }
+.chart-health { margin-top: 2px; height: 22px; } /* illnesses and procedures, under the activities */
 .chart-mark { position: absolute; top: 0; transform: translateX(-50%); display: inline-flex; align-items: center; color: var(--accent);
               cursor: default; text-decoration: none; }
 a.chart-mark { cursor: pointer; }
@@ -2477,6 +2483,10 @@ body.embed-detail #route-map { margin-top: 0; }
 .wb-fig-box { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; padding: 4px 0; }
 .wb-fig-svg { display: block; width: 100%; height: 100%; max-height: 330px; }
 .wb-fig-sep { stroke: var(--surface); stroke-width: 1.2; opacity: .9; pointer-events: none; }
+.wb-fig-outline, .wb-fig-contours, .wb-fig-hair { fill: none; stroke: var(--fg); stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.wb-fig-outline { stroke-width: .8; opacity: .32; }
+.wb-fig-contours { stroke-width: .85; opacity: .23; }
+.wb-fig-hair { stroke-width: 1; opacity: .5; }
 .wb-fig-layer { transition: opacity .15s; cursor: pointer; }
 .wb-fig-svg.marking .wb-fig-layer:not(.mark) { opacity: .25; }
 .wb-fig-rest { fill: color-mix(in srgb, var(--fg) 7%, var(--surface)); } /* the part no layer fills */
@@ -2989,3 +2999,10 @@ td.content-cell:has(.day-parts) { white-space: nowrap; } /* name and its content
 
 /* the worst air is burgundy black: a faint rim keeps it seen on the dark tooltip */
 .aq-row u i, .aq-pill i { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .3); }
+
+.stress-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 10px; font-size: 11px; color: var(--muted); margin: 2px 0 6px; }
+.stress-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+
+/* Wellbeing › HRV: illnesses and procedures under the axis */
+.rc-health { cursor: pointer; } .rc-health:hover g { opacity: .75; }
+.rc-health-n { font-size: 9px; font-weight: 600; fill: var(--muted); }

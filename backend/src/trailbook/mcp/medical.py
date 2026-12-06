@@ -40,7 +40,11 @@ ENTRY_HELP = (
     'ref_text, flag, comment, test_code (as printed, with its system, e.g. "LOINC 718-7")}] '
     "or exam {modality, region, side, findings}; visit: dental "
     "[{tooth (FDI), surfaces (letters MDOBL), code, material, note, baseline}]; vaccination: "
-    "vaccine, disease, dose, batch, next_due; episode {title, date} to pin it to an illness. "
+    "vaccine, disease, dose, batch, next_due; episode {title, date} to pin it to an illness or "
+    "to a doctor visit (e.g. a preventive test to the visit that ordered it); an illness only "
+    "to an illness. "
+    "An eye exam is a test of kind eye with codes per eye (sphere_od / sphere_os, cylinder_*, "
+    "axis_*, visual_acuity_*, iop_*; OD right, OS left). "
     "Call get_health_catalog for the codes."
 )
 PREVIEW_RULE = (
@@ -147,7 +151,7 @@ def _entry_lines(e: dict) -> list[str]:
             continue
         lines.append(f"  {key}: {_short(e[key])}")
     if e.get("episode"):
-        lines.append(f"  pinned to illness: {e['episode']['title']}")
+        lines.append(f"  pinned to: {e['episode']['title']}")
     x = e.get("exam")
     if x:
         lines.append(
@@ -248,7 +252,7 @@ def _entry_out(e: dict) -> dict:
     keep = ("id", "type", "date", "date_tbd", "end_date", "planned", "title", "kind", "area",
             "doctor", "place", "place_address", "reason", "findings", "recommendations", "notes",
             "summary", "modality", "region", "side", "vaccine", "disease", "dose", "batch",
-            "next_due", "episode_id", "episode_title")  # fmt: skip
+            "next_due", "episode_id", "episode_title", "episode_type")  # fmt: skip
     out = {k: e[k] for k in keep if e.get(k) not in (None, "", False)}
     out["review"] = e["review"] or None
     out["results"] = [{k: v for k, v in r.items() if v is not None} for r in results]
@@ -261,7 +265,9 @@ def _entry_out(e: dict) -> dict:
 @tool(
     "get_health_entries",
     "A person's medical log: visits, tests (results with units and reference ranges), "
-    "vaccinations, illnesses, dental records. Filter by period, type, kind or area; or give "
+    "vaccinations, illnesses, procedures, eye exams, dental records (episode_id / episode_title / "
+    "episode_type: the illness or visit an entry belongs to). "
+    "Filter by period, type, kind or area; or give "
     "`parameter` (a code from get_health_catalog) for one measurement over time, in its "
     "canonical unit with the reference range of each reading. Entries are newest first.",
     {
@@ -574,7 +580,7 @@ def _diff(c, old: dict, new: dict) -> tuple[list[str], list[dict]]:
         if ox.get(k) != nx.get(k):
             note(f"exam {k}", ox.get(k), nx.get(k))
     if new["episode"] and new["episode"] != old.get("episode"):
-        note("pinned to illness", old.get("episode"), new["episode"]["title"])
+        note("pinned to", old.get("episode"), new["episode"]["title"])
     old_res = {_result_key(c, x): x for x in old["results"]}
     new_res = {_result_key(c, x): x for x in new["results"]}
     for key, res in new_res.items():

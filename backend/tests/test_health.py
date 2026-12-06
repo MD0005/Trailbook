@@ -820,3 +820,70 @@ def test_mcp_changes_visit_into_procedure(client):
     text, failed = call("update_health_entry", person_id="anna", entry_id=eid,
                         changes={"type": "test"})  # fmt: skip
     assert failed
+
+
+def test_eye_exam_parameters_and_the_state_of_the_eyes(client):
+    def eye(date, od, os):
+        return {
+            "type": "test", "date": date, "title": "Eye exam", "kind": "eye",
+            "area": "ophthalmology",
+            "results": [
+                {"name": "SPH OD", "value": od, "unit": "D"},
+                {"name": "Sphere, left eye", "value": os, "unit": "D"},
+                {"name": "Visus OD", "value": "1.0"},
+                {"name": "IOP OS", "value": 15, "unit": "mmHg"},
+            ],
+        }  # fmt: skip
+
+    for date, od, os in (("2024-05-01", -1.25, -1.0), ("2026-05-01", -1.5, -1.0)):
+        assert (
+            client.post("/api/health/entries?person=anna", json=eye(date, od, os)).status_code
+            == 201
+        )
+    state = client.get("/api/health/eyes?person=anna").json()
+    assert state["sphere_od"]["value"] == -1.5 and state["sphere_od"]["prev"]["value"] == -1.25
+    assert (
+        state["sphere_os"]["date"] == "2026-05-01" and "iop_os" in state and "iop_od" not in state
+    )
+    assert state["visual_acuity_od"]["value"] == 1.0
+    assert "axis_os" not in state
+    assert (
+        client.get("/api/health/eyes?person=anna&upto=2025-01-01").json()["sphere_od"]["value"]
+        == -1.25
+    )
+
+
+def test_a_test_can_be_pinned_to_a_visit_without_an_illness(client):
+    visit = client.post(
+        "/api/health/entries?person=anna",
+        json={"type": "visit", "date": "2026-04-01", "title": "Check-up"},
+    ).json()
+    t = client.post(
+        "/api/health/entries?person=anna",
+        json=lipid(episode_id=visit["id"], date="2026-04-02"),
+    )
+    assert t.status_code in (200, 201), t.text
+    got = client.get("/api/health/entries?person=anna").json()["entries"]
+    mine = next(e for e in got if e["id"] == t.json()["id"])
+    assert mine["episode_id"] == visit["id"] and mine["episode_type"] == "visit"
+    # an illness cannot hang under a visit
+    other = client.post(
+        "/api/health/entries?person=anna",
+        json={"type": "illness", "date": "2026-04-05", "title": "Flu", "episode_id": visit["id"]},
+    )
+    assert other.status_code == 400
+
+
+def test_brief_lists_what_happened_in_a_period(client):
+    client.post("/api/health/entries?person=anna", json=lipid())
+    client.post(
+        "/api/health/entries?person=anna",
+        json={"type": "illness", "date": "2026-03-10", "end_date": "2026-03-16", "title": "Flu"},
+    )
+    got = client.get("/api/health/brief?person=anna&from=2026-03-12&to=2026-03-12").json()
+    assert [e["title"] for e in got["entries"]] == ["Flu"]
+    got = client.get("/api/health/brief?person=anna&from=2026-03-14&to=2026-03-14").json()
+    assert sorted(e["type"] for e in got["entries"]) == ["illness", "test"]
+    assert client.get("/api/health/brief?person=anna&from=2026-04-01&to=2026-04-02").json() == {
+        "entries": []
+    }

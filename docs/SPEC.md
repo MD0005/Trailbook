@@ -783,6 +783,14 @@ The visual design is defined by the project owner; the technical preview follows
   with the same columns share one set of widths, so tables one under another line up.
 - **Linked views.** When a page shows the same items in several places (a table and its chart,
   cards and rows), hovering one lights it in the others, both ways.
+- **Colour has one job at a time.** (1) A **measured quantity** keeps its family colour
+  everywhere (`--m-*` in `preview.css`: power violet, heart red, sleep gold, stress orange,
+  pace and speed blue, steps and cadence turquoise, height green, oxygen indigo, weight steel;
+  a year keeps its colour by the year, `yearColor`). (2) A **status or zone** (good / watch /
+  alarm, stress levels) uses the status colours and never a quantity's colour; a value far over
+  a goal turns deeper, not red. (3) The **accent** is for the app itself (selection, controls),
+  never for data. A value falls in a zone by one rule everywhere (stress: 0–25, 26–50, 51–75,
+  76–100, `slStressZone`).
 - **Charts** follow `docs/CHARTS.md`. Distance is always shown with two decimals.
 - **Numbers**: decimal comma and a space between thousands (`1 234,56`) everywhere (`num()`).
 - **Waiting**: one loader everywhere (`loaderHtml()`): a small moving figure, its sports gear in
@@ -1836,7 +1844,7 @@ field: the stored title is derived (area, kind, vaccine, or the illness's sympto
 
 *Planned* = a date in the future or the flag `planned` (a done entry is the same entry with
 `planned` cleared: *Mark done*). A planned visit, test or vaccination may have **no date yet** (`date_tbd`, form: Planned › *Yes, date to be set*): it is listed with "date to be set" and sits at today; *Mark done* makes it today. **Episodes**: a visit or a test may point at one illness /
-injury entry (`episode_id`); the illness card lists the entries pinned to it.
+injury entry (`episode_id`); the illness card lists the entries pinned to it. Any entry may belong to an illness **or to a doctor visit** (a preventive test to the visit that ordered it; a visit to another visit; form field *Belongs to*, MCP `episode` {title, date}); an illness only to another illness. Pinning to itself or in a circle is refused.
 
 ### Catalog (open, in the database, seeded, then grows)
 Everything below is data in the database, not code; a seed (migration) fills it and users and
@@ -2017,7 +2025,7 @@ Top to bottom, one card each, one left and right edge (CHARTS.md):
    scan, ECG line, gauge, endoscope, flask), planned = **dashed outline**, **paperclip** badge
    on an entry with attachments, illness / injury = a **bar over its duration** (open end fades
    out, with an arrow). Hover: a tooltip with the title and date; click: opens the entry.
-   Icons that would touch shrink, then merge into a dot that opens a list (as Wellbeing).
+   Icons that would touch go side by side when they fit, else one under another, up to 4 rows for visits, 3 for tests, 2 for procedures and 1 for vaccinations and illnesses; past that they overlap, spread over all rows (at least 2/5 of each circle stays visible). The timeline has an x axis line, and a vertical line at the pointer with the exact date on the axis.
    Five colour groups everywhere: visits teal, procedures purple, tests blue, vaccinations yellow, illnesses and
    injuries orange. The row *Illnesses & injuries*; a short illness is an icon, a long one a bar.
    The timeline is as wide as the screen and scrolls only for histories over ~4 years.
@@ -2027,12 +2035,13 @@ Top to bottom, one card each, one left and right edge (CHARTS.md):
 3. **Entries per period** — stacked columns of visits, procedures, tests, vaccinations and illnesses per
    day, week, month or year (the unit follows the range, as Travels › Overview); key figures
    on the right.
-4. **Teeth** — always on the Overview, under *Entries per period* (the state today, see Dental chart); empty hint when there are no dental records.
+**Health in other modules** (`GET /api/health/brief?from&to`: the done entries that overlap a period, an illness over its whole duration): *Fitness* › *Fitness and fatigue* and *Wellbeing* › *Stress & recovery* › *HRV* show a second strip of icons under the axis (under the sport icons on Fitness): an illness on the day it began and a procedure, each a link to its entry; the strip exists only when there is something in the period. *Travels* › a day › *Activities and sleep* lists every visit, procedure, test, vaccination and illness of the day (an illness on each of its days) in the same form as the activities.
+
+4. **Teeth** and **Eyes** appear below *Entries per period* when they have data. Eyes shows two circular diagrams (OD and OS) with the recorded cylinder axis drawn as a meridian. Sphere, cylinder, visual acuity and intraocular pressure sit below each eye. Each reading links to its exam and shows its date and previous reading on hover. The data comes from `GET /api/health/eyes?upto=`. On wide screens Eyes shares the row with Teeth when both have data, or with *Test results* when only the eyes have data. On narrow screens the cards stack.
 5. **Test results** — one numeric parameter with at least two readings (a *Parameter* badge at
    the right of the head picks it; kept while on the tab): a line with a dot per reading (click
-   opens the entry), a fine dense grid in both directions, and the range of the latest reading
-   that has one as shades: good inside it, slightly off, off and far off outside (widths in
-   Manual › Health). Qualitative results are not charted.
+   opens the entry), a fine dense grid in both directions, and the range printed with each reading as one neutral grey band
+   that steps where the range changed (no grades; one colour as the tiles of an entry; Manual › Health). Qualitative results are not charted.
 
 The timeline scrolls sideways when its entries would crowd one another (up to 12 times the
 screen width), the row names staying on the left.

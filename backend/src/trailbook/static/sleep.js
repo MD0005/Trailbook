@@ -3,10 +3,11 @@
 // table of the nights) and the page of one night. Data: Garmin Connect (/api/wellbeing/sleep).
 
 // The parts of the sleep score, in the order of their bars: Garmin rates each in four steps.
+const SL_STRESS_COLOR = "#ea7a0c"; // the stress family (--m-stress) wherever stress is shown
 const SL_PARTS = [
   ["duration", "Duration", "#26a69a"], ["deep", "Deep sleep", "#4b64b5"], ["light", "Light sleep", "#86aef5"],
   ["rem", "REM sleep", "#a974d6"], ["awakenings", "Awakenings", "#f0a43a"], ["restlessness", "Restlessness", "#7cc08a"],
-  ["stress", "Stress", "#e5737a"],
+  ["stress", "Stress", SL_STRESS_COLOR],
 ];
 const SL_LEVELS = ["", "Poor", "Fair", "Good", "Excellent"];
 const SL_STAGES = [["deep", "Deep", "#4b64b5"], ["light", "Light", "#86aef5"], ["rem", "REM", "#a974d6"], ["awake", "Awake", "#f0a43a"]]; // bottom to top
@@ -778,12 +779,18 @@ function slStagesTile(n) {
 
 // Stress of the night on a half circle of its four levels, under it the nights around.
 const SL_STRESS_ZONES = [[0, 25, "#5b8def"], [25, 50, "#f0c04a"], [50, 75, "#f08a3a"], [75, 100, "#e5484d"]];
+const SL_STRESS_NAMES = ["Rest", "Low", "Medium", "High"];
+// the one rule that puts a stress value in its level (Garmin: 0–25, 26–50, 51–75, 76–100): tiles,
+// gauges, summaries and the line of a night all use it
+const slStressZone = (v) => SL_STRESS_ZONES.find(([, hi]) => Math.round(v) <= hi) || SL_STRESS_ZONES[3];
+// the four levels with their ranges, one line under a stress gauge
+const slStressLegend = () => `<div class="stress-legend">${SL_STRESS_ZONES.map(([lo, hi, c], i) => `<span><i style="background:${c}"></i>${SL_STRESS_NAMES[i]} ${i ? lo + 1 : lo}–${hi}</span>`).join("")}</div>`;
 function slStressTile(n) {
   if (n.stress == null) return "";
   const p = n.parts.stress, cx = 110, cy = 100, r = 82;
   const pt = (v, radius = r) => { const a = Math.PI * (1 - Math.max(0, Math.min(100, v)) / 100); return `${(cx + Math.cos(a) * radius).toFixed(1)},${(cy - Math.sin(a) * radius).toFixed(1)}`; };
   const arc = (a, b, radius = r) => `M${pt(a, radius)}A${radius},${radius} 0 0 1 ${pt(b, radius)}`;
-  const zone = SL_STRESS_ZONES.find(([, hi]) => n.stress <= hi) || SL_STRESS_ZONES[3];
+  const zone = slStressZone(n.stress);
   const [mx, my] = pt(n.stress).split(",");
   const body = [
     ...SL_STRESS_ZONES.map(([a, b, c]) => `<path class="night-arc" d="${arc(a + 0.6, b - 0.6)}" stroke="${c}" opacity=".22"/>`),
@@ -798,7 +805,7 @@ function slStressTile(n) {
   const bars = list.length > 1 ? `<div class="night-history">${list.map((a) => `<a href="${slHref(a.day)}" ${slNight(a.day)} class="${a.day === n.day ? "now" : ""}" data-tip="${esc(`${a.day === n.day ? "This night" : wbDayLabel(a.day)}: ${num(a.stress)}`)}"><i style="height:${Math.max(6, (a.stress / top) * 100).toFixed(0)}%${a.day === n.day ? `;background:${SL_NOW}` : ""}"></i></a>`).join("")}</div>
     <div class="night-history-ends"><small>${before.length ? "nights before" : ""}</small><small>${after.length ? "nights after" : ""}</small></div>` : "";
   return slTile("stress", "Stress", "Average stress during the sleep (0–100, lower is calmer). The outer green arc: Garmin's ideal range. Columns: up to 30 nights before and 30 after, orange: this one.",
-    `<div class="night-middle">${slSvgBox(220, 120, body)}</div>${bars}`, slMoon(), ' data-part="stress"');
+    `<div class="night-middle">${slSvgBox(220, 120, body)}</div>${slStressLegend()}${bars}`, DAY_CONTENT.stress[2](), ' data-part="stress"');
 }
 
 // A value of the night among the nights around it: each night an error bar from its lowest to
@@ -806,7 +813,7 @@ function slStressTile(n) {
 const SL_RANGES = {
   hr: { title: "Heart rate", unit: "bpm", color: "#e5737a", tip: "heart rate", icon: () => metricIcon("heart_rate", 18) },
   resp: { title: "Respiration", unit: "brpm", color: "#2fa8bd", tip: "breathing rate", icon: () => metricIcon("respiration_rate", 18) },
-  spo2: { title: "Pulse Ox", unit: "%", color: "#5b8def", tip: "blood oxygen (SpO2)", icon: () => metricIcon("muscle_oxygen", 18) },
+  spo2: { title: "Pulse Ox", unit: "%", color: "#7f86f0", tip: "blood oxygen (SpO2)", icon: () => metricIcon("muscle_oxygen", 18) },
 };
 const SL_POINTS = 30; // nights a range card shows beside this one: 15 before and 15 after
 function slRangeTile(n, key, extra = "", cls = "") {
@@ -1060,8 +1067,8 @@ function slNightCharts(root, n) {
   }
   if (stress.length) {
     const v = values(stress), avg = wbAvg(v, (x) => x);
-    add("stress", stress, { key: "night-stress", label: "Stress", unit: "", dec: 0, color: "#e5737a", yMin: 0, yMax: 100, ySplits: [0, 25, 50, 75, 100], iconHtml: DAY_CONTENT.stress[2](),
-      zones: SL_STRESS_ZONES.map(([lo, hi, color], i) => ({ lo, hi: i === 3 ? 101 : hi, label: ["Rest", "Low", "Medium", "High"][i], color })), bands: true,
+    add("stress", stress, { key: "night-stress", label: "Stress", unit: "", dec: 0, color: SL_STRESS_COLOR, yMin: 0, yMax: 100, ySplits: [0, 25, 50, 75, 100], iconHtml: DAY_CONTENT.stress[2](),
+      zones: SL_STRESS_ZONES.map(([lo, hi, color], i) => ({ lo: i === 0 ? 0 : lo + 0.5, hi: i === 3 ? 101 : hi + 0.5, label: SL_STRESS_NAMES[i], color })), bands: true,
       tip: "Stress during the sleep (0–100, lower is calmer), Garmin Connect (signed in). The line takes the colour of Garmin's band: rest, low, medium, high.",
       stats: slLevels([Math.max(...v), ["Max", num(Math.max(...v)), "max"]], [avg, ["Avg", num(avg), avg, "Average stress of the night"]], [Math.min(...v), ["Min", num(Math.min(...v)), "min"]]) });
   }

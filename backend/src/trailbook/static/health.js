@@ -8,6 +8,7 @@ const HE_LINE = `fill="none" stroke="currentColor" stroke-width="2.1" stroke-lin
 const heG = (d) => `<g ${HE_LINE}>${d}</g>`;
 const heDot = (x, y, r) => `<circle cx="${x}" cy="${y}" r="${r}" fill="currentColor"/>`;
 const HE_ICON = {
+  eye: heG(`<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3.2"/>`),
   procedure: heG(`<path d="M4 20l9.5-9.5"/><path d="M12.5 11.5l5.5-5.5a2.2 2.2 0 0 1 3.1 3.1L15.6 14.6 12.5 11.5z"/><path d="M13 21h7"/>`),
   visit: heG(`<path d="M6 3.5V9a4 4 0 0 0 8 0V3.5"/><path d="M10 13v1.5a4.5 4.5 0 0 0 9 0V13.5"/>`) + heDot(6, 3.2, 1.3) + heDot(14, 3.2, 1.3) + heDot(19, 11.2, 2.3),
   vaccination: `<g transform="rotate(45 12 12)">${heG(`<rect x="8.8" y="5.5" width="6.4" height="10.5" rx="1.6"/><path d="M12 16v5M9 3.2h6M12 3.2v2.3M8.8 10.5h3"/>`)}</g>`,
@@ -147,7 +148,7 @@ async function renderHealth(tab, params) {
   TIME_RANGE = { first: data.span.first, last: data.span.last, years: data.span.years };
   if (dflt && data.span.first >= lastSince("3y")) params = { ...params, last: "all" };
   const head = view.querySelector(".page-head");
-  head.querySelector(".badges").innerHTML = timeBadge(params) + heTypeBadge(params, cat) + heAddBadge() + heSearchBadge(params) + (tab === "list" ? heGroupBadge(params) : "");
+  head.querySelector(".badges").innerHTML = timeBadge(params) + heTypeBadge(params, cat) + (tab === "list" ? heGroupBadge(params) : "") + heAddBadge() + heSearchBadge(params);
   bindBadges(head);
   bindFilterBadges(head, route, params);
   const keep = Object.fromEntries(["from", "to", "last", "years", "htypes", "q", "hgroup"].filter((k) => params[k]).map((k) => [k, params[k]]));
@@ -209,8 +210,23 @@ async function heCopy(text) {
   if (!ok) throw new Error("copy failed");
 }
 
+// What other modules show of the Health log: an illness (on the day it began) and a procedure
+// as an icon with a link, `[{ day, x, icon, href, tip }]` for the days of a period (charts).
+async function heBriefMarks(from, to) {
+  const got = await api("health/brief?" + new URLSearchParams({ from, to, ...personParam() })).catch(() => null);
+  return (got?.entries || [])
+    .filter((e) => (e.type === "illness" || e.type === "procedure") && e.date >= from && e.date <= to)
+    .map((e) => ({
+      day: e.date, x: Date.parse(`${e.date}T00:00:00Z`) / 1000, icon: heIcon(heIconOf(e), 16, heGroup(e)), href: `#/health/entry/${e.id}`,
+      tip: `${e.type === "illness" ? "Illness" : "Procedure"}: ${e.title}
+${e.date}`,
+    }));
+}
+
 // ---- Overview: the timeline ----------------------------------------------------------------
 
+// how many rows of items one kind may take on the timeline
+const HE_LANES = { visit: 4, procedure: 1, test: 3, vaccination: 1, illness: 1 };
 const HE_ROWS = [["visit", "Visits"], ["procedure", "Procedures"], ["test", "Tests"], ["vaccination", "Vaccinations"], ["illness", "Illnesses & injuries"]];
 const HE_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -222,12 +238,12 @@ function heOverview(box, data, cat, params) {
   box.innerHTML = `<div class="card he-card-wide">${heHead(heIcon("visit", 18), "Timeline", "Every entry on a time line. A wide timeline scrolls sideways.")}<div class="he-timeline" data-he-timeline></div></div>`;
   const holder = box.querySelector("[data-he-timeline]");
   if (!data.entries.length) { holder.innerHTML = hint("No entries yet. Use Add to enter a visit, a test, a vaccination or an illness."); return; }
-  box.insertAdjacentHTML("beforeend", `<div class="card" data-he-count>${heHead(heIcon("other", 18), "Entries per period", "How many visits, tests, vaccinations and illnesses fall into each day, week, month or year of the range.")}<div class="chart-row" style="--side-w:54px"><div class="chart-plot-box"></div><div class="chart-stats"></div></div></div>`);
-  box.insertAdjacentHTML("beforeend", `<div class="card night-tile he-tile wide he-teeth-card"><h3 class="tile-title" data-tip="The teeth today. Point at a tooth for its records and visits.">${heIcon("dentistry", 18)}<span>Teeth</span><span class="he-asof">Latest state as of ${esc(todayDay())}</span></h3><div data-he-teeth></div></div>`);
-  heTeethCard(box.querySelector(".he-teeth-card"), `dental?upto=${todayDay()}`, new Set());
+  box.insertAdjacentHTML("beforeend", `<div class="card" data-he-count>${heHead(heIcon("other", 18), "Entries per period", "How many visits, tests, vaccinations and illnesses fall into each day, week, month or year of the range.")}<div class="chart-row" style="--side-w:88px"><div class="chart-plot-box"></div><div class="chart-stats"></div></div></div>`);
+  box.insertAdjacentHTML("beforeend", `<div class="he-dental-row" data-he-dr></div>`);
   box.querySelector(".he-card-wide").insertAdjacentHTML("afterend", `<div class="he-minis"><div class="card" data-he-spec></div><div class="card" data-he-ill></div><div class="card" data-he-vis></div></div>`);
   const eligible = heEligible(data.entries, cat);
   if (eligible.length) box.insertAdjacentHTML("beforeend", `<div class="card" data-he-res></div>`);
+  const teethHtml = `<div class="card night-tile he-tile wide he-teeth-card"><h3 class="tile-title" data-tip="The teeth today. Point at a tooth for its records and visits.">${heIcon("dentistry", 18)}<span>Teeth</span><span class="he-asof">Latest state as of ${esc(todayDay())}</span></h3><div data-he-teeth></div></div>`;
   const draw = () => {
     heTimeline(holder, data.entries, cat, params);
     heCountChart(box.querySelector("[data-he-count]"), data.entries, params);
@@ -240,6 +256,7 @@ function heOverview(box, data, cat, params) {
     if (rc) heResultChart(rc, eligible);
   };
   draw();
+  heDentalRow(box, teethHtml, () => { const rc = box.querySelector("[data-he-res]"); if (rc) heResultChart(rc, eligible); });
   heCouple(box);
   if (window.heResize) window.removeEventListener("resize", window.heResize);
   window.heResize = () => { if (holder.isConnected) draw(); };
@@ -284,8 +301,9 @@ function heCountChart(card, entries, params) {
       bars += `<rect data-part="${type}" x="${(mid - bw / 2).toFixed(2)}" y="${Y(sum + v).toFixed(1)}" width="${bw.toFixed(2)}" height="${Math.max(0.5, Y(sum) - Y(sum + v) - 0.6).toFixed(1)}" rx="1.5" fill="${muteDark(HE_COLORS[type])}"/>`;
       sum += v;
     }
-    const tip = [c.label, ...HE_ROWS.filter(([t]) => c.n[t]).map(([t, l]) => `${l} ${num(c.n[t])}`)].join("\n");
-    body += `<g class="tr-col" data-from="${c.from}" data-to="${c.to}" data-ids="${c.ids}"><rect class="sl-hit" x="${x.toFixed(2)}" y="${T}" width="${cw.toFixed(2)}" height="${ph}"${c.total ? ` data-tip="${esc(tip)}"` : ""}/>${bars}</g>`;
+    const parts = HE_ROWS.filter(([t]) => c.n[t]);
+    const tip = heTip(esc(c.label), [...parts.map(([t, l]) => [HE_COLORS[t], esc(l), num(c.n[t])]), ...(parts.length > 1 ? [[null, "Total", num(c.total)]] : [])]);
+    body += `<g class="tr-col" data-from="${c.from}" data-to="${c.to}" data-ids="${c.ids}"><rect class="sl-hit" x="${x.toFixed(2)}" y="${T}" width="${cw.toFixed(2)}" height="${ph}"${c.total ? ` data-tip-at="pointer" data-tip-html="${esc(tip)}"` : ""}/>${bars}</g>`;
     if ((cols.length - 1 - i) % every === 0) {
       const text = page.step === 30 ? WB_MONTHS[+c.from.slice(5, 7) - 1] : page.step === 7 ? `W${wbWeekNo(c.from)}` : page.step === 365 ? c.from.slice(0, 4) : slShort(c.from);
       body += `<text class="wb-tick" x="${mid.toFixed(1)}" y="${T + ph + 13}" text-anchor="middle">${text}</text>`;
@@ -309,7 +327,7 @@ function heSpecialtyChart(card, entries, cat) {
   for (const e of entries) if (e.type === "visit") { n[e.area || ""] = (n[e.area || ""] || 0) + 1; (ids[e.area || ""] ||= []).push(e.id); }
   const list = Object.entries(n).map(([code, v]) => ({ code, v, ids: ids[code].join(" "), name: code ? heCatName(cat, "areas", code) : "No area" })).sort((p, q) => q.v - p.v || p.name.localeCompare(q.name));
   card.innerHTML = `${heHead(heIcon("visit", 18, "visit"), "Visits by specialty", "How many doctor visits each specialty had, the most frequent first.")}`
-    + (list.length ? `<div class="he-rank">${list.map((r) => `<div class="he-rank-row" data-ids="${r.ids}" data-tip="${esc(`${r.name}: ${num(r.v)}`)}"><span class="he-rank-name">${r.code ? heName(heAreaIcon(r.code), r.name, 16) : esc(r.name)}</span><span class="he-rank-bar"><i style="width:${(r.v / list[0].v) * 100}%"></i></span><b>${num(r.v)}</b></div>`).join("")}</div>` : hint("No doctor visits yet."));
+    + (list.length ? `<div class="he-rank">${list.map((r) => `<div class="he-rank-row" data-ids="${r.ids}" data-tip-html="${esc(heTip(esc(r.name), [[HE_COLORS.visit, "Visits", num(r.v)]]))}"><span class="he-rank-name">${r.code ? heName(heAreaIcon(r.code), r.name, 16) : esc(r.name)}</span><span class="he-rank-bar"><i style="width:${(r.v / list[0].v) * 100}%"></i></span><b>${num(r.v)}</b></div>`).join("")}</div>` : hint("No doctor visits yet."));
 }
 
 function heYearChart(card, entries, params, type, title, tip, rowH = 0) {
@@ -331,8 +349,8 @@ function heYearChart(card, entries, params, type, title, tip, rowH = 0) {
   if (line) body += `<path d="${n.map((v, i) => `${i ? "L" : "M"}${(L + i * cw + cw / 2).toFixed(1)} ${Y(v).toFixed(1)}`).join("")}" fill="none" stroke="${muteDark(color)}" stroke-width="2" stroke-linejoin="round"/>`;
   years.forEach((y, i) => {
     const mid = L + i * cw + cw / 2, bw = Math.max(4, Math.min(40, cw * 0.6));
-    body += `<g class="tr-col" data-from="${y}-01-01" data-to="${y}-12-31" data-ids="${ids[i]}"><rect class="sl-hit" x="${(L + i * cw).toFixed(2)}" y="${T}" width="${cw.toFixed(2)}" height="${ph}" data-tip="${esc(`${y}: ${num(n[i])}`)}"/>`
-      + (line ? `<circle cx="${mid.toFixed(1)}" cy="${Y(n[i]).toFixed(1)}" r="3.6" fill="${muteDark(color)}" pointer-events="none"/>` : n[i] ? `<rect x="${(mid - bw / 2).toFixed(2)}" y="${Y(n[i]).toFixed(1)}" width="${bw.toFixed(2)}" height="${(Y(0) - Y(n[i])).toFixed(1)}" rx="2" fill="${muteDark(color)}"/>` : "") + `</g>`;
+    body += `<g class="tr-col" data-from="${y}-01-01" data-to="${y}-12-31" data-ids="${ids[i]}"><rect class="sl-hit" x="${(L + i * cw).toFixed(2)}" y="${T}" width="${cw.toFixed(2)}" height="${ph}" data-tip-at="pointer" data-tip-html="${esc(heTip(String(y), [[color, type === "illness" ? "Illnesses & injuries" : "Doctor visits", num(n[i])]]))}"/>`
+      + (line ? (n[i] ? `<circle cx="${mid.toFixed(1)}" cy="${Y(n[i]).toFixed(1)}" r="3.6" fill="${muteDark(color)}" pointer-events="none"/>` : "") : n[i] ? `<rect x="${(mid - bw / 2).toFixed(2)}" y="${Y(n[i]).toFixed(1)}" width="${bw.toFixed(2)}" height="${(Y(0) - Y(n[i])).toFixed(1)}" rx="2" fill="${muteDark(color)}"/>` : "") + `</g>`;
     if (years.length <= 12 || i % Math.ceil(years.length / 12) === 0) body += `<text class="wb-tick" x="${mid.toFixed(1)}" y="${T + ph + 15}" text-anchor="middle">${y}</text>`;
   });
   plot.innerHTML = `<svg class="wb-svg sl-svg tr-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${body}<rect class="wb-frame" x="${L}" y="${T}" width="${pw}" height="${ph}" pointer-events="none"/></svg>`;
@@ -353,14 +371,15 @@ function heCouple(box) {
     const ill = svg.querySelector(`.he-item[data-entry="${group}"]`);
     if (!ill) return;
     const R = 13, iy = +ill.dataset.cy, bar = ill.dataset.ax != null && ill.dataset.ax !== "";
+    const edge = bar ? 8 : R; // the lines come out from under the illness icon: its edge, not its middle
     let d = "";
     for (const k of svg.querySelectorAll(`.he-item[data-ep="${group}"]`)) {
-      const kx = +k.dataset.cx, ky = +k.dataset.cy, dir = Math.sign(iy - ky) || 1;
-      let tx, endY = iy;
-      if (bar) { const ax = +ill.dataset.ax, bx = +ill.dataset.bx; tx = Math.min(Math.max(kx, ax), bx); }
-      else { tx = +ill.dataset.cx; if (Math.abs(tx - kx) < 1) endY = iy - dir * R; else tx -= Math.sign(tx - kx) * R; }
-      const sameRow = Math.abs(iy - ky) < 2;
-      d += sameRow ? `M${kx + Math.sign(tx - kx) * R} ${ky}H${tx}` : `M${kx} ${ky + dir * R}V${endY}${tx !== kx && (bar || endY === iy) ? `H${tx}` : ""}`;
+      const kx = +k.dataset.cx, ky = +k.dataset.cy, dir = Math.sign(iy - ky);
+      const tx = bar ? Math.min(Math.max(kx, +ill.dataset.ax + 6), +ill.dataset.bx - 6) : +ill.dataset.cx;
+      if (!dir) { d += `M${kx + Math.sign(tx - kx) * R} ${ky}H${tx - Math.sign(tx - kx) * edge}`; continue; }
+      const y0 = ky + dir * R, y1 = iy - dir * edge;
+      const mid = dir > 0 ? Math.max(y0 + 2, y1 - 6) : Math.min(y0 - 2, y1 + 6); // the sideways run, just before the icon
+      d += `M${kx} ${y0}V${mid}${tx !== kx ? `H${tx}` : ""}V${y1}`;
     }
     if (d) svg.insertAdjacentHTML("beforeend", `<path class="he-band he-link" pointer-events="none" d="${d}" fill="none" stroke="var(--accent)" stroke-width="1" opacity=".7"/>`);
   };
@@ -403,42 +422,31 @@ function heEligible(entries, cat) {
   return [...by.values()].filter((p) => p.points.length > 1).map((p) => ({ ...p, points: p.points.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id)) })).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-// Bands around the printed range: inside it good; up to a quarter of its width outside slightly
-// off, up to three quarters clearly off, further away far off (docs/MANUAL.md).
-const HE_BANDS = [["Good", "var(--he-good)", 0.2], ["Slightly off", "var(--he-band1)", 0.26], ["Off", "var(--he-band2)", 0.26], ["Far off", "var(--he-band3)", 0.24]];
-
-function heBandEdges(lo, hi) {
-  const w = lo != null && hi != null ? hi - lo : Math.abs(lo ?? hi) * 0.5 || 1;
-  const edges = [];
-  if (hi != null) { let at = hi; [[0.25, 1], [0.75, 2]].forEach(([q, t]) => { edges.push([at, hi + q * w, t]); at = hi + q * w; }); edges.push([at, Infinity, 3]); }
-  if (lo != null) { let at = lo; [[0.25, 1], [0.75, 2]].forEach(([q, t]) => { edges.push([lo - q * w, at, t]); at = lo - q * w; }); edges.push([-Infinity, at, 3]); }
-  edges.push([lo ?? -Infinity, hi ?? Infinity, 0]);
-  return edges;
-}
-
 function heResultChart(card, eligible) {
   const cur = eligible.find((p) => p.code === TAB.heParam) || [...eligible].sort((a, b) => b.points.length - a.points.length)[0];
   const options = eligible.map((p) => [p.code, `${p.name} (${num(p.points.length)})`]);
-  card.innerHTML = `${heHead(heIcon("blood", 18), "Test results", "One numeric parameter over time. The shades show the printed range (green) and how far a result is outside it.",
+  card.innerHTML = `${heHead(heIcon("blood", 18), "Test results", "One numeric parameter over time. The grey band is the range printed on each document; it steps where the range changed.",
     badgeHtml("he-param", "Parameter", esc(cur.name), { right: true, panel: `<div class="opt-panel he-param-list">${pickList("he-param", options, cur.code)}</div>` }))}
-    <div class="chart-row" style="--side-w:112px"><div class="chart-plot-box"></div><div class="chart-stats"></div></div>`;
+    <div class="chart-row" style="--side-w:88px"><div class="chart-plot-box"></div><div class="chart-stats"></div></div>`;
   bindBadges(card);
   card.querySelectorAll('[data-pick="he-param"]').forEach((b) => b.onclick = () => { TAB.heParam = b.dataset.value; heResultChart(card, eligible); });
   const plot = card.querySelector(".chart-plot-box");
   const pts = cur.points, vals = pts.map((p) => p.v);
-  const ref = [...pts].reverse().find((p) => p.lo != null || p.hi != null) || {};
   const L = 52, R = 10, T = 8, B = 28, H = 260, W = Math.max(280, plot.clientWidth), pw = W - L - R, ph = H - T - B;
-  let vmin = Math.min(...vals, ref.lo ?? Infinity), vmax = Math.max(...vals, ref.hi ?? -Infinity);
+  const lims = pts.flatMap((p) => [p.lo, p.hi]).filter((v) => v != null);
+  let vmin = Math.min(...vals, ...lims), vmax = Math.max(...vals, ...lims);
   const pad = (vmax - vmin || Math.abs(vmax) || 1) * 0.12;
   vmin -= pad; vmax += pad;
   const t0 = toDay(pts[0].date), t1 = toDay(pts[pts.length - 1].date), span = Math.max(1, t1 - t0), xp = Math.min(24, pw * 0.04);
   const X = (d) => L + xp + ((toDay(d) - t0) / span) * (pw - 2 * xp), Y = (v) => T + ph - ((v - vmin) / (vmax - vmin)) * ph;
   let body = "";
-  for (const [a, b, tier] of heBandEdges(ref.lo ?? null, ref.hi ?? null)) {
-    const top = Math.min(b, vmax), bottom = Math.max(a, vmin);
-    if (top <= bottom) continue;
-    body += `<rect x="${L}" width="${pw}" y="${Y(top).toFixed(1)}" height="${(Y(bottom) - Y(top)).toFixed(1)}" fill="${HE_BANDS[tier][1]}" opacity="${HE_BANDS[tier][2]}"/>`;
-  }
+  // the printed range of each reading holds up to the middle of the way to its neighbours
+  const mid = (i) => (i < 0 ? L : i >= pts.length - 1 ? L + pw : (X(pts[i].date) + X(pts[i + 1].date)) / 2);
+  pts.forEach((p, i) => {
+    if (p.lo == null && p.hi == null) return;
+    const yt = p.hi != null ? Y(p.hi) : T, yb = p.lo != null ? Y(p.lo) : T + ph, x0 = mid(i - 1), x1 = mid(i);
+    body += `<rect class="he-sband" x="${x0.toFixed(1)}" width="${(x1 - x0).toFixed(1)}" y="${yt.toFixed(1)}" height="${Math.max(1, yb - yt).toFixed(1)}"/>`;
+  });
   const step = niceStep((vmax - vmin) / Math.max(3, Math.round(ph / 22)));
   for (let v = Math.ceil(vmin / step) * step; v <= vmax; v += step) body += `<line class="he-fine" x1="${L}" x2="${L + pw}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"/><text class="wb-tick" x="${L - 5}" y="${Y(v).toFixed(1)}" text-anchor="end" dominant-baseline="central">${heNum(+v.toFixed(6))}</text>`;
   // x ticks: months, or years for a long span
@@ -457,18 +465,29 @@ function heResultChart(card, eligible) {
   }
   for (const [d, label] of ticks) body += `<line class="he-fine" x1="${X(d).toFixed(1)}" x2="${X(d).toFixed(1)}" y1="${T}" y2="${T + ph}"/><text class="wb-tick" x="${X(d).toFixed(1)}" y="${T + ph + 15}" text-anchor="middle">${esc(label)}</text>`;
   const path = pts.map((p, i) => `${i ? "L" : "M"}${X(p.date).toFixed(1)} ${Y(p.v).toFixed(1)}`).join("");
-  const color = "#5b8def";
-  body += `<path d="${path}" fill="none" stroke="${muteDark(color)}" stroke-width="2" stroke-linejoin="round" style="filter:drop-shadow(0 1px 2px ${color}55)"/>`;
-  for (const p of pts) {
-    const range = p.lo != null || p.hi != null ? `\nRange ${p.lo != null ? heNum(+p.lo.toFixed(4)) : "…"} – ${p.hi != null ? heNum(+p.hi.toFixed(4)) : "…"}` : "";
-    body += `<g class="he-pt" data-entry="${p.id}" data-from="${p.date}" data-to="${p.date}" data-ids="${p.id}"><circle cx="${X(p.date).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="9" fill="transparent" data-tip="${esc(`${p.date}\n${heNum(+p.v.toFixed(4))} ${cur.unit}${range}`)}"/><circle class="he-dot" cx="${X(p.date).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="3.6" fill="${muteDark(color)}"/></g>`;
-  }
+  const color = "#8d99ae"; // one neutral colour, as the tiles of an entry
+  body += `<path class="he-sline" d="${path}" fill="none"/>`;
+  pts.forEach((p, i) => {
+    const range = p.lo != null && p.hi != null ? `${heNum(+p.lo.toFixed(4))}–${heNum(+p.hi.toFixed(4))}` : p.hi != null ? `≤ ${heNum(+p.hi.toFixed(4))}` : p.lo != null ? `≥ ${heNum(+p.lo.toFixed(4))}` : "not printed";
+    const arrow = p.hi != null && p.v > p.hi ? " ↑" : p.lo != null && p.v < p.lo ? " ↓" : "";
+    const tip = heTip(esc(p.date), [[null, "Result", `${heNum(+p.v.toFixed(4))}${cur.unit ? ` ${esc(cur.unit)}` : ""}${arrow}`], [null, "Range", esc(range)]]);
+    body += `<g class="he-pt" data-entry="${p.id}" data-from="${p.date}" data-to="${p.date}" data-ids="${p.id}"><rect class="he-hit" x="${mid(i - 1).toFixed(1)}" y="${T}" width="${(mid(i) - mid(i - 1)).toFixed(1)}" height="${ph}" data-tip-at="pointer" data-tip-html="${esc(tip)}"/><circle class="he-rhalo" cx="${X(p.date).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="9"/><circle class="he-dot he-rdot" cx="${X(p.date).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="3.4"/></g>`;
+  });
   plot.innerHTML = `<svg class="wb-svg sl-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${body}<rect class="wb-frame" x="${L}" y="${T}" width="${pw}" height="${ph}" pointer-events="none"/>
     <text class="wb-xtitle" transform="translate(10 ${T + ph / 2}) rotate(-90)" text-anchor="middle">${esc(cur.name)}${cur.unit ? ` (${esc(cur.unit)})` : ""}</text></svg>`;
   plot.querySelectorAll("[data-entry]").forEach((g) => g.onclick = () => { location.hash = `#/health/entry/${g.dataset.entry}`; });
-  const last = pts[pts.length - 1], f = (v) => `${heNum(+v.toFixed(4))}${cur.unit ? ` ${cur.unit}` : ""}`;
-  const stats = [["Last", f(last.v), `${last.date}`], ["Min", f(Math.min(...vals)), "Lowest reading"], ["Max", f(Math.max(...vals)), "Highest reading"], ["Readings", num(pts.length), "Number of readings"]];
-  card.querySelector(".chart-stats").innerHTML = stats.map(([l, v, tip]) => `<div class="chart-stat" data-tip="${esc(tip)}"><span class="chart-stat-label">${l}</span><span class="chart-ribbon" style="--c:${color}">${v}</span></div>`).join("");
+  const last = pts.length - 1, at = (v) => vals.indexOf(v);
+  const f = (v) => `${heNum(+v.toFixed(4))}${cur.unit ? ` <small class="he-u">${esc(cur.unit)}</small>` : ""}`;
+  // Last, Min and Max point at their reading, Readings at all of them
+  const stats = [["Last", f(vals[last]), [last], pts[last].date], ["Min", f(Math.min(...vals)), [at(Math.min(...vals))], "Lowest reading"], ["Max", f(Math.max(...vals)), [at(Math.max(...vals))], "Highest reading"], ["Readings", num(pts.length), pts.map((_, i) => i), "Number of readings"]];
+  const box = card.querySelector(".chart-stats");
+  box.innerHTML = stats.map(([l, v, idx, tip], k) => `<div class="chart-stat" data-stat="${k}" data-tip="${esc(tip)}"><span class="chart-stat-label">${l}</span><span class="chart-ribbon" style="--c:${color}">${v}</span></div>`).join("");
+  const dots = [...plot.querySelectorAll(".he-pt")];
+  box.querySelectorAll("[data-stat]").forEach((el) => {
+    const idx = stats[+el.dataset.stat][2];
+    el.onmouseenter = () => { el.classList.add("on"); idx.forEach((i) => dots[i]?.classList.add("hl")); };
+    el.onmouseleave = () => { el.classList.remove("on"); dots.forEach((d) => d.classList.remove("hl")); };
+  });
 }
 
 function heRange(entries, params) {
@@ -500,14 +519,20 @@ function heTimelineAt(entries, cat, lo, hi, today, W) {
       const bar = end - a >= S * 1.5; // an illness lasting long enough is a bar, else a point
       return { e, bar, a: bar ? a : a - S / 2, b: bar ? end : a + S / 2 };
     }).sort((p, q) => p.a - q.a);
-    const lanes = [];
+    // Items go side by side when they fit, else one row under another, up to a limit per kind;
+    // past it they overlap, spread over all the rows (each circle stays at least 2/5 visible).
+    const lanes = [], M = HE_LANES[type] || 2;
     for (const it of items) {
-      let lane = lanes.findIndex((end) => end + GAP <= it.a);
-      if (lane < 0) lane = lanes.push(0) - 1;
-      lanes[lane] = it.b;
-      it.lane = Math.min(lane, 3);
+      let lane = lanes.findIndex((l) => l.b + GAP <= it.a);
+      if (lane < 0 && lanes.length < M) lane = lanes.length;
+      if (lane < 0) {
+        let best = -Infinity;
+        lanes.forEach((l, i) => { if (it.a - l.a > best) { best = it.a - l.a; lane = i; } });
+      }
+      lanes[lane] = { a: it.a, b: it.b };
+      it.lane = lane;
     }
-    const n = Math.max(1, Math.min(4, lanes.length));
+    const n = Math.max(1, lanes.length);
     const pitch = items.every((it) => it.bar) ? 22 : S + 4;
     return { type, label, items, n, pitch, h: n * pitch + 10 };
   }).filter((r) => r.items.length);
@@ -530,7 +555,7 @@ function heTimelineAt(entries, cat, lo, hi, today, W) {
     if (i) { body.push(`<line class="he-sep" x1="0" x2="${W}" y1="${y - 1}" y2="${y - 1}"/>`); labels.push(`<line class="he-sep" x1="0" x2="${LW}" y1="${y - 1}" y2="${y - 1}"/>`); }
     labels.push(`<text class="he-rowlabel he-g-${heGroup({ type: r.type })}" x="0" y="${y + 18}">${esc(r.label)}</text>`);
     for (const { e, a, lane, bar, b: end } of r.items) {
-      const tip = `<b>${esc(e.title)}</b><br>${esc(heWhen(e))}${e.planned ? " · planned" : ""}`;
+      const tip = heTip(esc(e.title), [[null, HE_TYPE_NAME[e.type] || e.type, esc(heWhen(e))], ...(e.planned ? [[null, "Status", "planned"]] : [])]);
       if (bar) {
         const b = end;
         const cy = y + 6 + lane * r.pitch;
@@ -546,7 +571,7 @@ function heTimelineAt(entries, cat, lo, hi, today, W) {
   const grid = ticks.map(([d, l, major]) => `<line class="he-grid${major ? "" : " minor"}" x1="${x(d)}" x2="${x(d)}" y1="${top}" y2="${axisY}"/>${l ? `<text class="he-tick" x="${x(d)}" y="${axisY + 15}" text-anchor="middle">${esc(l)}</text>` : ""}`).join("");
   const now = today >= lo && today <= hi ? `<line class="he-today" x1="${x(today)}" x2="${x(today)}" y1="${top}" y2="${axisY}"/>` : "";
   const lanes = Math.max(0, ...rows.map((r) => r.n));
-  return { lanes, H, svg: `<svg class="he-svg-chart" data-axis="${left},${W - left - right},${toDay(lo)},${toDay(hi)},${top},${axisY}" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${grid}${now}${body.join("")}</svg>`, labels: `<svg class="he-svg-chart" width="${LW}" height="${H}" viewBox="0 0 ${LW} ${H}">${labels.join("")}</svg>` };
+  return { lanes, H, svg: `<svg class="he-svg-chart" data-axis="${left},${W - left - right},${toDay(lo)},${toDay(hi)},${top},${axisY}" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><line class="he-axis" x1="0" x2="${W}" y1="${axisY}" y2="${axisY}"/>${grid}${now}${body.join("")}</svg>`, labels: `<svg class="he-svg-chart" width="${LW}" height="${H}" viewBox="0 0 ${LW} ${H}"><line class="he-axis" x1="0" x2="${LW}" y1="${axisY}" y2="${axisY}"/>${labels.join("")}</svg>` };
 }
 
 
@@ -562,6 +587,27 @@ function heTimeline(holder, entries, cat, params) {
   const sc = holder.querySelector(".he-tl-scroll");
   sc.scrollLeft = sc.scrollWidth;
   holder.querySelectorAll("[data-entry]").forEach((g) => g.onclick = () => { location.hash = `#/health/entry/${g.dataset.entry}`; });
+  // a vertical line at the pointer with the exact date on the axis (as the charts of an activity)
+  const svg = sc.querySelector("svg[data-axis]");
+  const [x0, w, t0, t1, yTop, yAxis] = svg.dataset.axis.split(",").map(Number);
+  const crossHtml = `<g class="he-cross" pointer-events="none" hidden><line y1="${yTop}" y2="${yAxis}"/><rect y="${yAxis + 2}" height="17" rx="4"/><text y="${yAxis + 14}" text-anchor="middle"></text></g>`;
+  // under the icons: the line runs behind them
+  const firstItem = svg.querySelector(".he-item");
+  if (firstItem) firstItem.insertAdjacentHTML("beforebegin", crossHtml); else svg.insertAdjacentHTML("beforeend", crossHtml);
+  const cross = svg.querySelector(".he-cross");
+  svg.addEventListener("mousemove", (ev) => {
+    // over an icon the line sits at its centre and shows the day of that entry
+    const item = ev.target.closest?.(".he-item");
+    let x = ev.clientX - svg.getBoundingClientRect().left;
+    if (item) x = +(item.dataset.cx ?? item.dataset.ax);
+    if (x < x0 || x > x0 + w) { cross.setAttribute("hidden", ""); return; }
+    const label = item ? item.dataset.from : fromDay(Math.round(t0 + ((x - x0) / w) * (t1 - t0)));
+    cross.removeAttribute("hidden");
+    cross.querySelector("line").setAttribute("x1", x); cross.querySelector("line").setAttribute("x2", x);
+    const text = cross.querySelector("text"); text.setAttribute("x", x); text.textContent = label;
+    const r = cross.querySelector("rect"); r.setAttribute("x", x - 36); r.setAttribute("width", 72);
+  });
+  svg.addEventListener("mouseleave", () => cross.setAttribute("hidden", ""));
 }
 
 // ---- List: the same table as Activities › List ---------------------------------------------
@@ -590,11 +636,13 @@ function heList(box, data, cat, params) {
   // the others); an entry whose illness is not in the list stays where its date puts it.
   const kids = new Set();
   if (params.hgroup === "on") {
-    const ids = new Set(rows.map((r) => r.id)), by = new Map();
-    for (const r of rows) if (r.episode_id && ids.has(r.episode_id) && r.type !== "illness") (by.get(r.episode_id) ?? by.set(r.episode_id, []).get(r.episode_id)).push(r);
+    const byId = new Map(rows.map((r) => [r.id, r])), by = new Map();
+    // one level: an entry under its parent, unless that parent is itself under another one
+    const kid = (r) => r.episode_id && byId.has(r.episode_id) && !(byId.get(r.episode_id).episode_id && byId.has(byId.get(r.episode_id).episode_id));
+    for (const r of rows) if (kid(r)) (by.get(r.episode_id) ?? by.set(r.episode_id, []).get(r.episode_id)).push(r);
     const grouped = [];
     for (const r of rows) {
-      if (r.episode_id && ids.has(r.episode_id) && r.type !== "illness") continue;
+      if (kid(r)) continue;
       grouped.push(r);
       for (const k of by.get(r.id) || []) { grouped.push(k); kids.add(k.id); }
     }
@@ -652,6 +700,9 @@ function heRangeBar(r) {
   return `<svg class="he-rbar" width="${W}" height="16" viewBox="0 0 ${W} 16" data-tip="${esc(tip)}"><rect x="0" y="6" width="${W}" height="4" rx="2" class="he-rbar-track"/><rect x="${x0.toFixed(1)}" y="4" width="${Math.max(2, x1 - x0).toFixed(1)}" height="8" rx="3" class="he-rbar-range"/><circle cx="${X(v).toFixed(1)}" cy="8" r="4.5" class="he-rbar-dot"/></svg>`;
 }
 
+// The description of a parameter in one line (the whole text on hover), the source link after it.
+const heWhat = (text, link) => `<div class="he-what"><span class="he-cut" data-tip="${esc(text)}">${esc(text)}</span><span class="hint">${link}</span></div>`;
+
 function heResultsHtml(e) {
   if (!e.results.length) return "";
   const rows = e.results.map((r) => {
@@ -666,11 +717,11 @@ function heResultsHtml(e) {
     const search = `${link(heMedlineSearch(name), "Search MedlinePlus ↗")}`;
     // null: not looked up yet (done when the page opens); "": looked up, no sure match
     const info = !r.code ? "" : r.info_text
-      ? `${esc(r.info_text)} <span class="hint">${link(r.info_url, "MedlinePlus ↗")}</span>`
+      ? heWhat(r.info_text, link(r.info_url, "MedlinePlus ↗"))
       : r.info_text === ""
         ? search
         : `<span class="hint" data-he-info="${esc(r.code)}" data-name="${esc(name)}" data-tip="Looks the name up at MedlinePlus (U.S. National Library of Medicine). Only the parameter's name is sent.">Looking up…</span>`;
-    return `<tr><td>${esc(name)}${open}${r.test_code ? `<small class="he-tcode" data-tip="The code of the test as printed on the document">${esc(r.test_code)}</small>` : ""}</td><td class="num">${flag}<b>${value}</b>${canon}${unitNote}</td><td class="num">${esc(range) || `<span class="hint">–</span>`}</td><td class="he-rb">${heRangeBar(r)}</td><td class="he-info">${info}</td></tr>`;
+    return `<tr><td>${esc(name)}${open}${r.test_code ? `<small class="he-tcode" data-tip="The code of the test as printed on the document">${esc(r.test_code)}</small>` : ""}</td><td class="num">${flag}<b>${value}</b>${canon}${unitNote}</td><td class="num"><span class="he-cut" data-tip="${esc(range)}">${esc(range) || `<span class="hint">–</span>`}</span></td><td class="he-rb">${heRangeBar(r)}</td><td class="he-info">${info}</td></tr>`;
   }).join("");
   return `<table class="data he-res he-res-r"><thead><tr><th>Parameter</th><th class="num">Result</th><th class="num">Range</th><th>Against the range</th><th>What it is</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
@@ -686,6 +737,10 @@ function heFilesHtml(e) {
     <span><b>${esc(f.name)}</b><small>${[kind(f), fmtSize(f.size), String(f.created_at || "").slice(0, 10)].filter(Boolean).join(" · ")}</small></span>
     <button type="button" class="icon delete" data-he-file-del="${f.id}" title="Delete file" aria-label="Delete file">${ICON.trash}</button></a>`).join("")}</div>`;
 }
+
+// A tooltip in one look: a title, then rows of name and value (a small colour square optional).
+const heTip = (title, rows, sections = []) => `<div class="he-tt"><div class="he-tt-title">${title}</div>${rows.map(([color, name, val]) => `<div class="he-tt-row">${color ? `<i style="background:${color}"></i>` : ""}<span>${name}</span><b>${val}</b></div>`).join("")}${sections.join("")}</div>`;
+const heTipSec = (label, rows) => `<div class="he-tt-sec">${label}</div>${rows.map(([name, val]) => `<div class="he-tt-row"><span>${name}</span><b>${val}</b></div>`).join("")}`;
 
 const heText = (t) => (t ? `<div class="he-text">${esc(t)}</div>` : "");
 
@@ -719,7 +774,7 @@ function heEntryCards(e, cat, hist = {}) {
   top.push(`<div class="card night-tile he-tile he-type"><h3 class="tile-title">${heIcon(heIconOf(e), 18, heGroup(e))}<span class="he-type-name">${esc(typeName)}</span></h3>${heKv([
     [dateLabel, esc(heWhen(e)) + (e.planned ? ` <span class="seg-badge">planned</span>` : "")],
     ["Added date", esc(added)],
-    ["Last revision", revised && revised !== added ? esc(revised) : "none"],
+    ["Last revision", e.updated_at && Date.parse(e.updated_at) - Date.parse(e.created_at) > 2000 ? esc(revised) : "none"],
     ...extra,
   ])}</div>`);
   const illness = e.type === "illness";
@@ -730,10 +785,10 @@ function heEntryCards(e, cat, hist = {}) {
   to.setUTCMonth(to.getUTCMonth() + 1);
   const near = (d) => d >= fromDay(+from) && d <= fromDay(+to);
   const links = [
-    e.episode_id && near(e.episode_date || e.date) ? row(e.episode_id, "illness", e.episode_title, "The illness this belongs to") : "",
+    e.episode_id && near(e.episode_date || e.date) ? row(e.episode_id, e.episode_type || "illness", e.episode_title, e.episode_type === "visit" ? "The visit this belongs to" : "The illness this belongs to") : "",
     ...e.pinned.filter((p) => near(p.date)).map((p) => row(p.id, p.type, p.title, `${HE_TYPE_NAME[p.type] || p.type} · ${p.date}`)),
   ].join("");
-  const related = () => heCard("text", "Related", "The illness this belongs to, or what belongs to this illness.", heIcon("illness", 18), links ? `<div class="tr-activities he-rows">${links}</div>` : hint("Nothing is linked to this illness yet."));
+  const related = () => heCard("text", "Related", "The illness or visit this belongs to, and what belongs to this one.", heIcon("illness", 18), links ? `<div class="tr-activities he-rows">${links}</div>` : hint("Nothing is linked yet."));
   // An illness has its symptoms and what belongs to it instead of the doctor and the attachments.
   if (illness) top.push(heCard("text", "Symptoms", "What the illness showed.", heIcon("illness", 18), heText(e.title)), related());
   else top.push(heCard("who", "Doctor and place", "Who did it and where.", heIcon("visit", 18), who), related());
@@ -778,11 +833,11 @@ const HE_QUADRANT = ["", "Upper right", "Upper left", "Lower left", "Lower right
 
 // crown outlines (0..1, mesial side at the right; mirrored on the other half)
 const HE_CROWNS = {
-  incisor: [[0.04, 0.52], [0.16, 0.2], [0.5, 0.06], [0.84, 0.2], [0.97, 0.52], [0.84, 0.86], [0.5, 0.96], [0.16, 0.84]],
-  canine: [[0.08, 0.55], [0.28, 0.22], [0.5, 0.0], [0.72, 0.22], [0.93, 0.55], [0.72, 0.92], [0.28, 0.92]],
-  premolar: [[0.03, 0.5], [0.1, 0.2], [0.3, 0.07], [0.5, 0.16], [0.7, 0.07], [0.9, 0.2], [0.97, 0.5], [0.9, 0.8], [0.7, 0.93], [0.5, 0.84], [0.3, 0.93], [0.1, 0.8]],
-  upperMolar: [[0.03, 0.32], [0.2, 0.06], [0.55, 0.03], [0.9, 0.1], [0.98, 0.5], [0.88, 0.9], [0.55, 0.97], [0.14, 0.9], [0.02, 0.62]],
-  lowerMolar: [[0.03, 0.3], [0.14, 0.1], [0.36, 0.05], [0.52, 0.13], [0.72, 0.05], [0.9, 0.1], [0.98, 0.34], [0.98, 0.66], [0.9, 0.9], [0.7, 0.95], [0.52, 0.88], [0.34, 0.95], [0.13, 0.9], [0.03, 0.68]],
+  incisor: [[0.04, 0.32], [0.16, 0.17], [0.46, 0.1], [0.81, 0.1], [0.96, 0.2], [0.97, 0.46], [0.82, 0.73], [0.56, 0.91], [0.4, 0.93], [0.19, 0.78], [0.06, 0.54]],
+  canine: [[0.06, 0.48], [0.18, 0.32], [0.53, 0.08], [0.64, 0.09], [0.87, 0.28], [0.96, 0.49], [0.81, 0.77], [0.58, 0.94], [0.37, 0.87], [0.16, 0.71]],
+  premolar: [[0.05, 0.42], [0.16, 0.17], [0.43, 0.07], [0.65, 0.09], [0.87, 0.23], [0.96, 0.47], [0.91, 0.7], [0.74, 0.87], [0.51, 0.94], [0.27, 0.89], [0.09, 0.71]],
+  upperMolar: [[0.07, 0.35], [0.17, 0.16], [0.3, 0.11], [0.54, 0.14], [0.74, 0.06], [0.88, 0.14], [0.97, 0.37], [0.91, 0.61], [0.82, 0.75], [0.73, 0.9], [0.53, 0.95], [0.39, 0.89], [0.19, 0.86], [0.04, 0.65]],
+  lowerMolar: [[0.03, 0.35], [0.12, 0.18], [0.26, 0.16], [0.41, 0.09], [0.6, 0.14], [0.78, 0.07], [0.92, 0.19], [0.98, 0.4], [0.95, 0.7], [0.83, 0.88], [0.66, 0.93], [0.5, 0.89], [0.34, 0.94], [0.15, 0.86], [0.05, 0.66]],
 };
 // the width of the crown (share of a cell) and its depth (share of the tallest crown)
 const HE_SIZE = { incisorU1: [0.86, 0.5], incisorU2: [0.7, 0.5], incisorL: [0.56, 0.5], canine: [0.74, 0.8], premolar: [0.78, 0.86], molar: [0.98, 1] };
@@ -798,8 +853,8 @@ const HE_ROOTS = {
   premolarU1: [0.9, [[-0.3, 0], [-0.3, 0.3], [-0.32, 0.55], [-0.3, 0.8], [-0.25, 0.97], [-0.2, 0.9], [-0.14, 0.68], [-0.04, 0.52], [0.06, 0.62], [0.15, 0.82], [0.2, 0.97], [0.26, 0.9], [0.3, 0.65], [0.3, 0.3], [0.3, 0]], [[[-0.17, 0.02], [-0.24, 0.9]], [[0.17, 0.02], [0.22, 0.9]]]],
   premolarU2: [0.92, [[-0.3, 0], [-0.29, 0.3], [-0.25, 0.6], [-0.18, 0.85], [-0.08, 1], [0, 1.03], [0.08, 0.98], [0.16, 0.82], [0.24, 0.58], [0.29, 0.3], [0.3, 0]], [[[0, 0.02], [0, 0.95]]]],
   premolarL: [0.94, [[-0.26, 0], [-0.24, 0.3], [-0.18, 0.6], [-0.1, 0.85], [-0.03, 1.02], [0.04, 0.98], [0.1, 0.82], [0.17, 0.58], [0.23, 0.3], [0.26, 0]], [[[0, 0.02], [0.01, 0.95]]]],
-  molarU: [0.9, [[-0.42, 0], [-0.43, 0.25], [-0.47, 0.5], [-0.48, 0.72], [-0.43, 0.84], [-0.36, 0.76], [-0.31, 0.58], [-0.24, 0.44], [-0.17, 0.55], [-0.12, 0.78], [-0.06, 0.96], [0.02, 1.04], [0.09, 0.96], [0.14, 0.76], [0.19, 0.55], [0.24, 0.44], [0.31, 0.58], [0.36, 0.76], [0.43, 0.84], [0.48, 0.72], [0.47, 0.5], [0.43, 0.25], [0.42, 0]], [[[-0.36, 0.02], [-0.42, 0.78]], [[0.02, 0.02], [0.02, 0.97]], [[0.36, 0.02], [0.42, 0.78]]]],
-  molarL: [0.94, [[-0.44, 0], [-0.45, 0.2], [-0.47, 0.42], [-0.47, 0.65], [-0.44, 0.85], [-0.37, 0.98], [-0.3, 0.92], [-0.25, 0.75], [-0.2, 0.55], [-0.1, 0.4], [-0.02, 0.36], [0.06, 0.38], [0.14, 0.45], [0.22, 0.6], [0.28, 0.8], [0.33, 0.97], [0.4, 1.02], [0.45, 0.9], [0.47, 0.68], [0.47, 0.42], [0.45, 0.2], [0.44, 0]], [[[-0.27, 0.02], [-0.36, 0.9]], [[0.27, 0.02], [0.38, 0.92]]]],
+  molarU: [0.94, [[-0.43, 0], [-0.38, 0.27], [-0.43, 0.57], [-0.53, 0.83], [-0.48, 0.88], [-0.31, 0.73], [-0.25, 0.46], [-0.21, 0.66], [-0.2, 0.94], [-0.13, 1], [-0.06, 0.9], [0.02, 0.66], [0.12, 0.46], [0.2, 0.64], [0.28, 0.74], [0.37, 0.73], [0.44, 0.55], [0.43, 0.29], [0.47, 0]], [[[-0.28, 0], [-0.33, 0.43], [-0.46, 0.8]], [[-0.12, 0], [-0.09, 0.48], [-0.15, 0.94]], [[0.25, 0], [0.32, 0.33], [0.32, 0.69]]]],
+  molarL: [0.98, [[-0.46, 0], [-0.41, 0.22], [-0.39, 0.43], [-0.46, 0.71], [-0.51, 0.83], [-0.47, 0.88], [-0.32, 0.8], [-0.24, 0.64], [-0.17, 0.43], [-0.06, 0.33], [0.04, 0.39], [0.13, 0.61], [0.18, 0.83], [0.27, 0.99], [0.33, 0.94], [0.36, 0.69], [0.35, 0.47], [0.42, 0.24], [0.46, 0]], [[[-0.3, 0], [-0.29, 0.44], [-0.45, 0.81]], [[0.24, 0], [0.24, 0.57], [0.29, 0.91]]]],
 };
 
 function heSmooth(pts, k = 6) {
@@ -815,20 +870,19 @@ function heSmooth(pts, k = 6) {
 const heToothName = (t) => `${HE_QUADRANT[Math.floor(t / 10)]} ${HE_TOOTH_NAMES[(t % 10) - 1]}`;
 
 function heToothTip(t, st) {
-  const lines = [`<b>${t}</b> · ${esc(heToothName(t))}`];
   const now = new Map();
   for (const [sf, m] of Object.entries(st.surfaces)) now.set(m.name, [...(now.get(m.name) || []), sf]);
-  const items = [...now.entries()].map(([name, sfs]) => `${esc(name)} ${sfs.join("")}`).concat(Object.values(st.marks).map((m) => esc(m.name)));
-  lines.push(items.length ? `<span class="he-tip-sub">Now:</span> ${items.join(", ")}` : "<span class=\"he-tip-sub\">No records</span>");
-  if (st.history?.length) lines.push(`<span class="he-tip-sub">Visits:</span>`, ...st.history.map((h) => `${esc(h.date)} · ${esc(h.name)}${h.surfaces ? ` ${esc(h.surfaces)}` : ""}${h.material ? ` (${esc(h.material)})` : ""}`));
-  return lines.join("<br>");
+  const rows = [...now.entries()].map(([name, sfs]) => [esc(name), esc(sfs.join(""))]).concat(Object.values(st.marks).map((m) => [esc(m.name), ""]));
+  const secs = [heTipSec("Now", rows.length ? rows : [["No records", ""]])];
+  if (st.history?.length) secs.push(heTipSec("Visits", st.history.map((h) => [`${esc(h.date)} · ${esc(h.name)}`, esc([h.surfaces, h.material].filter(Boolean).join(" · "))])));
+  return heTip(`<b>${t}</b> · ${esc(heToothName(t))}`, [], secs);
 }
 
 function heTeethChart(state, mine, W) {
   const pad = 8, gap = 18, cw = Math.min(80, Math.max(18, (W * 0.75 - 2 * pad - gap) / 16)), chMax = Math.min(72, cw * 0.95), rh = Math.min(84, cw * 1.2);
   const width = 16 * cw + gap + 2 * pad;
-  const yUp = pad + rh, yNum1 = yUp + chMax + 26, yNum2 = yNum1 + 24, yLow = yNum2 + 18;
-  const H = yLow + chMax + rh + pad;
+  const yUp = 42 + rh, yNum1 = yUp + chMax + 23, yNum2 = yNum1 + 26, yLow = yNum2 + 18;
+  const H = yLow + chMax + rh + 34;
   let out = "";
   const draw = (list, upper) => list.forEach((t, i) => {
     const pos = t % 10, half = i < 8; // the left half of the screen: quadrants 1 and 4, mesial on the right
@@ -839,7 +893,7 @@ function heTeethChart(state, mine, W) {
     const cx = pad + i * cw + (i >= 8 ? gap : 0) + cw / 2, bw = cw * 0.94 * wf, bh = chMax * hf;
     const yMid = (upper ? yUp : yLow) + chMax / 2, bx = cx - bw / 2, by = yMid - bh / 2;
     const P = (pts, sc = 1) => pts.map(([u, v]) => [cx + ((half ? u : 1 - u) - 0.5) * bw * sc, yMid + (v - 0.5) * bh * sc]);
-    const crown = heSmooth(P(outline)), inner = heSmooth(P(outline, 0.46));
+    const crown = heSmooth(P(outline));
     const code = (c) => marks[c];
     const restoration = ["crown", "temp_crown", "bridge_pontic", "denture", "veneer"].map(code).find(Boolean);
     const hit = `<rect x="${cx - cw / 2}" y="${upper ? yMid - bh / 2 - rh : yMid - bh / 2}" width="${cw}" height="${bh + rh}" fill="transparent"/>`;
@@ -857,36 +911,45 @@ function heTeethChart(state, mine, W) {
     const RP = ([u, v]) => [cx + (half ? u : -u) * bw * 0.84 + (half ? 1 : -1) * Math.max(0, v - 0.6) * tipShift * bw, baseY + dir * v * lenPx];
     const rootPath = heSmooth(outline2.map(RP), 6);
     const tipPt = RP(outline2.reduce((m, p) => (p[1] > m[1] ? p : m)));
-    const roots = [{ path: rootPath, tip: tipPt, canal: canals.map((c) => `M${c.map(RP).map((p) => p.map((n) => n.toFixed(1)).join(" ")).join("L")}`).join("") }];
-    const rootFillStyle = rootColor ? `fill:${rootColor};fill-opacity:.92` : "fill:var(--surface)";
+    const rootCanals = canals.map((c) => {
+      const points = c.map(RP).map((p) => p.map((n) => n.toFixed(1)).join(" "));
+      return points.length === 3 ? `M${points[0]}Q${points[1]} ${points[2]}` : `M${points.join("L")}`;
+    }).join("");
     if (code("implant")) {
-      const r = roots[0], w = Math.min(bw * 0.34, 12), top = baseY, bottom = baseY + dir * rh * 0.85;
+      const w = Math.min(bw * 0.34, 12), top = baseY, bottom = baseY + dir * rh * 0.85;
       g += `<rect x="${cx - w / 2}" y="${Math.min(top, bottom)}" width="${w}" height="${Math.abs(bottom - top)}" rx="2" fill="${heToothColor(null, "implant")}" opacity=".9"/>`;
       for (let k = 1; k < 8; k++) { const yy = top + (bottom - top) * (k / 8); g += `<path d="M${cx - w / 2 - 1.5} ${yy.toFixed(1)}H${cx + w / 2 + 1.5}" stroke="var(--he-steel)" stroke-width="1.1"/>`; }
     } else {
-      const shapes = roots.map((r) => `<path d="${r.path}"/>`).join("");
-      g += `<g class="he-root-edge" style="stroke:#d3aab1;stroke-width:1.8;stroke-linejoin:round;fill:#d3aab1">${shapes}</g><g class="he-root-body" style="${rootFillStyle};stroke:none">${shapes}</g>`;
-      if (code("root_canal")) g += roots.map((r) => `<path d="${r.canal}" fill="none" stroke="#6b7d1e" stroke-width="1.3" stroke-linecap="round"/>`).join("");
+      g += `<path class="he-root-body" d="${rootPath}" fill="${rootColor || "url(#he-dentin)"}"/><path class="he-root-canal${code("root_canal") ? " treated" : ""}" d="${rootCanals}"/>`;
       if (code("fibre_post") || code("cast_post") || code("standard_post")) g += `<path d="M${cx} ${baseY.toFixed(1)}V${(baseY + dir * rh * 0.6).toFixed(1)}" stroke="var(--he-steel)" stroke-width="2.4" stroke-linecap="round"/>`;
-      if (code("periapical_lesion")) g += `<circle cx="${roots[0].tip[0].toFixed(1)}" cy="${(roots[0].tip[1] - dir * 3).toFixed(1)}" r="${Math.max(3.5, bw * 0.15)}" fill="${heToothColor("red")}" fill-opacity=".8"/>`;
+      if (code("periapical_lesion")) g += `<circle cx="${tipPt[0].toFixed(1)}" cy="${(tipPt[1] - dir * 3).toFixed(1)}" r="${Math.max(3.5, bw * 0.15)}" fill="${heToothColor("red")}" fill-opacity=".8"/>`;
     }
     // crown: surfaces by wedges around the middle, the chewing surface in the middle
     const x1 = bx + bw, y1 = by + bh, ix = cx - bw * 0.23, iy = yMid - bh * 0.23, ix1 = cx + bw * 0.23, iy1 = yMid + bh * 0.23;
+    const insetX = bw * 0.085, insetY = bh * 0.085;
+    const inner = `M${ix} ${iy}Q${cx} ${iy - insetY} ${ix1} ${iy}Q${ix1 + insetX} ${yMid} ${ix1} ${iy1}Q${cx} ${iy1 + insetY} ${ix} ${iy1}Q${ix - insetX} ${yMid} ${ix} ${iy}Z`;
     const top = upper ? "B" : "L", bottom = upper ? "L" : "B", lside = half ? "D" : "M", rside = half ? "M" : "D";
-    const fillOf = (sf) => { const m = st.surfaces[sf]; return m ? heToothColor(m.color, m.code) : "var(--surface)"; };
-    const wedge = (sf, d) => `<path data-s="${sf}" d="${d}" fill="${fillOf(sf)}" stroke="#b8bdc7" stroke-width=".8"/>`;
+    const fillOf = (sf) => { const m = st.surfaces[sf]; return m ? heToothColor(m.color, m.code) : "none"; };
+    const wedge = (sf, d) => `<path class="he-tooth-zone" data-s="${sf}" d="${d}" fill="${fillOf(sf)}"/>`;
     const id = `hc${t}`;
     if (code("retained_root")) { out += g + `<path d="${crown}" fill="none" stroke="#b8bdc7" stroke-dasharray="3 3"/></g>`; return; }
-    g += `<clipPath id="${id}"><path d="${crown}"/></clipPath><g clip-path="url(#${id})">`;
-    g += wedge(top, `M${bx} ${by}H${x1}L${ix1} ${iy}H${ix}Z`) + wedge(bottom, `M${bx} ${y1}H${x1}L${ix1} ${iy1}H${ix}Z`);
-    g += wedge(lside, `M${bx} ${by}V${y1}L${ix} ${iy1}V${iy}Z`) + wedge(rside, `M${x1} ${by}V${y1}L${ix1} ${iy1}V${iy}Z`);
-    g += `</g><path data-s="O" d="${inner}" fill="${fillOf("O")}" stroke="#b8bdc7" stroke-width=".8"/>`;
+    g += `<clipPath id="${id}"><path d="${crown}"/></clipPath><path d="${crown}" fill="${code("implant") ? "var(--surface)" : "url(#he-enamel)"}"/><g clip-path="url(#${id})">`;
+    g += wedge(top, `M${bx} ${by}H${x1}L${ix1} ${iy}Q${cx} ${iy - insetY} ${ix} ${iy}Z`)
+      + wedge(bottom, `M${bx} ${y1}H${x1}L${ix1} ${iy1}Q${cx} ${iy1 + insetY} ${ix} ${iy1}Z`)
+      + wedge(lside, `M${bx} ${by}V${y1}L${ix} ${iy1}Q${ix - insetX} ${yMid} ${ix} ${iy}Z`)
+      + wedge(rside, `M${x1} ${by}V${y1}L${ix1} ${iy1}Q${ix1 + insetX} ${yMid} ${ix1} ${iy}Z`)
+      + wedge("O", inner) + "</g>";
+    if ((kind === "molar" || kind === "premolar") && !st.surfaces.O && !restoration && !code("implant")) {
+      const xy = ([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`;
+      const groove = ([u, v]) => xy([cx + u * bw * (half ? 1 : -1), yMid + v * bh]);
+      g += `<path class="he-tooth-groove" d="M${groove([-.16, -.01])}Q${groove([-.07, -.08])} ${groove([0, .02])}T${groove([.15, -.03])}${kind === "molar" ? `M${groove([-.05, -.13])}Q${groove([.02, -.04])} ${groove([0, .02])}T${groove([.06, .14])}` : ""}"/>`;
+    }
     if (restoration && !code("implant")) {
       const c = heToothColor(restoration.color, restoration.code);
       g += `<path d="${crown}" fill="${c}" fill-opacity=".55" stroke="${c}" stroke-width="2.4"/><path d="${heSmooth(P(outline, 0.7))}" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="1.2"/><path d="${heSmooth(P(outline, 0.4))}" fill="${c}" fill-opacity=".5" stroke="none"/>`;
     } else if (code("implant")) {
       g += `<path d="${crown}" fill="none" stroke="#b8bdc7" stroke-dasharray="3 3"/><circle cx="${cx}" cy="${yMid}" r="${Math.min(bw, bh) * 0.28}" fill="${heToothColor(null, "implant")}" stroke="var(--he-steel)" stroke-width="1.2"/><path d="M${cx - 2.6} ${yMid}H${cx + 2.6}M${cx} ${yMid - 2.6}V${yMid + 2.6}" stroke="#fff" stroke-width="1.2"/>`;
-    } else g += `<path d="${crown}" fill="none" stroke="#9aa1ad" stroke-width="1.1"/>`;
+    } else g += `<path class="he-tooth-outline" d="${crown}"/>`;
     if (code("to_extract")) g += `<path d="M${bx + 3} ${by + 3}L${x1 - 3} ${y1 - 3}M${x1 - 3} ${by + 3}L${bx + 3} ${y1 - 3}" stroke="${heToothColor("red")}" stroke-width="2.2" stroke-linecap="round"/>`;
     if (code("calculus")) g += `<circle cx="${bx + bw * 0.12}" cy="${by + bh * 0.14}" r="2.2" fill="${heToothColor("blue")}"/><circle cx="${x1 - bw * 0.12}" cy="${y1 - bh * 0.14}" r="2.2" fill="${heToothColor("blue")}"/>`;
     if (code("orthodontic_bracket")) g += `<path d="M${bx - 2} ${yMid}H${x1 + 2}" stroke="var(--he-steel-light)" stroke-width="1.2"/><rect x="${cx - 3.5}" y="${yMid - 3.5}" width="7" height="7" rx="1.5" fill="#cfd5dc" stroke="var(--he-steel-light)" stroke-width="1.2"/>`;
@@ -901,13 +964,117 @@ function heTeethChart(state, mine, W) {
   draw(HE_UPPER, true);
   draw(HE_LOWER, false);
   const labels = (list, yy) => list.map((t, i) => `<text class="he-tooth-num" x="${pad + i * cw + (i >= 8 ? gap : 0) + cw / 2}" y="${yy}" text-anchor="middle">${t}</text>`).join("");
-  return `<svg class="he-teeth" width="${width}" height="${H}" viewBox="0 0 ${width} ${H}">${labels(HE_UPPER, yNum1)}${labels(HE_LOWER, yNum2)}${out}</svg>`;
+  return `<svg class="he-teeth" width="${width}" height="${H}" viewBox="0 0 ${width} ${H}">
+    <defs>
+      <radialGradient id="he-enamel" cx="43%" cy="30%" r="72%"><stop stop-color="var(--he-enamel-light)"/><stop offset=".63" stop-color="var(--he-enamel-mid)"/><stop offset="1" stop-color="var(--he-enamel-edge)"/></radialGradient>
+      <linearGradient id="he-dentin"><stop stop-color="var(--he-dentin-edge)"/><stop offset=".42" stop-color="var(--he-dentin-light)"/><stop offset="1" stop-color="var(--he-dentin-edge)"/></linearGradient>
+    </defs>
+    <g class="he-tooth-orientation" text-anchor="middle">
+      <text x="${pad + 4 * cw}" y="13">Patient’s right</text><text x="${width - pad - 4 * cw}" y="13">Patient’s left</text>
+      <text x="${width / 2}" y="34">Upper jaw</text><text x="${width / 2}" y="${H - 10}">Lower jaw</text>
+    </g>
+    <path class="he-tooth-dividers" d="M${pad} ${yNum1 + 9}H${width - pad}M${width / 2} 42V${H - 30}"/>
+    ${labels(HE_UPPER, yNum1)}${labels(HE_LOWER, yNum2)}${out}
+  </svg>`;
 }
 
 // The Teeth card: fetches the state of the teeth up to a date and paints it as wide as the card.
-async function heTeethCard(card, path, mine) {
+// ---- Overview: the eyes ------------------------------------------------------------------
+const heSigned = (v) => (v > 0 ? "+" : v < 0 ? "−" : "") + num(Math.abs(v), 2);
+const HE_EYE_MEASURES = {
+  sphere: ["Sph", "Sphere", heSigned, "D", `<circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="3.5" ry="8"/><path d="M4 12h16"/>`],
+  cylinder: ["Cyl", "Cylinder", heSigned, "D", `<ellipse cx="12" cy="6" rx="6" ry="3"/><path d="M6 6v12c0 1.7 2.7 3 6 3s6-1.3 6-3V6m-6 3v12"/>`],
+  axis: ["Axis", "Cylinder axis", (v) => `${num(v, 0)}°`, "", `<path d="M4 17h16M8 17l7-12m-5 8a5 5 0 0 1 4 4"/>`],
+  visual_acuity: ["Acuity", "Visual acuity", (v) => num(v, Number.isInteger(v * 10) ? 1 : 2), "", `<path d="M7 5h10M7 5v14h10M7 12h8"/>`],
+  iop: ["IOP", "Intraocular pressure", (v) => num(v, 0), "mmHg", `<path d="M5 18a8 8 0 1 1 14 0ZM12 14l3-4"/><circle cx="12" cy="14" r="1"/>`],
+};
+
+const HE_EYE_TICKS = Array.from({ length: 13 }, (_, i) =>
+  `<path d="M${i % 3 ? 140 : 136} 79h7" transform="rotate(${-i * 15} 80 79)"/>`).join("");
+const HE_IRIS_FIBRES = Array.from({ length: 36 }, (_, i) =>
+  `<path d="M79 67Q${76 + i % 4} 62 ${79 + i % 3} 55" transform="rotate(${i * 10} 80 79)"/>`).join("");
+
+function heEyeDiagram(side, axis) {
+  // The axis is a meridian: 0° and 180° are horizontal, 90° is vertical.
+  const meridian = Number.isFinite(axis) && axis >= 0 && axis <= 180
+    ? `<g class="he-eye-meridian" transform="rotate(${-axis} 80 79)"><path d="M18 79h124"/><circle cx="18" cy="79" r="2.6"/><circle cx="142" cy="79" r="2.6"/></g>` : "";
+  return `<svg class="he-eye-diagram" viewBox="0 0 160 147" aria-hidden="true" focusable="false">
+    <defs>
+      <radialGradient id="he-sclera-${side}" cx="38%" cy="30%" r="70%"><stop stop-color="var(--he-eye-glint)"/><stop offset=".62" stop-color="var(--he-eye-sclera)"/><stop offset="1" stop-color="var(--he-eye-edge)"/></radialGradient>
+      <radialGradient id="he-iris-${side}">
+        <stop offset=".24" stop-color="color-mix(in srgb, var(--accent) 42%, #14181e)"/>
+        <stop offset=".65" stop-color="color-mix(in srgb, var(--accent) 82%, #fff)"/>
+        <stop offset=".9" stop-color="var(--accent)"/>
+        <stop offset="1" stop-color="color-mix(in srgb, var(--accent) 48%, #14181e)"/>
+      </radialGradient>
+    </defs>
+    <circle class="he-eye-reticle" cx="80" cy="79" r="62"/>
+    <g class="he-eye-ticks">${HE_EYE_TICKS}</g>
+    <circle class="he-eye-globe" cx="80" cy="79" r="51" fill="url(#he-sclera-${side})"/>
+    <circle class="he-eye-sphere-guide" cx="80" cy="79" r="44"/>
+    <path class="he-eye-crosshair" d="M29 79h102M80 28v102"/>
+    <circle cx="80" cy="79" r="25" fill="url(#he-iris-${side})"/>
+    <g class="he-eye-fibres">${HE_IRIS_FIBRES}</g>
+    <circle class="he-eye-pupil" cx="80" cy="79" r="10.5"/>
+    <ellipse cx="73" cy="70" rx="7" ry="4" transform="rotate(-36 73 70)" fill="#fff" opacity=".8"/>
+    <circle cx="87" cy="86" r="2" fill="#fff" opacity=".38"/>
+    ${meridian}
+    <g class="he-eye-degrees"><text x="80" y="9" text-anchor="middle">90°</text><text x="1" y="96">180°</text><text x="159" y="96" text-anchor="end">0°</text></g>
+  </svg>`;
+}
+
+function heEyePanel(state, side, name) {
+  const reading = (key) => {
+    const [label, full, fmt, unit, glyph] = HE_EYE_MEASURES[key];
+    const r = state[`${key}_${side}`];
+    const cls = `he-eye-reading he-eye-${key}`;
+    const value = r ? fmt(r.value) : "–";
+    const icon = `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><g ${HE_LINE}>${glyph}</g></svg>`;
+    const content = `<span class="he-eye-label">${icon}${label}</span><b>${value}${r && unit ? `<small>${unit}</small>` : ""}</b>`;
+    if (!r) return `<span class="${cls} missing" aria-label="${full}: no measurement">${content}</span>`;
+    const formattedUnit = unit ? ` ${unit}` : "";
+    const previous = r.prev ? `${fmt(r.prev.value)}${formattedUnit} · ${r.prev.date}` : "";
+    const rows = [[null, "Date", esc(r.date)]];
+    if (previous) rows.push([null, "Before", esc(previous)]);
+    const tip = heTip(`${full} · ${name}`, rows);
+    const accessible = `${name}, ${full}, ${value}${formattedUnit}, measured ${r.date}${previous ? `. Previous reading ${previous}` : ""}`;
+    return `<a class="${cls}" href="#/health/entry/${r.entry_id}" aria-label="${esc(accessible)}" data-tip-html="${esc(tip)}">${content}</a>`;
+  };
+  const hasReadings = Object.keys(HE_EYE_MEASURES).some((key) => state[`${key}_${side}`]);
+  return `<section class="he-eye-panel${hasReadings ? "" : " empty"}" aria-label="${name}">
+    <h4 class="he-eye-side">${name}</h4>
+    <div class="he-eye-dial">${heEyeDiagram(side, state[`axis_${side}`]?.value)}${hasReadings ? reading("axis") : ""}</div>
+    ${hasReadings ? `<div class="he-eye-metrics">${reading("sphere")}${reading("cylinder")}${reading("visual_acuity")}${reading("iop")}</div>` : `<span class="he-eye-empty">No measurements</span>`}
+  </section>`;
+}
+
+function heEyesCard(card, state) {
+  const latest = Object.values(state).map((r) => r.date).sort().pop();
+  card.innerHTML = `<h3 class="tile-title" data-tip="Latest readings from eye exams. Select a reading to open its exam. The eye diagram shows the recorded cylinder axis.">${heIcon("eye", 18)}<span>Eyes</span><span class="he-asof">Latest state as of ${esc(latest)}</span></h3>
+    <div class="he-eyes">${heEyePanel(state, "od", "Right eye")}${heEyePanel(state, "os", "Left eye")}</div>`;
+}
+
+// Teeth and eyes share a row when both have data. The eyes sit beside Test results when alone.
+async function heDentalRow(box, teethHtml, redraw) {
+  const row = box.querySelector("[data-he-dr]");
+  const [dental, eyes] = await Promise.all([
+    heApi(`dental?upto=${todayDay()}`).catch(() => ({})),
+    heApi(`eyes?upto=${todayDay()}`).catch(() => ({})),
+  ]);
+  if (!row.isConnected) return;
+  const t = Object.keys(dental).length > 0, e = Object.keys(eyes).length > 0;
+  row.className = `he-dental-row ${t && e ? "he-dr-both" : t ? "he-dr-teeth" : "he-dr-eyes"}`;
+  if (t) row.insertAdjacentHTML("beforeend", teethHtml);
+  if (e) row.insertAdjacentHTML("beforeend", `<div class="card night-tile he-tile wide he-eyes-card" data-he-eyes></div>`);
+  if (t) heTeethCard(row.querySelector(".he-teeth-card"), `dental?upto=${todayDay()}`, new Set(), dental);
+  if (e) heEyesCard(row.querySelector("[data-he-eyes]"), eyes);
+  const res = box.querySelector("[data-he-res]");
+  if (e && !t && res) { row.append(res); redraw(); }
+}
+
+async function heTeethCard(card, path, mine, preset) {
   const box = card.querySelector("[data-he-teeth]");
-  const state = await heApi(path).catch(() => ({}));
+  const state = preset || await heApi(path).catch(() => ({}));
   const paint = () => {
     if (!box.isConnected) return;
     if (!Object.keys(state).length && !mine.size) { box.innerHTML = hint("No dental records yet. Add a visit to a dentist with teeth."); return; }
@@ -925,7 +1092,7 @@ async function heTeethCard(card, path, mine) {
 // with the same columns.
 function heFitHist(box) {
   const fit = () => {
-    const n = box.children.length, gap = 12, min = 150, max = 220, w = box.clientWidth;
+    const n = box.children.length, gap = 12, min = 200, max = 260, w = box.clientWidth;
     if (!n || !w) return;
     const cols = Math.max(1, Math.min(n, Math.floor((w + gap) / (min + gap))));
     const width = Math.min(max, Math.floor((w - (cols - 1) * gap) / cols));
@@ -940,7 +1107,8 @@ function heHistoryTiles(e, hist) {
   if (!items.length) return "";
   const tile = ({ param, points }) => {
     const at = Math.max(0, points.findIndex((p) => p.entry_id === e.id)), me = points[at];
-    const around = points.slice(Math.max(0, at - 3), at + 4);
+    // 15 readings with this one in the middle; when there are fewer after it, more before (and the other way round)
+    const size = Math.min(15, points.length), from = Math.min(Math.max(0, at - 7), points.length - size), around = points.slice(from, from + size);
     const unit = param?.unit || me.unit || "";
     const off = me.flag === "high" || me.flag === "low";
     const icon = heIcon("blood", 18);
@@ -948,16 +1116,33 @@ function heHistoryTiles(e, hist) {
     const val = (p) => (p.value != null ? `${heNum(+p.value.toFixed(4))}${unit ? ` ${esc(unit)}` : ""}` : esc(p.text || "?"));
     let body;
     if (me.value != null) {
-      const vs = around.map((p) => p.value).filter((v) => v != null);
-      const lo = Math.min(...vs, me.ref_low ?? Infinity, me.ref_high ?? Infinity), hi = Math.max(...vs, me.ref_high ?? -Infinity, me.ref_low ?? -Infinity), pad = (hi - lo || 1) * 0.15;
-      const W = 190, H = 54, X = (i) => 8 + (around.length > 1 ? (i / (around.length - 1)) * (W - 16) : (W - 16) / 2), Y = (v) => 6 + (1 - (v - (lo - pad)) / (hi - lo + 2 * pad)) * (H - 12);
-      const band = me.ref_low != null || me.ref_high != null ? `<rect x="0" width="${W}" y="${Y(me.ref_high ?? hi + pad).toFixed(1)}" height="${(Y(me.ref_low ?? lo - pad) - Y(me.ref_high ?? hi + pad)).toFixed(1)}" fill="var(--he-good)" opacity=".2"/>` : "";
-      const line = around.map((p, i) => `${i ? "L" : "M"}${X(i).toFixed(1)} ${Y(p.value).toFixed(1)}`).join("");
-      const dots = around.map((p, i) => `<g class="he-pt${p.entry_id === e.id ? " me" : ""}" data-he-goto="${p.entry_id}"><circle cx="${X(i).toFixed(1)}" cy="${Y(p.value).toFixed(1)}" r="9" fill="transparent" data-tip="${esc(`${p.date}\n${val(p)}`)}"/><circle class="he-dot" cx="${X(i).toFixed(1)}" cy="${Y(p.value).toFixed(1)}" r="${p.entry_id === e.id ? 4.6 : 3}"/></g>`).join("");
-      const prev = points[at - 1], next = points[at + 1];
-      body = `<div class="he-big${off ? " off" : ""}">${heNum(+me.value.toFixed(4))}<small>${esc(unit)}</small>${off ? `<span class="he-flag">${me.flag === "high" ? "↑" : "↓"}</span>` : ""}</div>
-        <svg class="he-spark" viewBox="0 0 ${W} ${H}" width="100%" height="${H}">${band}<path d="${line}" fill="none" stroke-width="1.8"/>${dots}</svg>
-        <div class="he-nb">${prev ? go(prev, `<span>‹ ${esc(prev.date)}</span><b>${val(prev)}</b>`) : "<span></span>"}${next ? go(next, `<span>${esc(next.date)} ›</span><b>${val(next)}</b>`, "r") : "<span></span>"}</div>`;
+      // Values over time (spaced by date), each reading with the range printed on its own
+      // document: the grey band steps where the range changed.
+      const pts = around.filter((p) => p.value != null);
+      const vs = pts.flatMap((p) => [p.value, p.ref_low, p.ref_high]).filter((v) => v != null);
+      const vlo = Math.min(...vs), vhi = Math.max(...vs), pad = (vhi - vlo || Math.abs(vhi) * 0.2 || 1) * 0.12;
+      const dlo = vlo - pad, dhi = vhi + pad;
+      const W = 220, H = 150, L = 36, R = 8, T = 8, B = 20, PW = W - L - R, PH = H - T - B;
+      const d0 = toDay(pts[0].date), d1 = toDay(pts[pts.length - 1].date);
+      const X = (p) => L + (d1 > d0 ? ((toDay(p.date) - d0) / (d1 - d0)) * (PW - 12) + 6 : PW / 2);
+      const Y = (v) => T + (1 - (v - dlo) / (dhi - dlo)) * PH;
+      const tick = (v) => heNum(+v.toPrecision(3));
+      const grid = [dlo + pad, (dlo + dhi) / 2, dhi - pad].map((v) => `<line class="he-sgrid" x1="${L}" x2="${L + PW}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"/><text class="he-stick" x="${L - 4}" y="${Y(v).toFixed(1)}" text-anchor="end" dominant-baseline="central">${tick(v)}</text>`).join("");
+      const mids = pts.map((p, i) => [i ? (X(pts[i - 1]) + X(p)) / 2 : L, i < pts.length - 1 ? (X(p) + X(pts[i + 1])) / 2 : L + PW]);
+      const band = pts.map((p, i) => {
+        if (p.ref_low == null && p.ref_high == null) return "";
+        const yt = p.ref_high != null ? Y(p.ref_high) : T, yb = p.ref_low != null ? Y(p.ref_low) : T + PH;
+        return `<rect class="he-sband" x="${mids[i][0].toFixed(1)}" y="${yt.toFixed(1)}" width="${(mids[i][1] - mids[i][0]).toFixed(1)}" height="${Math.max(1, yb - yt).toFixed(1)}"/>`;
+      }).join("");
+      const line = pts.map((p, i) => `${i ? "L" : "M"}${X(p).toFixed(1)} ${Y(p.value).toFixed(1)}`).join("");
+      const rangeText = (p) => (p.ref_low != null && p.ref_high != null ? `${heNum(p.ref_low)}–${heNum(p.ref_high)}` : p.ref_high != null ? `≤ ${heNum(p.ref_high)}` : p.ref_low != null ? `≥ ${heNum(p.ref_low)}` : "not printed");
+      const dots = pts.map((p, i) => {
+        const tip = heTip(esc(p.date), [[null, "Result", `${val(p)}${p.flag === "high" ? " ↑" : p.flag === "low" ? " ↓" : ""}`], [null, "Range", esc(rangeText(p))]]);
+        return `<g class="he-pt${p.entry_id === e.id ? " me" : ""}" data-he-goto="${p.entry_id}"><rect class="he-hit" x="${mids[i][0].toFixed(1)}" y="${T}" width="${(mids[i][1] - mids[i][0]).toFixed(1)}" height="${PH}" data-tip-at="pointer" data-tip-html="${esc(tip)}"/>${p.entry_id === e.id ? `<line class="he-drop" x1="${X(p).toFixed(1)}" x2="${X(p).toFixed(1)}" y1="${Y(p.value).toFixed(1)}" y2="${T + PH}"/><circle class="he-halo" cx="${X(p).toFixed(1)}" cy="${Y(p.value).toFixed(1)}" r="9"/>` : ""}<circle class="he-dot" cx="${X(p).toFixed(1)}" cy="${Y(p.value).toFixed(1)}" r="${p.entry_id === e.id ? 5.2 : 2.6}"/></g>`;
+      }).join("");
+      const axis = `<line class="he-saxis" x1="${L}" x2="${L + PW}" y1="${T + PH}" y2="${T + PH}"/><text class="he-stick" x="${L}" y="${H - 5}" text-anchor="start">${esc(pts[0].date)}</text>${pts.length > 1 ? `<text class="he-stick" x="${L + PW}" y="${H - 5}" text-anchor="end">${esc(pts[pts.length - 1].date)}</text>` : ""}`;
+      body = `<div class="he-big">${heNum(+me.value.toFixed(4))}<small>${esc(unit)}</small>${off ? `<span class="he-flag">${me.flag === "high" ? "↑" : "↓"}</span>` : ""}</div>
+        <svg class="he-spark" viewBox="0 0 ${W} ${H}" width="100%">${band}${grid}<path class="he-sline" d="${line}" fill="none"/>${axis}${dots}</svg>`;
     } else {
       const chips = around.map((p) => `<button class="he-chip${p.entry_id === e.id ? " me" : ""}" data-he-goto="${p.entry_id}" data-tip="${esc(`${p.date}\n${p.text || "?"}`)}"><i></i><span>${esc(p.date.slice(2))}</span></button>`).join("");
       body = `<div class="he-big txt${off ? " off" : ""}">${esc(me.text || "?")}</div><div class="he-chips">${chips}</div>
@@ -1000,7 +1185,7 @@ async function renderHealthEntry(id) {
         const r = done[code], td = el.closest("td");
         if (!td?.isConnected) return;
         const link = (url, text) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
-        td.innerHTML = r.found ? `${esc(r.text)} <span class="hint">${link(r.url, "MedlinePlus ↗")}</span>` : `${link(heMedlineSearch(el.dataset.name), "Search MedlinePlus ↗")}`;
+        td.innerHTML = r.found ? heWhat(r.text, link(r.url, "MedlinePlus ↗")) : `${link(heMedlineSearch(el.dataset.name), "Search MedlinePlus ↗")}`;
       } catch (err) { el.closest("td")?.replaceChildren(); }
     }
   })();
@@ -1241,7 +1426,7 @@ function heFormEntry(f, cat) {
 function heForm(entry, cat) {
   const f = heFormState(entry);
   const editing = Boolean(entry);
-  heApi("entries?types=illness").then((r) => { f.illnesses = r.entries; paint(); }).catch(() => {});
+  heApi("entries?types=illness,visit").then((r) => { f.illnesses = r.entries; paint(); }).catch(() => {});
   const dlg = heDialog("he-form", `<div class="wo-head"><h3>${editing ? "Edit entry" : "Add an entry"}</h3></div><div data-body></div>
     <div class="he-msg" data-msg></div>
     <div class="wo-foot"><span class="spacer"></span><button class="badge" data-cancel>Cancel</button><button class="badge on" data-save>${editing ? "Save" : "Add"}</button></div>`);
@@ -1251,7 +1436,8 @@ function heForm(entry, cat) {
   const areas = [["", "None"], ...cat.areas.map((a) => [a.code, a.name])];
   function paint() {
     const t = f.type;
-    const episodes = [[0, "None"], ...(f.illnesses || []).filter((i) => !entry || i.id !== entry.id).map((i) => [String(i.id), `${i.title} (${i.date})`])];
+    // an illness, or a doctor visit (not for an illness: that only goes under another illness)
+    const episodes = [[0, "None"], ...(f.illnesses || []).filter((i) => (!entry || (i.id !== entry.id && i.episode_id !== entry.id)) && (i.type === "illness" || t !== "illness")).map((i) => [String(i.id), `${i.title} (${i.date})${i.type === "visit" ? " · visit" : ""}`])];
     const dateBadge = (key, label) => `<label class="badge he-date"><span>${label}</span><input type="date" data-f="${key}" value="${esc(f[key])}"></label>`;
     const cell = (k, r, ph, cls = "") => `<td><input class="${cls}" placeholder="${ph}" data-k="${k}" value="${esc(r[k])}"></td>`;
     const resultRows = f.results.map((r, i) => `<tr data-row="results" data-i="${i}">
@@ -1281,7 +1467,7 @@ function heForm(entry, cat) {
         ${t !== "illness" ? hePick("planned", "Planned", [["no", "No"], ["yes", "Yes"], ["tbd", "Yes, date to be set"]], f.planned ? (f.date_tbd ? "tbd" : "yes") : "no") : ""}
         ${f.planned && f.date_tbd && t !== "illness" ? "" : dateBadge("date", t === "illness" ? "Start" : "Date")}${t === "illness" ? dateBadge("end_date", "End") : ""}
         ${t === "test" ? hePick("kind", "Kind", kinds, f.kind) : ""}
-        ${(isVis(t) || t === "test") && episodes.length > 1 ? hePick("episode", "Episode", episodes, String(f.episode_id)) : ""}</div>
+        ${(isVis(t) || t === "test") && episodes.length > 1 ? hePick("episode", "Belongs to", episodes, String(f.episode_id)) : ""}</div>
       
       ${parts.join("")}
       <datalist id="he-params">${cat.params.map((p) => `<option value="${esc(p.name)}"></option>`).join("")}</datalist>

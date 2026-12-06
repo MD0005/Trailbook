@@ -141,6 +141,17 @@ const rcExtraBadge = (key, extra) => `<div class="badges">${badgeHtml(`rc-${key}
 const rcHigh = (rows, key) => rows.reduce((b, r) => (r[key] != null && (!b || r[key] > b[key]) ? r : b), null);
 const rcLow = (rows, key) => rows.reduce((b, r) => (r[key] != null && (!b || r[key] < b[key]) ? r : b), null);
 
+// Illnesses and procedures of Health under the x axis of a chart: an icon with a link at the day
+// (those within ~20 px share one, with a count). `y`: the top of the strip.
+function rcHealthStrip(ctx, marks, y) {
+  const groups = [];
+  for (const m of marks) {
+    const px = ctx.geo.x(m.day), g = groups[groups.length - 1];
+    if (g && px - g.px < 20) g.items.push(m); else groups.push({ px, items: [m] });
+  }
+  return groups.map(({ px, items }) => `<a href="${items[0].href}" class="rc-health" data-tip="${esc(items.map((m) => m.tip).join("\n\n"))}"><g transform="translate(${(px - 8).toFixed(1)} ${y})">${items[0].icon}</g>${items.length > 1 ? `<text class="rc-health-n" x="${(px + 7).toFixed(1)}" y="${y + 4}">${items.length}</text>` : ""}</a>`).join("");
+}
+
 // ---- HRV --------------------------------------------------------------------------------
 // A dot per night in the colour of its state against Garmin's baseline (the band), the line:
 // Garmin's 7-day average.
@@ -148,7 +159,8 @@ const rcLow = (rows, key) => rows.reduce((b, r) => (r[key] != null && (!b || r[k
 function rcHrvChart(card, ctx) {
   // the dots group into weeks and months 3 times later (4×) than the other charts (the title and the
   // rest of the page follow the page's own grouping)
-  const { geo, data } = ctx, H = ctx.heights.hrv, T = 8, B = 34, ph = H - T - B;
+  const { geo, data } = ctx, T = 8, B = 34, health = ctx.health || [];
+  const Hb = health.length ? 22 : 0, H = ctx.heights.hrv + Hb, ph = ctx.heights.hrv - T - B; // room for the strip only when there is something in it
   const page = rcColumns(data, 4, ctx.page), cols = page.cols;
   ctx = { ...ctx, page };
   const by = rcBy(ctx); // the title follows the dots' own grouping
@@ -169,6 +181,7 @@ function rcHrvChart(card, ctx) {
   }
   const line = cols.filter((c) => c.hrv_week != null).map((c) => `${rcMid(ctx, c).toFixed(1)},${s.Y(c.hrv_week).toFixed(1)}`);
   if (line.length > 1) body.push(`<polyline class="rc-line" data-part="week" points="${line.join(" ")}"/>`);
+  if (health.length) body.push(rcHealthStrip(ctx, health, T + ph + B + 2));
   card.querySelector(".sl-plot").innerHTML = rcSvg(ctx, H, T, ph, "HRV (ms)", body);
   rcTitle(card, metricIcon("hrv", 18), `HRV${by}`,
     "Heart rate variability of the night (ms), a dot a night: blue in Garmin's balanced range, amber outside it, red when low. The line: Garmin's 7-day average; the band: your balanced range (baseline). Higher is better recovered. Weeks and months: the average of their nights.");
@@ -296,7 +309,7 @@ function rcStressChart(card, ctx) {
   rcTitle(card, DAY_CONTENT.stress[2](), `Stress${rcBy(ctx)}`,
     "The time of a day in rest and in low, medium and high stress (Garmin's levels of the stress the watch measures all day: 0–25, 26–50, 51–75, 76–100). The time it could not tell (activity, off the wrist) is not drawn. Weeks and months: an average day.");
   const rows = data.days.filter((d) => d.stress != null), calm = rcLow(rows, "stress"), hard = rcHigh(rows, "stress"), avg = wbAvg(rows, (d) => d.stress);
-  const zone = (v) => (SL_STRESS_ZONES.find(([, hi]) => v <= hi) || SL_STRESS_ZONES[3])[2];
+  const zone = (v) => slStressZone(v)[2];
   const byDow = WB_WEEKDAYS.map((_, dow) => [dow, wbAvg(rows.filter((r) => wbDow(r.day) === dow), (r) => r.stress)]).filter(([, v]) => v != null).sort((a, b) => b[1] - a[1]);
   const weekday = (label, [dow, v], key) => ({ key, label, value: `${WB_WEEKDAYS[dow].slice(0, 3)} ${num(v)}`, color: zone(v),
     tip: `${label}: ${WB_WEEKDAYS[dow]}s have an average stress level of ${num(v)}. Point at it to see that weekday alone.`,
@@ -603,6 +616,7 @@ function recoveryPage(box, data, redraw) {
     for (const k of order) charts[k](card(k), ctx);
   };
   paint();
+  if (order.includes("hrv") && typeof heBriefMarks === "function") heBriefMarks(data.from, data.to).then((h) => { if (h.length && box.isConnected) { ctx.health = h; drawn = null; paint(); } });
   const ro = new ResizeObserver(() => { if (!box.isConnected || !card(order[0])?.isConnected) { ro.disconnect(); return; } paint(); });
   ro.observe(box);
   for (const k of order) {

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.4
+
+### Added
+- Health: eye exams (sphere, cylinder, axis, visual acuity, eye pressure per eye) and an Eyes card on
+  the Overview, like the slip from the eye doctor.
+- Health: any entry can belong to an illness or to a doctor visit (for example a preventive test
+  to the visit that ordered it).
+- Health: illnesses and procedures appear under Fitness and fatigue and under HRV, and every
+  entry of the day in Travels.
+- Health: a crosshair with the exact date on the timeline, a 3-year default period, grouped list,
+  Add file window.
+
+### Changed
+- Health: the timeline stacks entries in a limited number of rows; the Teeth and Eyes cards show
+  only when there is data.
+- MCP: the assistant knows eye exams and pinning an entry to a visit.
+
+### Fixed
+- Health: Last revision updates after an edit; Polish characters in all text.
+
 ## 0.2.3
 
 ### Added

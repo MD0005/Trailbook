@@ -71,6 +71,7 @@ KINDS = [
     ("microbiology", "Microbiology"),
     ("serology", "Serology"),
     ("stool", "Stool"),
+    ("eye", "Eye exam"),
     ("other", "Other"),
 ]
 AREAS = [
@@ -143,6 +144,22 @@ for _line in PARAMS_SPEC.strip().splitlines():
         [(u, float(f), float(sh[0]) if sh else 0.0)
          for u, f, *sh in (x.split(":") for x in _conv.split(",") if x)],
     ))  # fmt: skip
+
+# Eye exam: one parameter per measure and eye (OD right, OS left), so each gets its own chart.
+_EYE = [  # measure, name, unit, aliases of the measure (+ " od" / " os" / " right" / " left")
+    ("sphere", "Sphere", "D", ["sph", "sphere", "sfera"]),
+    ("cylinder", "Cylinder", "D", ["cyl", "cylinder", "cylindr"]),
+    ("axis", "Axis", "deg", ["ax", "axis", "os"]),
+    ("visual_acuity", "Visual acuity", "", ["va", "visus", "ostrosc wzroku"]),
+    ("iop", "Intraocular pressure", "mmHg", ["iop", "tio", "cisnienie wewnatrzgalkowe"]),
+]
+for _m, _n, _u, _al in _EYE:
+    for _s, _side, _pl in (("od", "right", "prawe"), ("os", "left", "lewe")):
+        PARAMS.append((
+            f"{_m}_{_s}", f"{_n}, {_side} eye", "eye", "ophthalmology", _u,
+            [f"{x} {w}" for x in _al for w in (_s, _side, f"{_pl} oko", _pl)],
+            [("kPa", 7.5006, 0.0)] if _m == "iop" else [],
+        ))  # fmt: skip
 
 QUALITATIVE = {"urine_protein", "urine_glucose"}
 
@@ -839,28 +856,46 @@ def resolve_result(c: sqlite3.Connection, r: dict, entry: dict) -> dict:
     return {"state": "unclassified", "code": None, "note": note}
 
 
-def _find_episode(c: sqlite3.Connection, person: str, e: dict, made: dict) -> int | None:
+def _find_episode(
+    c: sqlite3.Connection, person: str, e: dict, made: dict, entry_id: int | None = None
+) -> int | None:
+    """The entry this one is pinned to: an illness or a doctor visit (an illness only to
+    another illness). Pinning to itself, or round in a circle, is refused."""
     if e.get("episode_id"):
         r = c.execute(
-            "SELECT id FROM health_entries WHERE id = ? AND person_id = ? AND type = 'illness'",
+            "SELECT id, type FROM health_entries WHERE id = ? AND person_id = ?"
+            " AND type IN ('illness', 'visit')",
             (e["episode_id"], person),
         ).fetchone()
         if r is None:
             raise HealthError("episode not found")
-        return r["id"]
+        return _checked_parent(c, e, r, entry_id)
     ep = e.get("episode")
     if not ep:
         return None
     if (ep["title"], ep["date"]) in made:
         return made[(ep["title"], ep["date"])]
     r = c.execute(
-        "SELECT id FROM health_entries WHERE person_id = ? AND type = 'illness' AND title = ?"
-        " AND (? IS NULL OR date = ?) ORDER BY date DESC",
+        "SELECT id, type FROM health_entries WHERE person_id = ? AND type IN ('illness', 'visit')"
+        " AND title = ? AND (? IS NULL OR date = ?)"
+        " ORDER BY type = 'illness' DESC, date DESC",
         (person, ep["title"], ep["date"], ep["date"]),
     ).fetchone()
     if r is None:
         raise HealthError(f"episode not found: {ep['title']}")
-    return r["id"]
+    return _checked_parent(c, e, r, entry_id)
+
+
+def _checked_parent(c: sqlite3.Connection, e: dict, parent, entry_id: int | None) -> int:
+    if parent["type"] == "visit" and e.get("type") == "illness":
+        raise HealthError("an illness can be pinned to an illness only")
+    here, seen = parent["id"], 0
+    while entry_id and here and seen < 20:  # up the chain: never back to this entry
+        if here == entry_id:
+            raise HealthError("an entry cannot be pinned to itself or to what is pinned to it")
+        row = c.execute("SELECT episode_id FROM health_entries WHERE id = ?", (here,)).fetchone()
+        here, seen = row[0] if row else None, seen + 1
+    return parent["id"]
 
 
 def duplicate_of(c: sqlite3.Connection, person: str, e: dict) -> dict:
@@ -952,7 +987,10 @@ def preview(c: sqlite3.Connection, person: str, doc: object) -> dict:
                         item["status"] = "invalid"
                         item["errors"].append(f"unknown dental code: {d['code']}")
                 if e["episode"] and not any(
-                    (x.get("type") == "illness" and x.get("title") == e["episode"]["title"])
+                    (
+                        x.get("type") in ("illness", "visit")
+                        and x.get("title") == e["episode"]["title"]
+                    )
                     for x in entries
                     if isinstance(x, dict)
                 ):
@@ -1058,7 +1096,7 @@ def store(
         cur = c.execute(
             f"INSERT INTO health_entries (person_id, {names}, episode_id, source, created_at,"
             f" updated_at) VALUES (?, {marks}, ?, ?, ?, ?)",
-            (person, *cols.values(), episode, source, now_iso(), now_iso()),
+            (person, *cols.values(), episode, source, (stamp := now_iso()), stamp),
         )
         eid = cur.lastrowid
         _store_results(c, eid, e, list(skip))
@@ -1093,7 +1131,13 @@ def import_doc(
         it for it in checked
         if it["status"] in ("new", "review") and (only is None or it["index"] in only)
     ]  # fmt: skip
-    chosen.sort(key=lambda it: it["entry"]["type"] != "illness")
+    chosen.sort(
+        key=lambda it: (
+            ("illness", "visit").index(it["entry"]["type"])
+            if it["entry"]["type"] in ("illness", "visit")
+            else 2
+        )
+    )
     done = []
     for it in chosen:
         eid = store(c, person, it["entry"], source=source, skip=it["skip"], made=made)
@@ -1138,7 +1182,7 @@ def update(c: sqlite3.Connection, person: str, entry_id: int, e: dict) -> None:
     old = get_row(c, person, entry_id)
     if old["type"] != e["type"] and not {old["type"], e["type"]} <= set(SWAPPABLE):
         raise HealthError("only a visit and a procedure can change into each other")
-    episode = _find_episode(c, person, e, {})
+    episode = _find_episode(c, person, e, {}, entry_id)
     cols = _columns(e)
     c.execute("BEGIN")
     try:
@@ -1240,6 +1284,23 @@ def _result_out(c: sqlite3.Connection, r: sqlite3.Row) -> dict:
     return d
 
 
+def brief(c: sqlite3.Connection, person: str, since: str, until: str) -> list[dict]:
+    """What happened in a period, for the other modules (charts, a day of Travels): every done
+    entry that overlaps it, an illness over its whole duration; no results or files."""
+    rows = c.execute(
+        """SELECT e.id, e.type, e.kind, e.area, e.date, e.end_date, e.title, e.summary, e.doctor,
+                  k.name AS kind_name, a.name AS area_name
+           FROM health_entries e
+           LEFT JOIN health_kinds k ON k.code = e.kind
+           LEFT JOIN health_areas a ON a.code = e.area
+           WHERE e.person_id = ? AND e.planned = 0 AND e.date_tbd = 0
+             AND e.date <= ? AND COALESCE(e.end_date, e.date) >= ?
+           ORDER BY e.date, e.id""",
+        (person, until, since),
+    )
+    return [dict(r) for r in rows]
+
+
 def entries(
     c: sqlite3.Connection,
     person: str,
@@ -1299,7 +1360,8 @@ def entries(
     rows = [
         dict(r)
         for r in c.execute(
-            f"SELECT e.*, ep.title AS episode_title, ep.date AS episode_date FROM health_entries e"
+            f"SELECT e.*, ep.title AS episode_title, ep.date AS episode_date,"
+            f" ep.type AS episode_type FROM health_entries e"
             f" LEFT JOIN health_entries ep ON ep.id = e.episode_id WHERE {' AND '.join(where)}"
             " ORDER BY e.date DESC, e.id DESC",
             args,
@@ -1486,6 +1548,38 @@ def history(c: sqlite3.Connection, person: str, entry_id: int) -> dict:
 # marks that replace what was recorded on the tooth before (a crown covers its fillings)
 CLEARING_ALL = ("missing", "implant")  # surfaces and marks (to_extract is only a plan)
 CLEARING_SURFACES = ("crown", "bridge_pontic", "denture")  # the natural surfaces are covered
+
+
+EYE_MEASURES = ("sphere", "cylinder", "axis", "visual_acuity", "iop")
+
+
+def eyes_state(c: sqlite3.Connection, person: str, upto: str) -> dict:
+    """The latest reading of each eye measure up to a date, with the one before it:
+    {code: {value, unit, date, entry_id, prev: {value, date} | None}} for codes like sphere_od."""
+    out: dict[str, dict] = {}
+    for measure in EYE_MEASURES:
+        for side in ("od", "os"):
+            code = f"{measure}_{side}"
+            rows = c.execute(
+                """SELECT e.id AS entry_id, e.date, r.value_num, r.value_canon, r.unit
+                   FROM health_results r JOIN health_entries e ON e.id = r.entry_id
+                   WHERE e.person_id = ? AND r.code = ? AND e.date <= ? AND e.planned = 0
+                     AND (r.value_num IS NOT NULL OR r.value_canon IS NOT NULL)
+                   ORDER BY e.date DESC, e.id DESC LIMIT 2""",
+                (person, code, upto),
+            ).fetchall()
+            if not rows:
+                continue
+
+            def val(r):
+                return r["value_canon"] if r["value_canon"] is not None else r["value_num"]
+
+            out[code] = {
+                "value": val(rows[0]), "unit": rows[0]["unit"], "date": rows[0]["date"],
+                "entry_id": rows[0]["entry_id"],
+                "prev": {"value": val(rows[1]), "date": rows[1]["date"]} if len(rows) > 1 else None,
+            }  # fmt: skip
+    return out
 
 
 def dental_state(c: sqlite3.Connection, person: str, upto: str) -> dict:
@@ -1750,7 +1844,10 @@ def prompt(c: sqlite3.Connection) -> str:
         '- "test": type, date, title, kind, area, doctor, place, place_address, notes, planned,'
         " episode, and results (measured values) and / or exam (imaging, ultrasound, scopes:"
         " modality, region, side L/R/both, findings = the conclusions of the report). Measurements"
-        " printed in an imaging report go to results, one per value.",
+        " printed in an imaging report go to results, one per value. An eye exam is a test of"
+        " kind eye: sphere, cylinder, axis, visual acuity and intraocular pressure are results"
+        " with a code per eye (sphere_od for the right eye, sphere_os for the left; the same for"
+        " cylinder, axis, visual_acuity, iop); visual acuity as printed, as a decimal (1.0).",
         '- "vaccination": type, date, title, vaccine, disease, dose (1, 2, …), batch,'
         " next_due, doctor, place, place_address, notes.",
         '- "illness" (infection, illness, injury): type, date (start), end_date (optional),'
@@ -1792,8 +1889,8 @@ def prompt(c: sqlite3.Connection) -> str:
         " its standard name; the person adds it to the group with one click.",
         '- "code": use a code from the list below when the parameter is there; else null (or a new'
         " code of your own: lower case a-z, 0-9 and _, starting with a letter, stable, specific).",
-        '- "episode": {"title", "date"} of an illness entry in the same JSON (or stored) that this'
-        " visit or test belongs to, else null.",
+        '- "episode": {"title", "date"} of an illness entry or a visit (an illness only'
+        " to an illness) in the same JSON (or stored) that this entry belongs to, else null.",
         '- "files": the file names of the documents this entry comes from.',
         '- A dental record: {"tooth" (FDI 11–48), "surfaces" (letters M D O B L, "" for the whole'
         ' tooth), "code", "material", "note"}.',

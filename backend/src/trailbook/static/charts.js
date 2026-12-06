@@ -178,6 +178,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
           <div class="chart-ylabel" data-tip="${esc(s.tip)}"><span>${s.yTitle || s.label}${s.unit ? ` (${s.unit})` : ""}</span></div>
           <div class="chart-plot"></div>
           ${s.marks ? `<div class="chart-marks"${s.marksHidden ? " hidden" : ""}></div>` : ""}
+          ${s.health?.length ? `<div class="chart-marks chart-health" hidden></div>` : ""}
           ${xt ? `<div class="chart-xlabel" data-tip="${esc(xt[1])}">${xt[0]}</div>` : ""}
         </div>
         <div class="chart-stats${s.tags ? " chart-tags" : ""}">${side}${statPills}</div>
@@ -268,7 +269,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
         // soft shadow under the series line
         drawClear: [(u) => drawZones(u, s)],
         drawAxes: [(u) => { u.ctx.save(); u.ctx.shadowColor = s.zones ? "rgba(0,0,0,.18)" : withAlpha(s.color, 0.55); u.ctx.shadowBlur = 6; u.ctx.shadowOffsetY = 2; }],
-        draw: [(u) => { u.ctx.restore(); drawExtend(u, s); drawSurface(u, s); drawTargets(u, s); drawClimbs(u, s); drawExt(u, s); drawBarHover(u, shownAs(u, s)); drawSections(u, s); drawGoal(u, s); drawMark(u, s); drawFocus(u, shownAs(u, s)); drawFrame(u, axis); drawPair(u, axis); placeSections(u, s); placeClimbs(u, s); drawPins(u); placeTags(u, s); placeMarks(u, s); }],
+        draw: [(u) => { u.ctx.restore(); drawExtend(u, s); drawSurface(u, s); drawTargets(u, s); drawClimbs(u, s); drawExt(u, s); drawBarHover(u, shownAs(u, s)); drawSections(u, s); drawGoal(u, s); drawMark(u, s); drawFocus(u, shownAs(u, s)); drawFrame(u, axis); drawPair(u, axis); placeSections(u, s); placeClimbs(u, s); drawPins(u); placeTags(u, s); placeMarks(u, s); placeHealth(u, s); }],
         setCursor: [(u) => cursorMoved(u, s)],
         setSelect: [(u) => {
           if (u.select.width < 4) return;
@@ -363,6 +364,26 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
       const small = size < 16 ? `;--mk:${size}px` : "", count = items.length > 1 && pitch >= MARK_COUNT_PITCH;
       return `<${tag} class="chart-mark${s.onMarks ? " click" : ""}" data-mark-group="${k}" style="left:${left + px}px${small}" data-tip="${esc(tip)}"${tag === "a" ? ` href="${items[0].href}"` : ""}>${items[0].icon}${count ? `<b>${items.length}</b>` : ""}</${tag}>`;
     }).join("");
+    if (html !== box._html) { box.innerHTML = html; box._html = html; }
+  }
+  // A second strip under the activities: what happened to the person (an illness, a procedure from
+  // Health), `s.health`: [{ x, icon, href, tip }]. Present only when there is something; icons
+  // closer than ~20 px share one (all in its tooltip, a count on it).
+  function placeHealth(u, s) {
+    const box = u._tb?.health;
+    if (!box || !s.health) return;
+    const left = u.over.offsetLeft, w = u.over.clientWidth, groups = [];
+    for (const m of s.health) {
+      const px = u.valToPos(m.x, "x");
+      if (px < -2 || px > w + 2) continue;
+      const g0 = groups[groups.length - 1];
+      if (g0 && px - g0.px < 20) g0.items.push(m); else groups.push({ px, items: [m] });
+    }
+    const html = groups.map(({ px, items }) => {
+      const tip = items.map((m) => m.tip).join("\n\n");
+      return `<a class="chart-mark" href="${items[0].href}" style="left:${left + px}px" data-tip="${esc(tip)}">${items[0].icon}${items.length > 1 ? `<b>${items.length}</b>` : ""}</a>`;
+    }).join("");
+    box.hidden = !html;
     if (html !== box._html) { box.innerHTML = html; box._html = html; }
   }
   function bindMarks(u, s) {
@@ -1065,7 +1086,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
       const pins = Object.assign(document.createElement("div"), { className: "chart-pins" });
       u.over.appendChild(tip);
       u.root.appendChild(xflag); u.root.appendChild(pins);
-      u._tb = { tip, xflag, pins, tags: s.tags ? el.querySelector(".chart-tags") : null, marks: el.querySelector(".chart-marks") };
+      u._tb = { tip, xflag, pins, tags: s.tags ? el.querySelector(".chart-tags") : null, marks: el.querySelector(".chart-marks:not(.chart-health)"), health: el.querySelector(".chart-health") };
       if (s.marks) bindMarks(u, s);
       if (hasSec(s)) { bindSections(u, el, secOf(s)); placeSections(u, s); }
       if (s.climbs) { bindClimbs(u, s); placeClimbs(u, s); }
@@ -1201,7 +1222,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     setKind(k) { if (k === g.kind) return; g.kind = k; g.range = null; g.pins = []; fade(build); },
     setSeries(list) { series = list; fade(build); },
     // Show or hide the icon strip of the charts that have one.
-    showMarks(on) { g.plots.forEach(({ u, s, el }) => { const m = el.querySelector(".chart-marks"); if (m) { m.hidden = !on; s.marksHidden = !on; placeMarks(u, s); } }); },
+    showMarks(on) { g.plots.forEach(({ u, s, el }) => { const m = el.querySelector(".chart-marks:not(.chart-health)"); if (m) { m.hidden = !on; s.marksHidden = !on; placeMarks(u, s); } }); },
     // Show or hide one chart; the others stay as they are (no rebuild, no fade).
     show(key, on) {
       if (on) g.hidden.delete(key); else g.hidden.add(key);
@@ -1514,5 +1535,14 @@ function chartSlopes(v, dir, th = 3) {
     const r = t.getBoundingClientRect();
     tip.style.left = `${Math.min(innerWidth - 290, Math.max(8, r.left))}px`;
     tip.style.top = `${r.bottom + 6}px`;
+    atPointer = t.dataset.tipAt === "pointer" ? t : null; // tall hit areas (chart columns): beside the pointer
+    if (atPointer) place(e);
   });
+  let atPointer = null;
+  const place = (e) => {
+    const w = tip.offsetWidth || 160, h = tip.offsetHeight || 40;
+    tip.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, e.clientX + 14))}px`;
+    tip.style.top = `${e.clientY + 18 + h > innerHeight ? e.clientY - h - 12 : e.clientY + 18}px`;
+  };
+  document.addEventListener("mousemove", (e) => { if (atPointer?.isConnected && !tip.hidden) place(e); });
 })();

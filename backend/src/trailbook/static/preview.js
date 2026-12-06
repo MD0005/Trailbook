@@ -179,6 +179,7 @@ const METRIC_COLOR = {
   energy: ["calories", "active_calories", "resting_calories", "metabolic_calories", "fat_calories"],
   oxygen: ["spo2", "muscle_oxygen", "hemoglobin"],
   battery: ["body_battery"], // blue, as in Garmin
+  weight: ["weight"], // steel, with the weight chart
 };
 const metricGroup = (key) => Object.keys(METRIC_COLOR).find((g) => METRIC_COLOR[g].includes(key));
 // Trailbook's own drawings in the style of the set (24 grid, 2.1 stroke, round joins):

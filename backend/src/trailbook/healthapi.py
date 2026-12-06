@@ -63,6 +63,12 @@ def routes(db_path: str) -> list[Route]:
             )  # fmt: skip
             return JSONResponse({"entries": rows, "span": health.span(c, pid)})
 
+    async def brief_get(request: Request):
+        q = request.query_params
+        since, until = q.get("from") or "0000-01-01", q.get("to") or q.get("from") or "9999-12-31"
+        with closing(conn()) as c:
+            return JSONResponse({"entries": health.brief(c, person_of(c, request), since, until)})
+
     async def entry_get(request: Request):
         with closing(conn()) as c:
             pid = person_of(c, request)
@@ -209,6 +215,11 @@ def routes(db_path: str) -> list[Route]:
         with closing(conn()) as c:
             return JSONResponse(health.dental_state(c, person_of(c, request), upto))
 
+    async def eyes_get(request: Request):
+        upto = request.query_params.get("upto") or "9999-12-31"
+        with closing(conn()) as c:
+            return JSONResponse(health.eyes_state(c, person_of(c, request), upto))
+
     # ---- import --------------------------------------------------------------------------
 
     async def import_preview(request: Request):
@@ -315,6 +326,8 @@ def routes(db_path: str) -> list[Route]:
         Route("/api/health/results/{id:int}/new-param", wrap(result_new_param), methods=["POST"]),
         Route("/api/health/entries/{id:int}/history", wrap(entry_history)),
         Route("/api/health/dental", wrap(dental_get)),
+        Route("/api/health/eyes", wrap(eyes_get)),
+        Route("/api/health/brief", wrap(brief_get)),
         Route("/api/health/series", wrap(series_get)),
         Route("/api/health/import/preview", wrap(import_preview), methods=["POST"]),
         Route("/api/health/import", wrap(import_store), methods=["POST"]),

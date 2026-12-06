@@ -12,11 +12,11 @@ const WB_TABS = [
 ];
 const WB_X = [["mixed", "Mixed"], ["week", "Weeks"], ["month", "Months"]];
 const WB_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const WB_RED = "#e5484d"; // an extremely good day (far over the goal) turns towards it
+const WB_DEEP = "var(--fg)"; // an extremely good day (far over the goal) turns deeper, never towards a warning colour
 const WB_AVG_W = 46; // the dots' row averages, right of the plot (in the side column)
 // Steps and floors: the colour, the default look; the goal from Options (wbGoals)
 const WB_M = {
-  steps: { key: "steps", title: "Steps", word: "steps", dec: 0, color: "var(--accent)", look: "dots", icon: () => metricIcon("steps", 18) },
+  steps: { key: "steps", title: "Steps", word: "steps", dec: 0, color: "var(--m-cadence)", look: "dots", icon: () => metricIcon("steps", 18) },
   floors: { key: "floors", title: "Floors", word: "floors", dec: 1, color: "#5fb873", look: "bars", icon: () => DAY_CONTENT.floors[2]() },
 };
 // Options › goals, saved per person (ui_settings `wellbeing-goals`): steps a day (10 000),
@@ -179,7 +179,7 @@ function wbDayStats(days, key, dec, unit, word, markOf, shows) {
 function wbColor(v, M) {
   if (!M.goal) return M.color;
   const t = Math.max(0, Math.min(1, v / M.goal - 1.5));
-  return t ? `color-mix(in srgb, ${WB_RED} ${Math.round(t * 100)}%, ${M.color})` : M.color;
+  return t ? `color-mix(in srgb, ${WB_DEEP} ${Math.round(t * 55)}%, ${M.color})` : M.color;
 }
 
 // ---- the page -----------------------------------------------------------------------------
@@ -306,7 +306,7 @@ function wbPlotEdges(box) {
 // ---- dots: steps or floors ----------------------------------------------------------------
 // Day: a row per month (newest on top), the days of the month across. Weeks / Months: a row
 // per year, its weeks or months across (the average day). A dot's size follows the value, its
-// colour the share of the goal: the metric's colour at the goal, red when far above, fading out
+// colour the share of the goal: the metric's colour at the goal, deeper when far above, fading out
 // and shrinking towards none. No dot: no data. Returns { row, paint, mark, sideNeed, edges }.
 
 function wbGrid(el, data, by, periods, M, headHtml, onDot) {
@@ -475,7 +475,7 @@ function wbStepStats(values, per, goal) {
   return [["Avg", num(avg), avg, "Average steps a day."], ["Max", num(Math.max(...v)), "max"], ...wbGoalStats(values, goal, per, "step")];
 }
 const WB_STEPS = { key: "steps", label: "Steps", unit: "", dec: 0, bars: true, barSize: 0.88, yMin: 0, icon: "steps" };
-const wbAccent = () => cssVar("--accent") || "#5b8def";
+const wbAccent = () => cssVar("--m-cadence") || "#0d9488"; // steps: the cadence family
 
 // Mixed: a column per day (its own group, x = the days with steps).
 function wbDailySteps(days, headHtml, goal) {
@@ -502,7 +502,7 @@ function wbYearSteps(periods, by, headHtml, goal) {
   const years = [...new Set(periods.map((p) => p.year))].sort().reverse();
   const lines = years.map((y, k) => {
     const values = xs.map((no) => { const p = periods.find((q) => q.year === y && q.no === no); return p ? wbAvg(p.days, (d) => d.steps) : null; });
-    return { label: y, values, color: SERIES_COLORS[k % SERIES_COLORS.length] };
+    return { label: y, values, color: yearColor(y) };
   });
   const tags = lines.map((l) => {
     const i = l.values.findLastIndex((v) => v != null);
@@ -584,7 +584,7 @@ const WB_CHART_LAYERS = WB_LAYERS.filter(([k]) => k !== "other");
 // Weight › Additional series: [key, label]; on their own y axis on the right
 const WB_EXTRA = [["", "None"], ["load", "Training load"]];
 const WB_LOAD = "#7c5cd6";
-const WB_WEIGHT = "#86aef5", WB_WEIGHT_AVG = "#e8833a", WB_GOAL_GREY = "#8d99ae";
+const WB_WEIGHT = "#8195b5", WB_WEIGHT_AVG = "#8195b5" /* the trend: the same steel, dashed */, WB_GOAL_GREY = "#8d99ae";
 // The weight's trend counts a neighbourhood of the shown span / WB_TREND_PARTS days, at least
 // WB_TREND_MIN days
 const WB_TREND_PARTS = 16, WB_TREND_MIN = 10;
@@ -704,7 +704,7 @@ function wbBody(box, data, by, redraw) {
   if (wpts.length) {
     const xs = wpts.map((p) => p.x), values = wpts.map((p) => p.weight);
     const { values: trend, days: trendDays } = wbTrend(xs, values);
-    const lines = [{ label: "Trend", values: trend, color: WB_WEIGHT_AVG },
+    const lines = [{ label: "Trend", values: trend, color: WB_WEIGHT_AVG, dash: [7, 4] },
       ...(goals.weight ? [{ label: "Goal", values: xs.map(() => goals.weight), color: WB_GOAL_GREY, dash: [3, 4] }] : []),
       ...(extra === "load" ? [{ label: "Training load", values: wpts.map((p) => wbLoadOf(data.loads, by === "day" ? { x: p.x - 43200 } : p, by)), color: WB_LOAD, axis: "right",
         axisTitle: `Load, ${WB_LOAD_DAYS}-day average`, fill: true, fmt: (v) => num(v) }] : [])];
@@ -784,26 +784,45 @@ function wbTiles(el, data) {
   el.innerHTML = html;
 }
 
-// Silhouettes: one smooth outline (the right half, mirrored) and the head, in a 120 × 300 box,
-// the feet at 298. The person's sex (Settings › People) picks the figure, male when not set.
+// Front-view silhouettes. The outline runs from the top of the head to the inseam and is mirrored.
+// Both figures span 7–298 so the same scale can fill them with the measured composition layers.
 const WB_FIGURES = {
-  male: { head: [60, 22, 13, 15], start: [65, 40], half: [
-    [[65, 47], [67, 53], [72, 55]], [[80, 57], [90, 58], [96, 64]], [[101, 69], [104, 77], [105, 87]],
-    [[106, 106], [108, 126], [108, 142]], [[108, 158], [107, 172], [106, 184]], [[106, 192], [104, 199], [100, 199]],
-    [[96, 199], [95, 192], [95, 184]], [[95, 170], [95, 154], [94, 140]], [[93, 122], [92, 104], [85, 92]],
-    [[84, 110], [82, 126], [81, 138]], [[82, 150], [85, 160], [85, 170]], [[85, 196], [82, 220], [80, 238]],
-    [[78, 254], [79, 268], [76, 282]], [[75, 288], [79, 292], [79, 295]], [[79, 298], [65, 298], [64, 295]],
-    [[64, 282], [65, 264], [64, 246]], [[63, 224], [63, 200], [62, 186]], [[62, 178], [61, 172], [60, 170]]] },
-  female: { head: [60, 22, 12.5, 14.5], start: [64, 40], half: [
-    [[64, 46], [66, 50], [70, 52]], [[77, 54], [85, 54], [90, 59]], [[95, 64], [98, 72], [99, 82]],
-    [[100, 100], [102, 120], [102, 136]], [[102, 152], [101, 166], [100, 178]], [[100, 186], [98, 192], [94, 192]],
-    [[90, 192], [89, 186], [89, 178]], [[89, 164], [89, 148], [88, 134]], [[87, 118], [86, 100], [80, 88]],
-    [[80, 102], [76, 116], [76, 128]], [[76, 142], [86, 152], [87, 170]], [[87, 196], [82, 220], [79, 238]],
-    [[77, 254], [78, 268], [75, 282]], [[74, 288], [77, 292], [77, 295]], [[77, 298], [65, 298], [64, 295]],
-    [[64, 282], [65, 264], [64, 246]], [[63, 224], [62, 200], [61, 186]], [[61, 178], [60.5, 174], [60, 172]]] },
+  male: {
+    half: [
+      [[71, 7], [78, 13], [76, 22]], [[79, 24], [77, 30], [73, 33]], [[72, 38], [70, 41], [67, 43]],
+      [[67, 48], [68, 51], [72, 53]], [[77, 56], [85, 56], [90, 59]], [[96, 62], [99, 70], [99, 80]],
+      [[99, 93], [98, 102], [101, 112]], [[105, 124], [103, 137], [103, 145]], [[103, 150], [107, 156], [107, 160]],
+      [[107, 165], [105, 170], [103, 172]], [[101, 173], [100, 171], [100, 168]], [[100, 165], [100, 162], [99, 161]],
+      [[98, 163], [96, 165], [95, 164]], [[94, 162], [96, 156], [96, 152]], [[96, 146], [92, 133], [90, 124]],
+      [[88, 113], [88, 103], [86, 95]], [[83, 86], [83, 86], [82, 89]], [[82, 104], [79, 116], [79, 125]],
+      [[80, 138], [84, 146], [84, 160]], [[86, 177], [82, 200], [78, 216]], [[76, 224], [80, 233], [79, 244]],
+      [[78, 259], [74, 275], [74, 282]], [[74, 287], [80, 289], [81, 294]], [[82, 298], [77, 298], [72, 298]],
+      [[68, 298], [64, 297], [64, 294]], [[64, 289], [65, 285], [65, 279]], [[65, 267], [63, 254], [64, 242]],
+      [[65, 231], [65, 226], [64, 218]], [[63, 205], [62, 190], [62, 177]], [[62, 172], [62, 170], [60, 170]],
+    ],
+    hair: "M45 25Q49 22 49 18C54 19 58 16 60 13C64 17 69 18 72 19Q72 23 75 25M49 15Q53 11 59 10M63 10q5 1 8 4",
+    contours: "M46 51q5 0 11 5m17-5q-5 0-11 5M41 63q-7 5-9 13m47-13q7 5 9 13M44 219q4 4 8 0m24 0q-4 4-8 0",
+  },
+  female: {
+    half: [
+      [[71, 7], [77, 13], [77, 23]], [[78, 28], [75, 31], [72, 33]], [[71, 37], [69, 40], [65, 43]],
+      [[65, 48], [66, 51], [70, 53]], [[74, 55], [82, 56], [86, 59]], [[91, 62], [94, 69], [94, 78]],
+      [[94, 91], [94, 102], [97, 111]], [[100, 121], [99, 136], [100, 145]], [[100, 150], [103, 154], [103, 159]],
+      [[104, 163], [102, 168], [100, 170]], [[98, 172], [97, 170], [97, 167]], [[97, 164], [97, 162], [96, 160]],
+      [[95, 162], [93, 164], [92, 163]], [[91, 161], [93, 155], [93, 151]], [[94, 143], [89, 133], [87, 124]],
+      [[85, 114], [86, 104], [83, 94]], [[81, 86], [80, 82], [79, 86]], [[81, 100], [76, 110], [76, 122]],
+      [[76, 133], [82, 139], [85, 151]], [[91, 173], [85, 194], [79, 215]], [[77, 224], [81, 232], [80, 243]],
+      [[79, 258], [74, 272], [74, 282]], [[74, 287], [79, 291], [80, 295]], [[80, 298], [75, 298], [71, 298]],
+      [[67, 298], [64, 297], [64, 294]], [[64, 289], [65, 284], [65, 279]], [[65, 266], [63, 254], [64, 242]],
+      [[65, 233], [66, 227], [65, 218]], [[63, 205], [62, 193], [62, 181]], [[62, 176], [62, 174], [60, 174]],
+    ],
+    hair: "M44 24C50 22 54 18 56 13C60 18 66 21 73 23C74 31 70 36 70 43M56 10Q66 10 72 17M53 12q-5 2-7 7M43 23C40 30 43 34 41 39Q38 47 44 51M47 29c-3 6 1 10-1 16M77 23c4 7 0 11 3 17q4 8-2 13M74 32c3 5-1 10 1 16",
+    contours: "M47 52q5 0 10 5m16-5q-5 0-10 5M39 64q-4 4-6 10m48-10q4 4 6 10M44 219q4 4 8 1m24-1q-4 4-8 1",
+  },
 };
 // The outline as one path: down the right half, back up the left half (mirrored, reversed).
-function wbFigurePath({ start, half }) {
+function wbFigurePath({ half }) {
+  const start = [60, 7];
   const m = ([x, y]) => `${120 - x} ${y}`, pt = ([x, y]) => `${x} ${y}`;
   const ends = [start, ...half.map((c) => c[2])];
   let d = `M${pt(start)}`;
@@ -820,7 +839,7 @@ function wbFigure(el, full, last, fatGoal) {
   const kg = wbLayersKg(full);
   const fig = WB_FIGURES[person(CURRENT)?.sex === "female" ? "female" : "male"];
   const TOP = 7, FEET = 298, H = FEET - TOP;
-  const shape = `<ellipse cx="${fig.head[0]}" cy="${fig.head[1]}" rx="${fig.head[2]}" ry="${fig.head[3]}"/><path d="${wbFigurePath(fig)}"/>`;
+  const outline = wbFigurePath(fig);
   let y = FEET;
   const layers = kg ? WB_LAYERS.filter(([k]) => k !== "other").map(([k, label, color]) => { // the rest stays empty
     const h = (kg[k] / full.weight) * H;
@@ -832,7 +851,7 @@ function wbFigure(el, full, last, fatGoal) {
   el.innerHTML = `<div class="card-head"><h3 class="chart-title">${WB_SCALE_ICON}<span>Body composition</span></h3><span class="spacer"></span><span class="wb-fig-date">${(r.ts || "").slice(0, 10) ? wbShort(r.ts.slice(0, 10)) : ""}</span></div>
     <div class="wb-fig-box"><svg class="wb-fig-svg" viewBox="0 0 120 306" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
       <defs>
-        <clipPath id="wb-fig-clip">${shape}</clipPath>
+        <clipPath id="wb-fig-clip"><path d="${outline}"/></clipPath>
         <linearGradient id="wb-fig-light" x1="0" x2="1" y1="0" y2="0">
           <stop offset="0" stop-color="#000" stop-opacity=".10"/><stop offset=".38" stop-color="#fff" stop-opacity=".30"/>
           <stop offset=".62" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".14"/>
@@ -841,6 +860,8 @@ function wbFigure(el, full, last, fatGoal) {
       </defs>
       <ellipse cx="60" cy="300" rx="34" ry="4.5" fill="url(#wb-fig-floor)"/>
       <g clip-path="url(#wb-fig-clip)"><rect x="0" y="0" width="120" height="300" class="wb-fig-rest" data-tip="${esc(kg ? `The rest of the weight (organs, skin, water outside the muscles): ${num(kg.other, 1)} kg` : `Weight ${num(r.weight, 1)} kg; no body composition measured`)}"/>${layers}<rect x="0" y="0" width="120" height="300" fill="url(#wb-fig-light)" pointer-events="none"/></g>
+      <path d="${fig.hair}" class="wb-fig-hair"/>
+      <path d="${outline}" class="wb-fig-outline"/><path d="${fig.contours}" class="wb-fig-contours"/>
       ${goalY != null ? `<line class="wb-fig-goal" x1="8" x2="112" y1="${goalY.toFixed(1)}" y2="${goalY.toFixed(1)}"><title>Body fat goal: ${num(fatGoal, 1)} %</title></line>` : ""}
     </svg></div>`;
 }

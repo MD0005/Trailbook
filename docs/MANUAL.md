@@ -770,6 +770,8 @@ local days.
   51–75, 76–100). A level Garmin leaves out counts as no time. The time it could not tell
   (activity, off the wrist) is not drawn. *Average level* is Garmin's 0–100 value.
   *Stressful weekday* is the weekday with the highest average level.
+  An average level is put in its level after rounding (25 is *rest*, 26 *low*), the same on the
+  tiles, the gauge and the lines.
 - **By hour**: the average of the readings in each local hour (heart rate about every 2 minutes,
   Body Battery every quarter of an hour); a row of weeks or months averages the same hour of
   its days. Garmin keeps these curves for the last months only, so earlier rows stay blank.
@@ -1123,10 +1125,10 @@ underscores (`Michał Nowak` → `michal_nowak`); renaming the person changes on
   case, no accents, single spaces). Unknown names wait in *To review*; merging one into a
   parameter makes its name an alias of it.
 
-- **Result chart shades:** the range printed with the latest reading of the parameter (in the
-  canonical unit). Width w = upper − lower limit (with one limit only: half of its value).
-  Inside the range: good; up to 0,25 w outside: slightly off; up to 0,75 w: off; further: far
-  off. The shades only show distance from the printed range, not a diagnosis.
+- **Result chart range:** a grey band is the range printed on the document of each reading (in the
+  canonical unit); it holds up to the middle of the way to the next reading, so it steps where the
+  range changed. Nothing is graded: no "good" or "slightly off", only inside or outside the printed
+  range (outside: an arrow in the tooltip). It shows no diagnosis.
 - **Teeth:** per surface (M D O B L) the latest record up to the date of the visit or procedure wins (a filling
   replaces the caries under it); a record without surfaces covers the whole tooth; a missing or
   implanted tooth, or one under a crown, bridge pontic or denture, drops what was recorded on

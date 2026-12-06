@@ -810,8 +810,9 @@ async function renderFitness(params) {
   const marks = acts.filter((a) => sent.has(a.day)).map((a) => ({
     x: Date.parse(a.day + "T00:00:00Z") / 1000, icon: typeIcon(a.activity_type, 16), href: `#/activity/${a.id}`, act: a,
   })).sort((p, q) => p.x - q.x);
-  const rest = () => fitnessSeries(days, { marks, opt }).filter((x) => x.key !== "race");
-  const raceOf = () => fitnessSeries(days, { marks, opt }).find((x) => x.key === "race");
+  const health = typeof heBriefMarks === "function" ? await heBriefMarks(s[0].date, s[s.length - 1].date) : [];
+  const rest = () => fitnessSeries(days, { marks, health, opt }).filter((x) => x.key !== "race");
+  const raceOf = () => fitnessSeries(days, { marks, health, opt }).find((x) => x.key === "race");
   const all = rest();
   const order = UI.data["fitness-chart-order"] || [];
   all.sort((p, q) => (order.indexOf(p.key) + 1 || 99) - (order.indexOf(q.key) + 1 || 99));
@@ -871,7 +872,7 @@ function withGaps(s) {
 // takes the colour of its zone, the zones are bands behind it). Ramp rate is only a number in
 // the summary: it is the slope of the fitness line.
 // The pills on the right: the value at the end of the period, at its height (label = series).
-function fitnessSeries(s, { marks = [], opt = FITNESS_OPTIONS } = {}) {
+function fitnessSeries(s, { marks = [], health = [], opt = FITNESS_OPTIONS } = {}) {
   const vals = (k) => s.map((d) => d[k] ?? null);
   const last = s.length - 1;
   const signed = (v, d = 0) => { const r = Number(v.toFixed(d)) || 0; return `${r > 0 ? "+" : ""}${num(r, d)}`; };
@@ -895,7 +896,7 @@ function fitnessSeries(s, { marks = [], opt = FITNESS_OPTIONS } = {}) {
   const out = [
     { key: "fitness", label: "Fitness", title: opt.fatigue === "off" ? "Fitness" : "Fitness and fatigue", yTitle: "Training load per day", unit: "", dec: 0, height: 396,
       color: COLORS.ctl, iconHtml: ICON_FITNESS, values: ctl, lines: opt.fatigue === "off" ? [] : [{ label: "Fatigue", color: COLORS.atl, values: atl }],
-      fill: opt.fill === "fill", marks, marksHidden: opt.activities === "off", marksTip, onMarks: marksPopup, markSpan: 86400,
+      fill: opt.fill === "fill", marks, health, marksHidden: opt.activities === "off", marksTip, onMarks: marksPopup, markSpan: 86400,
       tip: "Fitness: 42-day average of the daily training load. Fatigue: the same over 7 days.",
       tags: [tag("Fitness", ctl, last, COLORS.ctl, 0, false), ...(opt.fatigue === "off" ? [] : [tag("Fatigue", atl, last, COLORS.atl, 0, false)]),
         ...(topFit >= 0 ? [tag("Max fitness", ctl, topFit, COLORS.ctl, 0, false, `Highest fitness in this period: ${s[topFit].date}`)] : []),
@@ -916,7 +917,7 @@ function fitnessSeries(s, { marks = [], opt = FITNESS_OPTIONS } = {}) {
 // lactate threshold (pace, with the heart rate on the right axis) and Garmin's race predictions
 // (a distance chosen in the header, faster is higher, with its trend); each stands until the
 // next value. Only what there is.
-const THRESHOLD_COLORS = { ftp: "#7c5cd6", lactate: "#d08a5a", race: "#5b9bd5" };
+const THRESHOLD_COLORS = { ftp: "#7c5cd6", lactate: "#86aef5", race: "#5b9bd5" };
 const RACES = [["5k", "5 km"], ["10k", "10 km"], ["half", "Half marathon"], ["marathon", "Marathon"]];
 const secText = (v) => (v == null ? "–" : v >= 3600 ? `${Math.floor(v / 3600)}:${String(Math.floor((v % 3600) / 60)).padStart(2, "0")}:${String(Math.round(v % 60)).padStart(2, "0")}` : `${Math.floor(v / 60)}:${String(Math.round(v % 60)).padStart(2, "0")}`);
 const paceOf = (mps) => (mps ? 1000 / mps : null); // s per km
@@ -1126,6 +1127,8 @@ const RECORD_LABELS = {
   hr: { 60: "1 min", 300: "5 min", 1200: "20 min", 3600: "60 min" },
 };
 // Series colours (pastel, distinct): years newest first, tile sizes large to small.
+// a year keeps its colour whatever else is shown (consecutive years differ)
+const yearColor = (y) => SERIES_COLORS[(+y) % SERIES_COLORS.length];
 const SERIES_COLORS = ["#5b8def", "#e0879f", "#5fb48a", "#d9a441", "#9a86d6", "#4fb0b8", "#c98a68", "#8d99ae", "#b5a33b", "#d77fc1"];
 // The metrics of Years: [key, title, unit, value from the totals, decimals, icon]. Steps come
 // from the daily data (the Type filter does not apply).
@@ -1255,7 +1258,7 @@ async function yearBarsData(params) {
 }
 function yearBars(el, { years, parts }) {
   el.className = "year-bars";
-  const color = (y) => SERIES_COLORS[years.indexOf(y) % SERIES_COLORS.length];
+  const color = yearColor;
   const chrono = [...years].reverse();
   el.innerHTML = YEAR_BARS.map(([key, title, unit, conv, icon]) => {
     const val = (y, part) => conv(parts.filter((p) => p.period === y && (!part || p.part === part)).reduce((a, p) => a + (p[key] || 0), 0));
@@ -1351,7 +1354,7 @@ async function yearCharts(params, by) {
   const [lo, hi] = statWindow(params);
   const posOf = (p) => (by === "month" ? +p.slice(5, 7) : Math.max(1, Math.min(53, +p.slice(6))));
   const years = [...new Set(data.rows.map((r) => r.period.slice(0, 4)))].sort().reverse();
-  const color = (k) => SERIES_COLORS[k % SERIES_COLORS.length];
+  const color = (k) => yearColor(years[k]);
   const sums = Object.fromEntries(years.map((y) => [y, xs.map(() => ({}))]));
   for (const r of [...data.rows, ...(data.steps || [])]) {
     const cell = sums[r.period.slice(0, 4)]?.[posOf(r.period) - 1];

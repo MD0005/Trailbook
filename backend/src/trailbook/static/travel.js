@@ -12,7 +12,7 @@ const TR_MODES = [["car", "Car", "#5b8def"], ["motorcycle", "Motorcycle", "#c255
 const trMode = (k) => TR_MODES.find(([m]) => m === k) || TR_MODES[TR_MODES.length - 1];
 const trLabel = (k) => trMode(k)[1];
 const trColor = (k) => trMode(k)[2];
-const TR_PARTS = [["home", "Home", "#7a9cc6"], ["work", "Work", "#b5a33b"], ["other", "Other places", "#c98a68"], ["move", "On the way", "#e5546c"]];
+const TR_PARTS = [["home", "Home", "#7a9cc6"], ["work", "Work", "#b5a33b"], ["other", "Other places", "#c98a68"], ["move", "On the way", "#2fa4a0"]];
 const PLANE = "M21 15.5v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0v5l-8 5v2l8-2.5v5l-2 1.5v1.5l3.5-1 3.5 1v-1.5l-2-1.5v-5z";
 
 // walking, running, cycling, skiing: the activities' own icons; the vehicles drawn to match
@@ -688,7 +688,7 @@ async function renderTravelDay(day) {
     trTile("", "Time on the way", "The time spent moving, flights included, against up to 30 days before and 30 after.", metricIcon("timer_time", 18),
       trCompare(day, moving, series(trTime), durMin, "#8b5cf6", FAR, "on the way")),
     d.steps != null ? trTile("", "Steps", "Garmin's steps of the day against up to 30 days before and 30 after.", metricIcon("steps", 18),
-      trCompare(day, d.steps, d.steps_around.map((o) => ({ day: o.day, v: o.steps })).sort((a, b) => a.day.localeCompare(b.day)), (v) => num(v), "#3f9f5f", MANY, "steps")) : "",
+      trCompare(day, d.steps, d.steps_around.map((o) => ({ day: o.day, v: o.steps })).sort((a, b) => a.day.localeCompare(b.day)), (v) => num(v), cssVar("--m-cadence") || "#0d9488", MANY, "steps")) : "",
     trTile("", "Weather", "At 8, 12, 16 and 20, where you were then. Open-Meteo: model data for the hour and the area (~10 km).", metricIcon("temperature", 18),
       `<div class="night-middle" data-weather-day><div class="night-note">Loading…</div></div>`),
   ].filter(Boolean);
@@ -708,8 +708,17 @@ async function renderTravelDay(day) {
   const sleep = n ? `<a class="plain-link" href="${slHref(day)}">${slMoon(26)}<span><b>Sleep</b><small>${[n.sleep != null && slDur(n.sleep), `${slClock(n.start)} – ${slClock(n.end)}`, n.score != null && `score ${num(n.score)}`].filter(Boolean).join(" · ")}</small></span></a>` : "";
   const done = d.activities.map((a, i) =>
     `<a class="plain-link" href="#/activity/${a.id}" data-activity="${i}">${typeIcon(a.activity_type, 26)}<span><b>${esc(a.name || typeLabel(a.activity_type))}</b><small>${[a.distance_m && trKm(a.distance_m), a.time_s && durMin(a.time_s)].filter(Boolean).join(" · ")}</small></span></a>`).reverse().join("");
-  const activities = trTile("", "Activities and sleep", "The activities of this day and the night that ended on it.", metricIcon("route", 18),
-    done || sleep ? `<div class="tr-activities">${sleep}${done}</div>` : `<div class="night-middle"><div class="night-note">No activities and no sleep on this day.</div></div>`);
+  // what Health has for this day (visits, procedures, tests, vaccinations; an illness on each of its days)
+  const log = typeof heIcon === "function"
+    ? (await api("health/brief?" + new URLSearchParams({ from: day, to: day, person: CURRENT })).catch(() => null))?.entries || [] : [];
+  const health = log.map((e) => {
+    const what = e.type === "test" ? e.kind_name || HE_TYPE_NAME.test : HE_TYPE_NAME[e.type] || e.type;
+    const span = e.type === "illness" && e.end_date && e.end_date !== e.date ? `${e.date} – ${e.end_date}` : "";
+    const small = [what, span, e.type !== "illness" && e.area_name, e.type === "visit" && e.doctor].filter(Boolean).join(" · ");
+    return `<a class="plain-link" href="#/health/entry/${e.id}">${heIcon(heIconOf(e), 26, heGroup(e))}<span><b>${esc(e.title)}</b><small>${esc(small)}</small></span></a>`;
+  }).join("");
+  const activities = trTile("", "Activities and sleep", "The activities of this day, the night that ended on it and what the Health log has for it: visits, procedures, tests, vaccinations and illnesses (an illness on each of its days).", metricIcon("route", 18),
+    done || sleep || health ? `<div class="tr-activities">${sleep}${done}${health}</div>` : `<div class="night-middle"><div class="night-note">No activities and no sleep on this day.</div></div>`);
 
   const stays = trTile("", `Places visited (${num(visits.length)})`, "The stays of the day in order. Point at one to find it on the map.", metricIcon("position", 18), places);
   page.insertAdjacentHTML("beforeend", `<div class="tr-row1 tr-top" style="--n:${top.length}">${top.join("")}</div><div class="tr-row1 tr-mid">${pie}${stays}${activities}</div><div class="tr-waytiles" style="--n:${Math.max(6, ways.length)}">${ways.join("")}</div>
