@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.2
+
+### Added
+- Health: a personal medical log of visits, tests, vaccinations and illnesses, with charts of
+  results, a dental chart and attached files.
+- Health: import entries from JSON, with a prompt for an AI assistant.
+- MCP: choose per person whether the assistant may read and add Health entries; it shows you
+  what it will store and waits for your OK.
+- Settings > Storage: Health files.
+
+### Fixed
+- Travel day: weather and air quality are fetched again when the day's route changes.
+
 ## 0.2.1
 
 ### Added
