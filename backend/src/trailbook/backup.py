@@ -9,7 +9,8 @@ Layout of an export::
         ├── root/...      watched-folder files not archived yet, same structure
         ├── uploads/...   the whole archive: uploads, Garmin downloads, folder copies (_folder/)
         ├── icu-files/... virtual rides waiting for their download (icufiles.py)
-        └── device-images/...  own device photos
+        ├── device-images/...  own device photos
+        └── health-files/...   files attached to health entries (health.py)
 
 Settings live in the database, so they travel with it. Garmin access tokens never do; Garmin
 API keys only when asked for. The archive is written and read in chunks (ZIP64), never held
@@ -55,7 +56,7 @@ TRANSIENT_SETTINGS = (
 )  # fmt: skip
 KEY_TABLES = ("garmin_accounts", "icu_accounts")  # every table with a person's API key
 # Other folders next to the database with files of the person's own; always exported.
-EXTRA_DIRS = ("icu-files", "device-images")
+EXTRA_DIRS = ("icu-files", "device-images", "health-files")
 
 ProgressFn = Callable[..., None]
 

@@ -103,7 +103,7 @@ function roomHtml(r) {
   const air = ["pm2_5", "pm10", "no2", "o3", "so2", "co"].some((k) => r[k] != null);
   const tempTip = r.temp == null ? "" : `<div>Average ${num(r.temp, 1)} °C, ${num(r.temp_min, 1)}–${num(r.temp_max, 1)} °C</div>${humidity ? `<div>${humidity}</div>` : ""}`;
   const spare = r.temp == null ? humidity : ""; // no temperature: humidity moves to the next one
-  const airHtml = air ? `${airTip(r)}${spare ? `<div>${spare}</div>` : ""}` : "";
+  const airHtml = air ? `${airTip(r, true)}${spare ? `<div>${spare}</div>` : ""}` : "";
   const co2Tip = ["Carbon dioxide, ppm", air ? "" : spare].filter(Boolean).join(". ");
   const parts = [
     r.temp == null ? "" : `<span data-tip-html="${esc(tempTip)}">${range}</span>`,
@@ -112,7 +112,8 @@ function roomHtml(r) {
     // humidity alone
     r.temp == null && r.co2 == null && !air && humidity ? `<span>${humidity}</span>` : "",
   ].filter(Boolean);
-  return `<div class="wx room-wx">${ROOM_SVG}${parts.join("")}</div>`;
+  // the house stays with the first value when the tile spreads them out
+  return `<div class="wx room-wx"><span class="room-first">${ROOM_SVG}${parts[0] || ""}</span>${parts.slice(1).join("")}</div>`;
 }
 
 // Did the room help? Without wind it never does: warmth first (worse when humid), a little for
@@ -128,7 +129,7 @@ function roomHelp(activityType, r) {
   const humid = 1 + Math.max(0, (rh ?? 50) - 50) / 100;
   const tempTerm = t == null ? 0 : t < prof.lo ? -Math.min(prof.tempMax, (prof.lo - t) * prof.cold)
     : t > prof.hi ? -Math.min(prof.tempMax, (t - prof.hi) * prof.heat * humid) : 0;
-  const airTerm = r.co2 == null ? 0 : -Math.min(4, Math.max(0, r.co2 - 1500) / 500);
+  const airTerm = r.co2 == null ? 0 : -Math.min(4, Math.max(0, r.co2 - 1200) / 500);
   const score = tempTerm + airTerm;
   const level = score > -1.5 ? 0 : score > -4 ? -1 : score > -10 ? -2 : -3;
   const at = (v, min, max) => Math.max(0, Math.min(100, ((v - min) / (max - min)) * 100));
@@ -139,7 +140,7 @@ function roomHelp(activityType, r) {
   const parts = [
     t == null ? "" : block(`Temperature ${num(t, 1)} °C${rh == null ? "" : ` · ${num(rh)} %`}`, tempTerm, at(prof.lo, 5, 35), at(prof.hi, 5, 35), at(t, 5, 35), "5 °C", "35 °C",
       `${prof.lo}–${prof.hi} °C is best for ${prof.label} indoors; humidity above 50 % makes heat cost more`),
-    r.co2 == null ? "" : block(`CO₂ ${num(r.co2)} ppm`, airTerm, 0, at(1500, 400, 3500), at(r.co2, 400, 3500), "400", "3 500 ppm", "Counts above 1 500 ppm: the room needs air"),
+    r.co2 == null ? "" : block(`CO₂ ${num(r.co2)} ppm`, airTerm, 0, at(1200, 400, 3500), at(r.co2, 400, 3500), "400", "3 500 ppm", "Counts above 1 200 ppm: the room needs air"),
   ].join("");
   const title = `${HELP_WORDS[level]} (${signed(score)})`;
   return { score, level, title, tip: `<div class="wh-tip"><div class="aq-head"><b>${title}</b><small>points</small></div>${parts}<div class="aq-foot">Green: no points lost · dot: this activity</div></div>` };
@@ -150,5 +151,7 @@ function roomMeterHtml(activityType, r) {
   return help ? `<div class="route-wx-help">${helpMeter(help)}</div>` : "";
 }
 
+const ROOM_TIP = "The room during the activity: temperature (lowest–highest), CO₂ in ppm and air quality (AQI, lower is better). The bar: how much it held you back.\nSource: your Home Assistant sensors (Manual › Indoor conditions).";
+
 // The small tile of an activity without a route.
-const roomTileHtml = (a, r) => (r ? `<div class="card act-tile act-room"><h3 class="tile-title">${metricIcon("temperature", 18)}<span>Indoor conditions</span></h3>${roomHtml(r)}${roomMeterHtml(a.activity_type, r)}</div>` : "");
+const roomTileHtml = (a, r) => (r ? `<div class="card act-tile act-room"><h3 class="tile-title"${tileTip(ROOM_TIP)}>${metricIcon("temperature", 18)}<span>Indoor conditions</span></h3><div class="room-row">${roomHtml(r)}${roomMeterHtml(a.activity_type, r)}</div></div>` : "");

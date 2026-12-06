@@ -14,6 +14,7 @@ from . import (  # noqa: F401 - register them
     extended,
     files,
     health,
+    medical,
     sleep,
     training,
     travel,
@@ -26,7 +27,9 @@ VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 MAX_RESULT_CHARS = 90_000  # larger answers fill an assistant's context: ask for less
 
 INSTRUCTIONS = """\
-Trailbook is a person's own training log (Garmin and other watch data). You can only read.
+Trailbook is a person's own training log (Garmin and other watch data).
+You can read. A person may also let you add and change entries of their medical log (Health);
+you can never change anything else.
 
 How to work:
 1. Call list_people first: ids, sports, which metrics exist and for which days, today's date.
@@ -46,10 +49,21 @@ status and load) and get_fitness_markers (VO2 max, endurance score, FTP, lactate
 predictions) are Garmin's own estimates. Readiness, stress through the day, the sleep stages
 and these three need the person's optional Garmin Connect sign-in: null or empty means not
 fetched (get_data_coverage says since when), never zero or a bad value.
-6. Each person chooses what to share: activities, sleep, travel, fitness (list_people:
+6. Each person chooses what to share: activities, sleep, travel, fitness, health (list_people:
 shares). Say when something is not shared; do not look for it through another tool.
 get_travel gives trips and stays from Google Maps Timeline: towns and countries, no
 coordinates.
+
+Health (medical log: visits, tests, vaccinations, illnesses, dental): get_health_catalog gives
+the codes, get_health_entries the entries and, with `parameter`, one measurement over time. Only
+when the person shares health_write you have add_health_entries and update_health_entry. They
+work in two steps and you must follow both: the first call stores nothing and returns a preview
+and a token; SHOW THAT PREVIEW to the person in the chat (what is added, or what changes from
+what to what) and wait for their clear OK; only then repeat the call with the token as confirm.
+Never confirm on your own. Copy values exactly as printed on the document; do not guess or
+fill gaps. Nothing is ever deleted. After storing, give the person the upload link of each
+entry so they can attach the original file. Health values are the person's own record, not
+a diagnosis: do not give medical orders.
 
 Race preparation (e.g. marathons over several years): find the races with search_activities
 (sport run, distance_km_min 41.5 - a marathon is often not marked as training type race, so
@@ -72,21 +86,32 @@ ORDER = (
     "get_records", "get_equipment_usage", "get_training_calendar", "suggest_training",
     "get_plan_adherence", "evaluate_goals", "correlate_metrics", "analyze_event_response",
     "compare_people", "list_source_files", "inspect_fit", "download_activity",
+    "get_health_catalog", "get_health_entries", "add_health_entries", "update_health_entry",
 )  # fmt: skip
 
 
 def tool_list(ctx: Ctx) -> list[dict]:
     """The tools of the data groups someone shares."""
     shared = {g for groups in ctx.grants.values() for g in groups}
+
+    def listed(group) -> bool:
+        if group is None:
+            return True
+        return bool(shared & ({group} if isinstance(group, str) else set(group)))
+
     return [
         {
             "name": name,
             "description": TOOLS[name]["description"],
             "inputSchema": TOOLS[name]["schema"],
-            "annotations": {"readOnlyHint": True, "openWorldHint": False},
+            "annotations": {
+                "readOnlyHint": TOOLS[name]["group"] != "health_write",
+                "destructiveHint": False,
+                "openWorldHint": False,
+            },
         }
         for name in ORDER
-        if TOOLS[name]["group"] is None or TOOLS[name]["group"] in shared
+        if listed(TOOLS[name]["group"])
     ]
 
 
@@ -102,6 +127,8 @@ def call_tool(ctx: Ctx, name: str, arguments: dict) -> dict:
     try:
         check(tool["schema"], arguments)
         ctx.group = tool["group"]
+        if ctx.group is not None and not ctx.allowed:  # nobody shares it: as if not listed
+            return failed(f"unknown tool '{name}'")
         result = tool["run"](ctx, arguments)
         out = json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     except ToolError as exc:

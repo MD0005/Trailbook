@@ -1,0 +1,1160 @@
+// Health (SPEC §12g): a personal medical log. Tab "Health": Overview (timeline) and List (entry
+// cards); header: Time, Type, Add. Entries come from the manual form or pasted JSON (schema v1).
+"use strict";
+
+// ---- icons: drawn like the project's own set (24 × 24, 2.1 stroke, round joins, a few solid parts) --
+
+const HE_LINE = `fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"`;
+const heG = (d) => `<g ${HE_LINE}>${d}</g>`;
+const heDot = (x, y, r) => `<circle cx="${x}" cy="${y}" r="${r}" fill="currentColor"/>`;
+const HE_ICON = {
+  visit: heG(`<path d="M6 3.5V9a4 4 0 0 0 8 0V3.5"/><path d="M10 13v1.5a4.5 4.5 0 0 0 9 0V13.5"/>`) + heDot(6, 3.2, 1.3) + heDot(14, 3.2, 1.3) + heDot(19, 11.2, 2.3),
+  vaccination: `<g transform="rotate(45 12 12)">${heG(`<rect x="8.8" y="5.5" width="6.4" height="10.5" rx="1.6"/><path d="M12 16v5M9 3.2h6M12 3.2v2.3M8.8 10.5h3"/>`)}</g>`,
+  illness: heG(`<path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/>`) + heDot(12, 12, 4.6) + `<circle cx="10.6" cy="10.6" r="1" fill="var(--surface)"/>`,
+  blood: heG(`<path d="M12 3s6.2 6.3 6.2 10.8A6.2 6.2 0 0 1 5.8 13.8C5.8 9.3 12 3 12 3Z"/>`) + `<path d="M9 14.2a3 3 0 0 0 3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`,
+  hormones: heG(`<path d="m8.6 9 2.2 5.2M15.4 9l-2.2 5.2M9.4 7.2h5.2"/>`) + heDot(7, 7.2, 2.6) + heDot(17, 7.2, 2.6) + heDot(12, 16.8, 2.6),
+  urine: heG(`<path d="M8 3.5h8M7 6.5h10v13a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 19.5Z"/>`) + `<path d="M7 13h10v6.5a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 19.5Z" fill="currentColor" opacity=".35"/>`,
+  imaging: heG(`<path d="M4 8.5V5.5A1.5 1.5 0 0 1 5.5 4h3M15.5 4h3A1.5 1.5 0 0 1 20 5.5v3M20 15.5v3a1.5 1.5 0 0 1-1.5 1.5h-3M8.5 20h-3A1.5 1.5 0 0 1 4 18.5v-3"/><path d="M9 12h6"/>`) + heDot(12, 12, 2.4),
+  cardio: heG(`<path d="M12 20.5s-8-4.7-8-10.2A4.5 4.5 0 0 1 12 7.6a4.5 4.5 0 0 1 8 2.7c0 5.5-8 10.2-8 10.2Z"/><path d="M7.5 12h2.2l1.4-2.6 2 5 1.4-2.4h2"/>`),
+  functional: heG(`<path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l3.5-5"/>`) + heDot(12, 17, 1.8),
+  microbiology: heG(`<circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="4.6"/>`) + heDot(10.2, 10.6, 1.1) + heDot(13.6, 12.6, 1.3) + heDot(11.4, 14, .9),
+  stool: heG(`<path d="M8.5 5h7M7 8h10v11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2Z"/>`) + `<rect x="9.5" y="11.5" width="5" height="4" rx="1" fill="currentColor"/>`,
+  serology: heG(`<path d="M9 3h6M10 3v5l-4.5 9A2.6 2.6 0 0 0 8 21h8a2.6 2.6 0 0 0 2.5-4L14 8V3"/><path d="M8.5 15h7"/>`),
+  endoscopy: heG(`<path d="M5 4h4v5H5zM9 6.5h3.5A5.5 5.5 0 0 1 18 12v3.5"/>`) + heDot(18, 18.5, 2.6),
+  other: heG(`<rect x="5.5" y="4.5" width="13" height="16.5" rx="2"/><path d="M9.5 4.5v-1.5h5v1.5M9 11h6M9 15h4"/>`),
+  orthopedics: heG(`<path d="M8 16l8-8"/><circle cx="5.8" cy="15.2" r="2.2"/><circle cx="8.8" cy="18.2" r="2.2"/><circle cx="15.2" cy="5.8" r="2.2"/><circle cx="18.2" cy="8.8" r="2.2"/>`),
+  neurology: heG(`<path d="M12 5v14"/><path d="M12 6.5C10.6 4.4 7.2 4.7 6.2 7.4 4.3 8 3.9 10.5 5 12c-1.2 1.3-.8 3.8 1 4.5.7 2 3.6 2.8 6 1.5"/><path d="M12 6.5c1.4-2.1 4.8-1.8 5.8.9 1.9.6 2.3 3.1 1.2 4.6 1.2 1.3.8 3.8-1 4.5-.7 2-3.6 2.8-6 1.5"/>`),
+  dermatology: heG(`<rect x="4" y="4" width="16" height="16" rx="5"/>`) + heDot(9, 9, 1.2) + heDot(14.5, 8.5, 1) + heDot(12, 13, 1.4) + heDot(16, 15, 1),
+  gastroenterology: heG(`<path d="M9 3v4c0 2-3 3-3 6.5A5.5 5.5 0 0 0 11.5 19c3.5 0 6.5-2.5 6.5-6 0-2-1.5-2.5-3-2.5-1.5 0-2-1-2-2.5V3"/><path d="M9 3h5"/>`),
+  ophthalmology: heG(`<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/>`) + heDot(12, 12, 3),
+  ent: heG(`<path d="M7 10a5 5 0 0 1 10 0c0 3-2 3.5-2 6a3 3 0 0 1-6 0"/><path d="M10 10a2 2 0 0 1 4 0"/>`),
+  gynecology: heG(`<circle cx="12" cy="9" r="4.5"/><path d="M12 13.5V21M9 18h6"/>`),
+  nephrology: heG(`<path d="M9 4C5.5 4 4 8 4 12s2 8 5.5 8c2 0 3-1.5 3-3.5 0-1.5-1-2-1-3.5s1-2 1-3.5C12.5 5.5 11 4 9 4Z"/><path d="M12.5 10.5h5.5M12.5 14h4"/>`),
+  pulmonology: heG(`<path d="M12 4v8"/><path d="M10 8C7 8 4 13 4 17c0 2 1 3 3 3 2.5 0 3-1.5 3-3.5V8Z"/><path d="M14 8c3 0 6 5 6 9 0 2-1 3-3 3-2.5 0-3-1.5-3-3.5V8Z"/>`),
+  psychiatry: heG(`<path d="M9 20v-3.2A6.5 6.5 0 1 1 18 11l1.5 3H17v3a2 2 0 0 1-2 2h-1"/>`) + heDot(12.5, 10, 1.5),
+  rheumatology: heG(`<path d="M12 9V4M12 15v5"/><circle cx="12" cy="12" r="3"/>`) + heDot(12, 3.5, 1.6) + heDot(12, 20.5, 1.6),
+  oncology: heG(`<path d="M12 3a4 4 0 0 0-4 4c0 3 4 6 4 6s4-3 4-6a4 4 0 0 0-4-4Z"/><path d="M12 13l-4 8M12 13l4 8"/>`),
+  physiotherapy: heG(`<path d="M6 12l5-2 3 3-2 7M14 13l5 1.5"/>`) + heDot(15, 5, 2),
+  dentistry: heG(`<path d="M8 3.5c-2.6 0-4 2-4 4.4 0 2 1 3.3 1.5 5.6.5 2.4.7 7 3 7 1.6 0 1.6-3.6 3.5-3.6s1.9 3.6 3.5 3.6c2.3 0 2.5-4.6 3-7 .5-2.3 1.5-3.6 1.5-5.6 0-2.4-1.4-4.4-4-4.4-1.4 0-2.4.8-4 .8S9.4 3.5 8 3.5Z"/>`),
+  clip: heG(`<path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7L9.2 17.2a1.7 1.7 0 0 1-2.4-2.4L14.5 7"/>`),
+};
+const heIcon = (k, size = 18) => `<svg class="tb-activity-icon" viewBox="0 0 24 24" fill="none" stroke="none" width="${size}" height="${size}" style="--tb-icon-size:${size}px" focusable="false" aria-hidden="true">${HE_ICON[k] || HE_ICON.other}</svg>`;
+const heName = (k, text, size = 18) => `<span class="tb-activity-name">${heIcon(k, size)}<span>${esc(text)}</span></span>`;
+
+const HE_TYPES = [["visit", "Doctor visits"], ["test", "Tests and exams"], ["vaccination", "Vaccinations"], ["illness", "Infections, illnesses, injuries"]];
+const HE_TYPE_NAME = { visit: "Doctor visit", test: "Test / exam", vaccination: "Vaccination", illness: "Infection / illness / injury" };
+const HE_AREA_ICON = { general: "visit", cardiology: "cardio", endocrinology: "hormones", urology: "urine" };
+const heAreaIcon = (area) => HE_AREA_ICON[area] || (HE_ICON[area] ? area : "visit");
+const heIconOf = (e) => (e.type === "test" ? (HE_ICON[e.kind] ? e.kind : "other") : e.type === "visit" ? heAreaIcon(e.area) : e.type);
+const heCatName = (cat, list, code) => (code ? cat[list].find((x) => x.code === code)?.name || code : "");
+
+const heNum = (v) => {
+  if (v == null || v === "") return "";
+  const digits = Math.min(4, (String(v).split(".")[1] || "").length);
+  return num(v, digits);
+};
+const heDays = (a, b) => Math.round((toDay(b) - toDay(a)) / DAY);
+const heWhen = (e) => {
+  if (e.type !== "illness" || !e.end_date) return e.date;
+  const n = heDays(e.date, e.end_date) + 1;
+  return `${e.date} – ${e.end_date} · ${num(n)} ${n === 1 ? "day" : "days"}`;
+};
+const hePerson = () => new URLSearchParams({ person: CURRENT }).toString();
+const heApi = (path, opts) => api(`health/${path}${path.includes("?") ? "&" : "?"}${hePerson()}`, opts);
+
+// ---- the page ----------------------------------------------------------------------------
+
+// Filters of the page → the API's query: the shared Time filter and the Type choice (`htypes`:
+// leaves like visit:orthopedics, test:blood, vaccination, illness).
+function heQuery(params) {
+  const q = {};
+  for (const k of ["from", "to", "last", "years"]) if (params[k]) q[k] = params[k];
+  if (params.htypes) q.picks = params.htypes;
+  return q;
+}
+
+// The Type filter as in Activities: groups (visits by area, tests by kind) with their leaves.
+function heGroups(cat, sel) {
+  const n = cat.counts.picks;
+  const leaf = (key, label, icon) => ({ key, label, icon, n: n[key] || 0 });
+  const keep = (l) => l.n > 0 || sel.has(l.key);
+  return [
+    { key: "visit", label: "Doctor visits", leaves: [...cat.areas.map((a) => leaf(`visit:${a.code}`, a.name, heAreaIcon(a.code))), leaf("visit:none", "No area", "visit")].filter(keep) },
+    { key: "test", label: "Tests and exams", leaves: [...cat.kinds.map((k) => leaf(`test:${k.code}`, k.name, k.code)), leaf("test:none", "Unclassified", "other")].filter(keep) },
+    { key: "vaccination", label: "Vaccinations", leaves: [leaf("vaccination", "Vaccination", "vaccination")].filter(keep) },
+    { key: "illness", label: "Infections, illnesses, injuries", leaves: [leaf("illness", "Illness or injury", "illness")].filter(keep) },
+  ].filter((g) => g.leaves.length);
+}
+
+function heTypeBadge(params, cat) {
+  const sel = new Set((params.htypes || "").split(",").filter(Boolean));
+  const groups = heGroups(cat, sel);
+  const html = groups.map((g) => {
+    const total = g.leaves.reduce((a, l) => a + l.n, 0);
+    const item = (l) => `<label class="tyf-item"><input type="checkbox" data-tyf="${esc(l.key)}" ${sel.has(l.key) ? "checked" : ""}>${heIcon(l.icon)}<span>${esc(l.label)}</span><small>${num(l.n)}</small></label>`;
+    const head = g.leaves.length > 1
+      ? `<label class="tyf-head"><input type="checkbox" data-tyf-all="${g.key}"><span>${esc(g.label)}</span><small>${num(total)}</small></label>`
+      : `<div class="tyf-head plain"><span>${esc(g.label)}</span></div>`;
+    return `<div class="tyf-group" data-tyf-g="${g.key}">${head}${g.leaves.map(item).join("")}</div>`;
+  }).join("");
+  const panel = `<div class="tyf">${html ? `<div class="tyf-list">${html}</div>` : hint("No entries yet.")}${filterActions("htype", sel.size > 0)}</div>`;
+  const names = groups.flatMap((g) => g.leaves).filter((l) => sel.has(l.key)).map((l) => l.label);
+  const label = !sel.size ? "All" : names.length <= 2 ? names.join(", ") : `${names.length} types`;
+  return badgeHtml("htype", "Type", esc(label), { panel, on: sel.size > 0 });
+}
+
+const heOpt = (label, hint) => `${label}<small class="opt-hint">${hint}</small>`;
+
+function heAddBadge() {
+  const panel = `<div class="opt-panel he-add-panel">
+    ${row(heOpt("Form", "Fill in one entry by hand."), '<button class="badge" data-he-add="form">Open form</button>')}
+    ${row(heOpt("JSON", "Import entries an AI wrote from your documents."), '<button class="badge" data-he-add="json">Add from JSON</button>')}
+    ${row(heOpt("AI prompt", "The instructions to give the AI with your documents."), '<button class="badge" data-he-add="prompt">Copy prompt</button>')}</div>`;
+  return badgeHtml("hadd", "Add", "", { panel });
+}
+
+async function renderHealth(tab, params) {
+  if (tab === "entry") { await renderHealthEntry(params.id); return; }
+  tab = tab === "list" ? "list" : "overview";
+  const route = tab === "list" ? "#/health/list" : "#/health";
+  const sw = switchHtml("hetab", [["overview", "<span>Overview</span>"], ["list", "<span>List</span>"]], tab);
+  view.innerHTML = `${pageHead("Health", "", sw)}<div class="he-body"><div class="page-loader">${loaderHtml()}</div></div>`;
+  const q = heQuery(params);
+  const [data, cat] = await Promise.all([heApi("entries?" + new URLSearchParams(q)), heApi("catalog")]);
+  TIME_RANGE = { first: data.span.first, last: data.span.last, years: data.span.years };
+  const head = view.querySelector(".page-head");
+  head.querySelector(".badges").innerHTML = timeBadge(params) + heTypeBadge(params, cat) + heAddBadge();
+  bindBadges(head);
+  bindFilterBadges(head, route, params);
+  const keep = Object.fromEntries(["from", "to", "last", "years", "htypes"].filter((k) => params[k]).map((k) => [k, params[k]]));
+  head.querySelectorAll("[data-switch=hetab]").forEach((b) => b.onclick = () => {
+    location.hash = (b.dataset.value === "list" ? "#/health/list" : "#/health") + (Object.keys(keep).length ? "?" + new URLSearchParams(keep) : "");
+  });
+  const readType = bindTypePanel(head);
+  const goType = (htypes) => {
+    const next = { ...keep };
+    if (htypes) next.htypes = htypes; else delete next.htypes;
+    location.hash = route + (Object.keys(next).length ? "?" + new URLSearchParams(next) : "");
+  };
+  head.querySelectorAll("[data-fapply=htype]").forEach((b) => b.onclick = () => goType(readType().types));
+  head.querySelectorAll("[data-fclear=htype]").forEach((b) => b.onclick = () => goType(""));
+  heBindAdd(head, cat);
+  const box = view.querySelector(".he-body");
+  if (tab === "overview") heOverview(box, data, cat, params);
+  else heList(box, data, cat, params);
+}
+
+// ---- Add ----------------------------------------------------------------------------------
+
+function heBindAdd(head, cat) {
+  head.querySelectorAll("[data-he-add]").forEach((b) => b.onclick = async () => {
+    const what = b.dataset.heAdd;
+    if (what === "form") heForm(null, cat);
+    else if (what === "json") heImport(cat);
+    else {
+      try {
+        const res = await fetch("api/health/prompt");
+        await heCopy(await res.text());
+        b.textContent = "Copied";
+      } catch (e) { b.textContent = "Not copied"; }
+      setTimeout(() => { b.textContent = "Copy prompt"; }, 2000);
+    }
+  });
+}
+
+async function heCopy(text) {
+  try { await navigator.clipboard.writeText(text); return; } catch (e) { /* no clipboard access: select and copy */ }
+  const ta = Object.assign(document.createElement("textarea"), { value: text });
+  document.body.append(ta);
+  ta.select();
+  const ok = document.execCommand("copy");
+  ta.remove();
+  if (!ok) throw new Error("copy failed");
+}
+
+// ---- Overview: the timeline ----------------------------------------------------------------
+
+const HE_ROWS = [["visit", "Visits"], ["test", "Tests"], ["vaccination", "Vaccinations"], ["illness", "Illnesses"]];
+const HE_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+const HE_COLORS = { visit: "#6aa6e0", test: "#e5a95b", vaccination: "#72bf9c", illness: "#d9808a" };
+const heHead = (icon, title, tip, right = "") => `<div class="card-head"><h3 class="chart-title" data-tip="${esc(tip)}">${icon}<span>${title}</span></h3>${right ? `<span class="spacer"></span>${right}` : ""}</div>`;
+
+function heOverview(box, data, cat, params) {
+  box.innerHTML = `<div class="card he-card-wide">${heHead(heIcon("visit", 18), "Timeline", "Every entry on a time line. A wide timeline scrolls sideways.")}<div class="he-timeline" data-he-timeline></div></div>`;
+  const holder = box.querySelector("[data-he-timeline]");
+  if (!data.entries.length) { holder.innerHTML = hint("No entries yet. Use Add to enter a visit, a test, a vaccination or an illness."); return; }
+  box.insertAdjacentHTML("beforeend", `<div class="card" data-he-count>${heHead(heIcon("other", 18), "Entries per period", "How many visits, tests, vaccinations and illnesses fall into each day, week, month or year of the range.")}<div class="chart-row" style="--side-w:80px"><div class="chart-plot-box"></div><div class="chart-stats"></div></div></div>`);
+  box.insertAdjacentHTML("beforeend", `<div class="card night-tile he-tile wide he-teeth-card"><h3 class="tile-title" data-tip="The teeth today. Point at a tooth for its records and visits.">${heIcon("dentistry", 18)}<span>Teeth</span></h3><div data-he-teeth></div></div>`);
+  heTeethCard(box.querySelector(".he-teeth-card"), `dental?upto=${todayDay()}`, new Set());
+  const eligible = heEligible(data.entries, cat);
+  if (eligible.length) box.insertAdjacentHTML("beforeend", `<div class="card" data-he-res></div>`);
+  const draw = () => {
+    heTimeline(holder, data.entries, cat, params);
+    heCountChart(box.querySelector("[data-he-count]"), data.entries, params);
+    const rc = box.querySelector("[data-he-res]");
+    if (rc) heResultChart(rc, eligible);
+  };
+  draw();
+  if (window.heResize) window.removeEventListener("resize", window.heResize);
+  window.heResize = () => { if (holder.isConnected) draw(); };
+  window.addEventListener("resize", window.heResize);
+}
+
+// ---- Overview: entries per period ----------------------------------------------------------
+
+// Columns of days while they fit, then weeks, months, years (as Travels › Overview).
+function heColumns(lo, hi, max) {
+  let { step, list } = slBuckets(lo, hi, Math.min(max, 153));
+  if (step === 30 && list.length > max) {
+    step = 365;
+    list = [];
+    for (let y = +lo.slice(0, 4); y <= +hi.slice(0, 4); y++) list.push({ from: `${y}-01-01`, to: `${y}-12-31` });
+  }
+  return { step, list, unit: { 1: "day", 7: "week", 30: "month", 365: "year" }[step] };
+}
+
+function heCountChart(card, entries, params) {
+  const plot = card.querySelector(".chart-plot-box");
+  const { lo, hi } = heRange(entries, params);
+  const L = 40, R = 6, B = 34, T = 8, H = 220, W = Math.max(280, plot.clientWidth), pw = W - L - R, ph = H - T - B;
+  const page = heColumns(lo, hi, Math.max(8, Math.floor(pw / 4)));
+  const cols = page.list.map((b) => {
+    const inside = entries.filter((e) => e.date >= b.from && e.date <= b.to);
+    const n = {};
+    for (const e of inside) n[e.type] = (n[e.type] || 0) + 1;
+    const label = page.step === 1 ? wbDayLabel(b.from) : page.step === 7 ? `Week ${wbWeekNo(b.from)} ${b.from.slice(0, 4)}` : page.step === 30 ? `${WB_MONTHS[+b.from.slice(5, 7) - 1]} ${b.from.slice(0, 4)}` : b.from.slice(0, 4);
+    return { ...b, label, n, total: inside.length };
+  });
+  const top = Math.max(1, ...cols.map((c) => c.total)), step = Math.max(1, Math.ceil(niceStep(top / 5))), max = Math.ceil(top / step) * step;
+  const Y = (v) => T + ph - (v / max) * ph, cw = pw / cols.length, every = Math.max(1, Math.ceil((page.step === 1 ? 46 : 34) / cw));
+  let body = "", year = null;
+  for (let v = 0; v <= max; v += step) body += `<line class="wb-row-line" x1="${L}" x2="${L + pw}" y1="${Y(v)}" y2="${Y(v)}"/><text class="wb-tick" x="${L - 5}" y="${Y(v)}" text-anchor="end" dominant-baseline="central">${num(v)}</text>`;
+  cols.forEach((c, i) => {
+    const x = L + i * cw, mid = x + cw / 2, bw = Math.max(1.5, Math.min(44, cw * 0.8));
+    let sum = 0, bars = "";
+    for (const [type] of HE_ROWS) {
+      const v = c.n[type] || 0;
+      if (!v) continue;
+      bars += `<rect data-part="${type}" x="${(mid - bw / 2).toFixed(2)}" y="${Y(sum + v).toFixed(1)}" width="${bw.toFixed(2)}" height="${Math.max(0.5, Y(sum) - Y(sum + v) - 0.6).toFixed(1)}" rx="1.5" fill="${muteDark(HE_COLORS[type])}"/>`;
+      sum += v;
+    }
+    const tip = [c.label, ...HE_ROWS.filter(([t]) => c.n[t]).map(([t, l]) => `${l} ${num(c.n[t])}`)].join("\n");
+    body += `<g class="tr-col"><rect class="sl-hit" x="${x.toFixed(2)}" y="${T}" width="${cw.toFixed(2)}" height="${ph}"${c.total ? ` data-tip="${esc(tip)}"` : ""}/>${bars}</g>`;
+    if ((cols.length - 1 - i) % every === 0) {
+      const text = page.step === 30 ? WB_MONTHS[+c.from.slice(5, 7) - 1] : page.step === 7 ? `W${wbWeekNo(c.from)}` : page.step === 365 ? c.from.slice(0, 4) : slShort(c.from);
+      body += `<text class="wb-tick" x="${mid.toFixed(1)}" y="${T + ph + 13}" text-anchor="middle">${text}</text>`;
+      if (page.step > 1 && page.step < 365 && c.from.slice(0, 4) !== year) { year = c.from.slice(0, 4); body += `<text class="wb-tick" x="${mid.toFixed(1)}" y="${T + ph + 26}" text-anchor="middle">${year}</text>`; }
+    }
+  });
+  plot.innerHTML = `<svg class="wb-svg sl-svg tr-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${body}<rect class="wb-frame" x="${L}" y="${T}" width="${pw}" height="${ph}" pointer-events="none"/>
+    <text class="wb-xtitle" transform="translate(10 ${T + ph / 2}) rotate(-90)" text-anchor="middle">Entries</text></svg>`;
+  card.querySelector("h3 span").textContent = `Entries per ${page.unit}`;
+  const sums = {};
+  for (const e of entries) sums[e.type] = (sums[e.type] || 0) + 1;
+  card.querySelector(".chart-stats").innerHTML = [["Total", entries.length, "#8d99ae", "All entries in the range"], ...HE_ROWS.filter(([t]) => sums[t]).map(([t, l]) => [l, sums[t], HE_COLORS[t], `${l}: ${num(sums[t])}`])]
+    .map(([l, v, color, tip]) => `<div class="chart-stat" data-tip="${esc(tip)}"><span class="chart-stat-label">${l}</span><span class="chart-ribbon" style="--c:${color}">${num(v)}</span></div>`).join("");
+}
+
+// ---- Overview: one numeric parameter over time, with its ranges ----------------------------
+
+// Numeric parameters with at least two readings in the entries shown.
+function heEligible(entries, cat) {
+  const by = new Map();
+  for (const e of entries) {
+    for (const r of e.results || []) {
+      const v = r.value_canon ?? (r.unit_review ? null : r.value_num);
+      if (!r.code || v == null) continue;
+      const p = by.get(r.code) || { code: r.code, name: r.param_name || r.std_name || r.code, unit: cat.params.find((x) => x.code === r.code)?.unit || r.unit || "", points: [] };
+      p.points.push({ date: e.date, id: e.id, v, lo: r.ref_low_canon ?? null, hi: r.ref_high_canon ?? null });
+      by.set(r.code, p);
+    }
+  }
+  return [...by.values()].filter((p) => p.points.length > 1).map((p) => ({ ...p, points: p.points.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id)) })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// Bands around the printed range: inside it good; up to a quarter of its width outside slightly
+// off, up to three quarters clearly off, further away far off (docs/MANUAL.md).
+const HE_BANDS = [["Good", "var(--he-good)", 0.2], ["Slightly off", "var(--he-band1)", 0.26], ["Off", "var(--he-band2)", 0.26], ["Far off", "var(--he-band3)", 0.24]];
+
+function heBandEdges(lo, hi) {
+  const w = lo != null && hi != null ? hi - lo : Math.abs(lo ?? hi) * 0.5 || 1;
+  const edges = [];
+  if (hi != null) { let at = hi; [[0.25, 1], [0.75, 2]].forEach(([q, t]) => { edges.push([at, hi + q * w, t]); at = hi + q * w; }); edges.push([at, Infinity, 3]); }
+  if (lo != null) { let at = lo; [[0.25, 1], [0.75, 2]].forEach(([q, t]) => { edges.push([lo - q * w, at, t]); at = lo - q * w; }); edges.push([-Infinity, at, 3]); }
+  edges.push([lo ?? -Infinity, hi ?? Infinity, 0]);
+  return edges;
+}
+
+function heResultChart(card, eligible) {
+  const cur = eligible.find((p) => p.code === TAB.heParam) || [...eligible].sort((a, b) => b.points.length - a.points.length)[0];
+  const options = eligible.map((p) => [p.code, `${p.name} (${num(p.points.length)})`]);
+  card.innerHTML = `${heHead(heIcon("blood", 18), "Test results", "One numeric parameter over time. The shades show the printed range (green) and how far a result is outside it.",
+    badgeHtml("he-param", "Parameter", esc(cur.name), { right: true, panel: `<div class="opt-panel he-param-list">${pickList("he-param", options, cur.code)}</div>` }))}
+    <div class="chart-row" style="--side-w:112px"><div class="chart-plot-box"></div><div class="chart-stats"></div></div>`;
+  bindBadges(card);
+  card.querySelectorAll('[data-pick="he-param"]').forEach((b) => b.onclick = () => { TAB.heParam = b.dataset.value; heResultChart(card, eligible); });
+  const plot = card.querySelector(".chart-plot-box");
+  const pts = cur.points, vals = pts.map((p) => p.v);
+  const ref = [...pts].reverse().find((p) => p.lo != null || p.hi != null) || {};
+  const L = 52, R = 10, T = 8, B = 28, H = 260, W = Math.max(280, plot.clientWidth), pw = W - L - R, ph = H - T - B;
+  let vmin = Math.min(...vals, ref.lo ?? Infinity), vmax = Math.max(...vals, ref.hi ?? -Infinity);
+  const pad = (vmax - vmin || Math.abs(vmax) || 1) * 0.12;
+  vmin -= pad; vmax += pad;
+  const t0 = toDay(pts[0].date), t1 = toDay(pts[pts.length - 1].date), span = Math.max(1, t1 - t0), xp = Math.min(24, pw * 0.04);
+  const X = (d) => L + xp + ((toDay(d) - t0) / span) * (pw - 2 * xp), Y = (v) => T + ph - ((v - vmin) / (vmax - vmin)) * ph;
+  let body = "";
+  for (const [a, b, tier] of heBandEdges(ref.lo ?? null, ref.hi ?? null)) {
+    const top = Math.min(b, vmax), bottom = Math.max(a, vmin);
+    if (top <= bottom) continue;
+    body += `<rect x="${L}" width="${pw}" y="${Y(top).toFixed(1)}" height="${(Y(bottom) - Y(top)).toFixed(1)}" fill="${HE_BANDS[tier][1]}" opacity="${HE_BANDS[tier][2]}"/>`;
+  }
+  const step = niceStep((vmax - vmin) / Math.max(3, Math.round(ph / 22)));
+  for (let v = Math.ceil(vmin / step) * step; v <= vmax; v += step) body += `<line class="he-fine" x1="${L}" x2="${L + pw}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"/><text class="wb-tick" x="${L - 5}" y="${Y(v).toFixed(1)}" text-anchor="end" dominant-baseline="central">${heNum(+v.toFixed(6))}</text>`;
+  // x ticks: months, or years for a long span
+  const years = span / (365 * DAY);
+  const ticks = [];
+  if (years >= 3) for (let y = +pts[0].date.slice(0, 4) + 1; y <= +pts[pts.length - 1].date.slice(0, 4); y++) ticks.push([`${y}-01-01`, String(y)]);
+  else {
+    const every = Math.max(1, Math.ceil(46 / ((pw / Math.max(1, span / (30.4 * DAY))) || 1)));
+    let [y, m] = [+pts[0].date.slice(0, 4), +pts[0].date.slice(5, 7)], i = 0;
+    while (`${y}-${String(m).padStart(2, "0")}` <= pts[pts.length - 1].date.slice(0, 7)) {
+      const d = `${y}-${String(m).padStart(2, "0")}-01`;
+      if (d >= pts[0].date && i % every === 0) ticks.push([d, m === 1 || !ticks.length ? `${WB_MONTHS[m - 1]} ${y}` : WB_MONTHS[m - 1]]);
+      m += 1; i += 1;
+      if (m > 12) { m = 1; y += 1; }
+    }
+  }
+  for (const [d, label] of ticks) body += `<line class="he-fine" x1="${X(d).toFixed(1)}" x2="${X(d).toFixed(1)}" y1="${T}" y2="${T + ph}"/><text class="wb-tick" x="${X(d).toFixed(1)}" y="${T + ph + 15}" text-anchor="middle">${esc(label)}</text>`;
+  const path = pts.map((p, i) => `${i ? "L" : "M"}${X(p.date).toFixed(1)} ${Y(p.v).toFixed(1)}`).join("");
+  const color = "#5b8def";
+  body += `<path d="${path}" fill="none" stroke="${muteDark(color)}" stroke-width="2" stroke-linejoin="round" style="filter:drop-shadow(0 1px 2px ${color}55)"/>`;
+  for (const p of pts) {
+    const range = p.lo != null || p.hi != null ? `\nRange ${p.lo != null ? heNum(+p.lo.toFixed(4)) : "…"} – ${p.hi != null ? heNum(+p.hi.toFixed(4)) : "…"}` : "";
+    body += `<g class="he-pt" data-entry="${p.id}"><circle cx="${X(p.date).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="9" fill="transparent" data-tip="${esc(`${p.date}\n${heNum(+p.v.toFixed(4))} ${cur.unit}${range}`)}"/><circle class="he-dot" cx="${X(p.date).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="3.6" fill="${muteDark(color)}"/></g>`;
+  }
+  plot.innerHTML = `<svg class="wb-svg sl-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${body}<rect class="wb-frame" x="${L}" y="${T}" width="${pw}" height="${ph}" pointer-events="none"/>
+    <text class="wb-xtitle" transform="translate(10 ${T + ph / 2}) rotate(-90)" text-anchor="middle">${esc(cur.name)}${cur.unit ? ` (${esc(cur.unit)})` : ""}</text></svg>`;
+  plot.querySelectorAll("[data-entry]").forEach((g) => g.onclick = () => { location.hash = `#/health/entry/${g.dataset.entry}`; });
+  const last = pts[pts.length - 1], f = (v) => `${heNum(+v.toFixed(4))}${cur.unit ? ` ${cur.unit}` : ""}`;
+  const stats = [["Last", f(last.v), `${last.date}`], ["Min", f(Math.min(...vals)), "Lowest reading"], ["Max", f(Math.max(...vals)), "Highest reading"], ["Readings", num(pts.length), "Number of readings"]];
+  card.querySelector(".chart-stats").innerHTML = stats.map(([l, v, tip]) => `<div class="chart-stat" data-tip="${esc(tip)}"><span class="chart-stat-label">${l}</span><span class="chart-ribbon" style="--c:${color}">${v}</span></div>`).join("");
+}
+
+function heRange(entries, params) {
+  const today = todayDay();
+  const dates = entries.flatMap((e) => [e.date, e.end_date || e.date]);
+  let lo = dates.reduce((a, b) => (a < b ? a : b));
+  let hi = dates.reduce((a, b) => (a > b ? a : b));
+  if (hi < today && entries.some((e) => e.planned)) hi = today;
+  const ys = yearList(params);
+  if (params.from) lo = params.from;
+  else if (params.last && lastSince(params.last)) lo = lastSince(params.last);
+  else if (ys.length) lo = `${ys[0]}-01-01`;
+  if (params.to) hi = params.to;
+  else if (params.last) hi = hi > today ? hi : today;
+  else if (ys.length) hi = `${ys[ys.length - 1]}-12-31`;
+  if (hi <= lo) hi = fromDay(toDay(lo) + 30 * DAY);
+  return { lo, hi, today };
+}
+
+function heTimelineAt(entries, cat, lo, hi, today, W) {
+  const left = 16, right = 18, top = 8, S = 26, GAP = 4;
+  const span = toDay(hi) - toDay(lo);
+  const x = (d) => left + ((toDay(d) - toDay(lo)) / span) * (W - left - right);
+  // lanes: items of one row that would touch go one under another
+  const rows = HE_ROWS.map(([type, label]) => {
+    const items = entries.filter((e) => e.type === type).map((e) => {
+      const a = x(e.date < lo ? lo : e.date);
+      const span = type === "illness" && e.end_date; // an illness with an end is a bar, without one a point
+      const b = span ? Math.max(a + 8, x(e.end_date > hi ? hi : e.end_date)) : a + S / 2;
+      return { e, a: span ? a : a - S / 2, b };
+    }).sort((p, q) => p.a - q.a);
+    const lanes = [];
+    for (const it of items) {
+      let lane = lanes.findIndex((end) => end + GAP <= it.a);
+      if (lane < 0) lane = lanes.push(0) - 1;
+      lanes[lane] = it.b;
+      it.lane = Math.min(lane, 3);
+    }
+    const n = Math.max(1, Math.min(4, lanes.length));
+    return { type, label, items, n, h: n * (type === "illness" && items.every((it) => it.e.end_date) ? 22 : S + 4) + 10 };
+  }).filter((r) => r.items.length);
+  let y = top;
+  const body = [], labels = [];
+  const ticks = [];
+  const years = +hi.slice(0, 4) - +lo.slice(0, 4);
+  if (years >= 3) for (let yr = +lo.slice(0, 4) + 1; yr <= +hi.slice(0, 4); yr++) ticks.push([`${yr}-01-01`, String(yr)]);
+  else {
+    const step = span > 400 * DAY ? 3 : 1;
+    for (let [yr, m] = [+lo.slice(0, 4), +lo.slice(5, 7)]; `${yr}-${String(m).padStart(2, "0")}` <= hi.slice(0, 7); m += 1) {
+      if (m > 12) { yr += 1; m = 1; }
+      const d = `${yr}-${String(m).padStart(2, "0")}-01`;
+      if (d >= lo && d <= hi && (m - 1) % step === 0) ticks.push([d, m === 1 || ticks.length === 0 ? `${HE_MONTHS[m - 1]} ${yr}` : HE_MONTHS[m - 1]]);
+    }
+  }
+  rows.forEach((r, i) => {
+    if (i) { body.push(`<line class="he-sep" x1="0" x2="${W}" y1="${y - 1}" y2="${y - 1}"/>`); labels.push(`<line class="he-sep" x1="0" x2="100" y1="${y - 1}" y2="${y - 1}"/>`); }
+    labels.push(`<text class="he-rowlabel" x="0" y="${y + 18}">${esc(r.label)}</text>`);
+    for (const { e, a, lane } of r.items) {
+      const tip = `<b>${esc(e.title)}</b><br>${esc(heWhen(e))}${e.planned ? " · planned" : ""}`;
+      if (r.type === "illness" && e.end_date) {
+        const b = Math.max(a + 8, x(e.end_date > hi ? hi : e.end_date));
+        const cy = y + 6 + lane * 22;
+        body.push(`<g class="he-item he-bar ${e.end_date ? "" : "open"}" data-entry="${e.id}" data-tip-html="${esc(tip)}"><rect x="${a}" y="${cy}" width="${b - a}" height="16" rx="8"/>${b - a > 60 ? `<text x="${a + 8}" y="${cy + 12}">${esc(e.title.slice(0, Math.floor((b - a) / 7)))}</text>` : ""}</g>`);
+      } else {
+        const cx = a + S / 2, cy = y + 5 + lane * (S + 4) + S / 2;
+        body.push(`<g class="he-item ${e.planned ? "planned" : ""}" data-entry="${e.id}" data-tip-html="${esc(tip)}"><circle cx="${cx}" cy="${cy}" r="${S / 2}"/><svg x="${cx - 8}" y="${cy - 8}" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="none">${HE_ICON[heIconOf(e)]}</svg>${e.files.length ? `<svg class="he-clip" x="${cx + 5}" y="${cy - 15}" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="none">${HE_ICON.clip}</svg>` : ""}</g>`);
+      }
+    }
+    y += r.h;
+  });
+  const axisY = y + 4, H = axisY + 22;
+  const grid = ticks.map(([d, l]) => `<line class="he-grid" x1="${x(d)}" x2="${x(d)}" y1="${top}" y2="${axisY}"/><text class="he-tick" x="${x(d)}" y="${axisY + 15}" text-anchor="middle">${esc(l)}</text>`).join("");
+  const now = today >= lo && today <= hi ? `<line class="he-today" x1="${x(today)}" x2="${x(today)}" y1="${top}" y2="${axisY}"/>` : "";
+  const lanes = Math.max(0, ...rows.map((r) => r.n));
+  return { lanes, H, svg: `<svg class="he-svg-chart" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${grid}${now}${body.join("")}</svg>`, labels: `<svg class="he-svg-chart" width="100" height="${H}" viewBox="0 0 100 ${H}">${labels.join("")}</svg>` };
+}
+
+
+// The timeline is as wide as the screen; when the entries of a row would crowd one another it
+// grows (up to 12 times) and is scrolled sideways, with the row names kept on the left.
+function heTimeline(holder, entries, cat, params) {
+  let { lo, hi, today } = heRange(entries, params);
+  if (hi <= lo) hi = fromDay(toDay(lo) + 30 * DAY);
+  const view = Math.max(260, (holder.clientWidth || 800) - 108);
+  let k = 1, t = heTimelineAt(entries, cat, lo, hi, today, view);
+  while (t.lanes > 2 && k < 12) { k *= 1.5; t = heTimelineAt(entries, cat, lo, hi, today, Math.round(view * k)); }
+  holder.innerHTML = `<div class="he-tl"><div class="he-tl-labels">${t.labels}</div><div class="he-tl-scroll">${t.svg}</div></div>`;
+  const sc = holder.querySelector(".he-tl-scroll");
+  sc.scrollLeft = sc.scrollWidth;
+  holder.querySelectorAll("[data-entry]").forEach((g) => g.onclick = () => { location.hash = `#/health/entry/${g.dataset.entry}`; });
+}
+
+// ---- List: the same table as Activities › List ---------------------------------------------
+
+const heKindName = (e, cat) => (e.type === "test" ? heCatName(cat, "kinds", e.kind) || "Test" : e.type === "illness" ? "Illness" : HE_TYPE_NAME[e.type]);
+const heCut = (t, n = 70) => (t && t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t || "");
+const heSummary = (e) => {
+  if (e.summary) return e.summary;
+  if (e.type === "illness") return heCut(e.title);
+  if (e.type === "vaccination") return [e.vaccine, e.disease && `against ${e.disease}`].filter(Boolean).join(" ");
+  if (e.type === "test") return e.results.length ? `${num(e.results.length)} ${e.results.length === 1 ? "result" : "results"}` : heCut(e.findings || e.exam_findings || "");
+  return heCut(e.reason || e.findings || "");
+};
+const HE_SORT = {
+  date: (e) => e.date, type: (e, cat) => heKindName(e, cat), area: (e, cat) => heCatName(cat, "areas", e.area),
+  doctor: (e) => e.doctor || "", place: (e) => e.place || "", files: (e) => e.files.length,
+};
+
+function heList(box, data, cat, params) {
+  const sort = HE_SORT[params.sort] ? params.sort : "date", dir = params.dir === "asc" ? "asc" : "desc";
+  const rows = [...data.entries].sort((a, b) => {
+    const x = HE_SORT[sort](a, cat), y = HE_SORT[sort](b, cat);
+    return (x < y ? -1 : x > y ? 1 : b.id - a.id) * (dir === "asc" ? 1 : -1);
+  });
+  const dim = (t) => (t ? esc(t) : `<span class="hint">–</span>`);
+  const columns = [
+    { key: "date", label: "Date", icon: "date", sort: true, render: (e) => `${esc(e.date)}${e.planned ? ` <span class="hint">planned</span>` : ""}${e.type === "illness" && !e.end_date ? ` <span class="hint">ongoing</span>` : ""}` },
+    { key: "type", label: "Type", icon: "type", sort: true, render: (e) => heName(heIconOf(e), heKindName(e, cat)) + (e.review ? ` <span class="seg-badge">to review</span>` : "") },
+    { key: "area", label: "Area", sort: true, render: (e) => dim(heCatName(cat, "areas", e.area)) },
+    { key: "doctor", label: "Doctor", sort: true, render: (e) => dim(e.doctor) },
+    { key: "summary", label: "Summary", render: (e) => dim(heSummary(e)) },
+    { key: "files", label: "Files", sort: true, num: true, render: (e) => (e.files.length ? `<span class="he-clipn">${heIcon("clip", 14)}${num(e.files.length)}</span>` : `<span class="hint">–</span>`) },
+    { key: "actions", label: "", cls: "actions", render: (e) => `<button class="icon delete" data-he-del="${e.id}" title="Delete entry" aria-label="Delete entry">${ICON.trash}</button>` },
+  ];
+  const body = data.entries.length ? tableHtml(columns, rows, { ...params, sort, dir }, rows.length) : hint("No entries for these filters. Use Add to enter a visit, a test, a vaccination or an illness.");
+  box.innerHTML = `<div class="card he-list">${body}</div>`;
+  bindTable("#/health/list", { ...params, sort, dir });
+  const open = (id) => { location.hash = `#/health/entry/${id}`; };
+  box.querySelectorAll("tbody tr").forEach((tr, i) => tr.onclick = (ev) => {
+    if (ev.target.closest("[data-he-del]")) return;
+    ev.preventDefault();
+    open(rows[i].id);
+  });
+  box.querySelectorAll("[data-he-del]").forEach((b) => b.onclick = async (ev) => {
+    ev.stopPropagation();
+    const e = rows.find((x) => x.id === +b.dataset.heDel);
+    if (!(await heConfirm(`Delete this ${heKindName(e, cat).toLowerCase()} from ${e.date}?${e.files.length ? " Its files go too." : ""}`, "Delete"))) return;
+    await heApi(`entries/${e.id}`, { method: "DELETE" });
+    route();
+  });
+  if (params.entry) location.replace(`#/health/entry/${params.entry}`);
+}
+
+// ---- one entry: its own window -----------------------------------------------------------------
+
+function heResultsHtml(e) {
+  if (!e.results.length) return "";
+  const rows = e.results.map((r) => {
+    const value = r.value_num != null ? `${heNum(r.value_num)}${r.unit ? " " + esc(r.unit) : ""}` : esc(r.value_text ?? "");
+    const canon = r.value_canon != null && r.unit && r.canon_unit && r.unit !== r.canon_unit ? ` <span class="hint" data-tip="In the parameter's own unit">≈ ${heNum(r.value_canon)} ${esc(r.canon_unit)}</span>` : "";
+    const range = r.ref_text || (r.ref_low != null && r.ref_high != null ? `${heNum(r.ref_low)}–${heNum(r.ref_high)}` : r.ref_high != null ? `≤ ${heNum(r.ref_high)}` : r.ref_low != null ? `≥ ${heNum(r.ref_low)}` : "");
+    const flag = r.flag === "high" ? `<span class="he-flag high" data-tip="Above the printed range">↑</span> ` : r.flag === "low" ? `<span class="he-flag low" data-tip="Below the printed range">↓</span> ` : "";
+    const open = r.code ? "" : ` <span class="seg-badge" data-tip="Not matched to a parameter yet">to review</span>`;
+    const unitNote = r.unit_review ? ` <span class="seg-badge" data-tip="No conversion known for this unit">unit?</span>` : "";
+    return `<tr><td>${esc(r.param_name || r.std_name || r.raw_name || r.code || "?")}${open}</td><td class="num">${flag}<b>${value}</b>${canon}${unitNote}</td><td class="num">${esc(range) || `<span class="hint">–</span>`}</td></tr>`;
+  }).join("");
+  return `<table class="data he-res"><thead><tr><th>Parameter</th><th class="num">Result</th><th class="num">Range</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function heFilesHtml(e) {
+  if (!e.files.length) return "";
+  const url = (f) => `api/health/files/${f.id}?${hePerson()}`;
+  return `<div class="he-files">${e.files.map((f) => (f.mime.startsWith("image/") && f.ext !== "heic"
+    ? `<button class="he-thumb" data-he-view="${f.id}" title="${esc(f.name)}"><img src="${url(f)}" alt="${esc(f.name)}" loading="lazy"></button>`
+    : `<a class="he-pdf" href="${url(f)}" target="_blank" rel="noopener" title="${esc(f.name)}">${heIcon("other", 18)}<span>${esc(f.name)}</span></a>`)).join("")}</div>`;
+}
+
+const heText = (t) => (t ? `<div class="he-text">${esc(t)}</div>` : "");
+
+// ---- one entry: a page with cards, like an activity ------------------------------------------
+
+const heKv = (rows) => {
+  const list = rows.filter(([, v]) => v);
+  return list.length ? `<dl class="he-kv">${list.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>` : "";
+};
+const heCard = (cls, title, tip, icon, body) => `<div class="card night-tile he-tile ${cls}"><h3 class="tile-title" data-tip="${esc(tip)}">${icon}<span>${title}</span></h3>${body}</div>`;
+
+function heEntryCards(e, cat, hist = {}) {
+  const exam = e.modality ? [e.modality, e.region, e.side && (e.side === "both" ? "both sides" : e.side === "L" ? "left" : "right")].filter(Boolean).join(" · ") : "";
+  const dv = e.doctor_visits;
+  const nthOf = (v) => (v?.n ? (v.total > 1 ? `${trOrdinal(v.n)} of ${num(v.total)} visits · first on ${esc(v.first)}` : "1 visit") : "");
+  const nth = nthOf(dv);
+  const who = e.doctor || e.place
+    ? `${e.doctor ? `<div class="he-who"><b>${esc(e.doctor)}</b>${nth ? `<small>${nth}</small>` : ""}</div>` : ""}
+      ${e.place ? `<div class="he-where"><b>${esc(e.place)}</b>${e.place_address ? `<small>${esc(e.place_address)}</small>` : ""}${nthOf(e.place_visits) ? `<small>${nthOf(e.place_visits)}</small>` : ""}</div>` : ""}`
+    : hint("No doctor or place recorded.");
+  const vacc = e.type === "vaccination" ? [["Vaccine", esc(e.vaccine || "")], ["Against", esc(e.disease || "")], ["Dose", e.dose ? num(e.dose) : ""], ["Batch", esc(e.batch || "")]] : [];
+  const cards = [];
+  const typeName = e.type === "visit" ? heCatName(cat, "areas", e.area) || "Doctor visit" : heKindName(e, cat);
+  const day = (iso) => (iso ? String(iso).slice(0, 10) : "");
+  const dateLabel = e.type === "test" ? "Results date" : e.type === "visit" ? "Visit date" : e.type === "illness" ? "Illness dates" : "Date";
+  const added = day(e.created_at), revised = day(e.updated_at);
+  const extra = [
+    e.type === "illness" ? ["Symptoms", esc(e.title)] : ["", ""],
+    ...vacc, ["Exam", esc(exam)],
+    ["Status", e.review ? `<span class="seg-badge">to review</span>` : ""],
+  ];
+  cards.push(`<div class="card night-tile he-tile he-type"><h3 class="tile-title">${heIcon(heIconOf(e), 18)}<span class="he-type-name">${esc(typeName)}</span></h3>${heKv([
+    [dateLabel, esc(heWhen(e)) + (e.planned ? ` <span class="seg-badge">planned</span>` : "")],
+    ["Added date", esc(added)],
+    ["Last revision", revised && revised !== added ? esc(revised) : "none"],
+    ...extra,
+  ])}</div>`);
+  cards.push(heCard("who", "Doctor and place", "Who did it and where.", heIcon("visit", 18), who));
+  cards.push(heCard("files", `Attachments${e.files.length ? ` (${num(e.files.length)})` : ""}`, "Scans, photos and documents of this entry. Drop files here to add them.", heIcon("clip", 18),
+    `${heFilesHtml(e)}<div class="he-drop-hint" data-he-zone>${e.files.length ? "Drop more files here" : "Drop files here"}</div>`));
+  const text = [];
+  if (e.reason) text.push(heCard("text", "Reason", "Why it was done.", heIcon("visit", 18), heText(e.reason)));
+  if (e.findings) text.push(heCard("text", "Findings", "What was found.", heIcon("imaging", 18), heText(e.findings)));
+  if (e.recommendations) text.push(heCard("text", "Recommendations", "What the doctor advises. Referrals are the last lines.", heIcon("other", 18), heText(e.recommendations)));
+  cards.push(...text);
+  if (e.notes) cards.push(heCard("text", "Notes", "Your own notes.", heIcon("other", 18), heText(e.notes)));
+  if (e.results.length) cards.push(heCard("wide", `Results (${num(e.results.length)})`, "Every measured value with the range printed on the document.", heIcon("blood", 18), heResultsHtml(e)));
+  if (e.dental.length || e.area === "dentistry") cards.push(`<div class="card night-tile he-tile wide he-teeth-card"><h3 class="tile-title" data-tip="The teeth as of this visit. Point at a tooth for its records and visits; the teeth treated at this visit have a frame.">${heIcon("dentistry", 18)}<span>Teeth</span></h3><div data-he-teeth></div></div>`);
+  const tiles = heHistoryTiles(e, hist);
+  if (tiles) cards.push(tiles);
+  if (e.dental.length) {
+    const rows = e.dental.map((d) => `<tr data-he-row data-tooth="${d.tooth}" data-surf="${esc(d.surfaces)}"><td class="num"><b>${d.tooth}</b></td><td>${esc(d.surfaces)}</td><td data-tip="${esc(d.code_description || "")}">${esc(d.code_name)}</td><td>${esc(d.material || "")}</td></tr>`).join("");
+    cards.push(heCard("wide", "Dental records", "The teeth treated or marked at this visit.", heIcon("dentistry", 18), `<table class="data he-res"><thead><tr><th class="num">Tooth</th><th>Surfaces</th><th>State</th><th>Material</th></tr></thead><tbody>${rows}</tbody></table>`));
+  }
+  const review = heEntryReview(e, cat);
+  const links = [
+    e.episode_id ? `<div>Episode: <a href="#/health/entry/${e.episode_id}">${esc(e.episode_title)}</a></div>` : "",
+    ...e.pinned.map((p) => `<div>Linked: <a href="#/health/entry/${p.id}">${esc(p.title)}</a> <span class="hint">${esc(p.date)}</span></div>`),
+  ].join("");
+  if (links) cards.push(heCard("text", "Related", "The illness this belongs to, or what belongs to this illness.", heIcon("illness", 18), links));
+  const head = 3 + text.length;
+  return review ? cards.slice(0, head).join("") + review + cards.slice(head).join("") : cards.join("");
+}
+
+// ---- Dental chart ---------------------------------------------------------------------------
+// Six zones per tooth: the five surfaces of the crown seen from above (M mesial, D distal, B
+// buccal, L lingual / palatal, O occlusal — incisal on the front teeth) and the root. FDI
+// numbers; the right side of the patient on the left of the screen; mesial is towards the middle.
+
+const HE_TOOTH_COLORS = { red: "#e0646c", green: "#5fb37c", beige: "#e6d3a8", "yellow-green": "#b9cf52", "grey-blue": "#8f9bb3", "pink-violet": "#b673b8", yellow: "#f0d460", orange: "#ee9f5e", blue: "#4c7fd6", brown: "#a67c52", magenta: "#d4549a", mint: "#7fd6c2", grey: "#a8aeb8", pink: "#f0a0b8", teal: "#4db6ac", rust: "#c77d4f", sand: "#d9c9a3" };
+// restorations get a colour of their own, so a crown is not mistaken for a plain grey tooth
+const HE_CODE_COLORS = { crown: "#d9b34a", temp_crown: "#f0a0b8", bridge_pontic: "#8fa3b8", denture: "#f0b3b3", veneer: "#9fd0e6", implant: "var(--he-steel-light)" };
+const heToothColor = (c, code) => HE_CODE_COLORS[code] || HE_TOOTH_COLORS[c] || "#a8aeb8";
+const HE_UPPER = [18, 17, 16, 15, 14, 13, 12, 11, 21, 22, 23, 24, 25, 26, 27, 28];
+const HE_LOWER = [48, 47, 46, 45, 44, 43, 42, 41, 31, 32, 33, 34, 35, 36, 37, 38];
+const HE_TOOTH_NAMES = ["central incisor", "lateral incisor", "canine", "first premolar", "second premolar", "first molar", "second molar", "third molar"];
+const HE_QUADRANT = ["", "Upper right", "Upper left", "Lower left", "Lower right"];
+
+// crown outlines (0..1, mesial side at the right; mirrored on the other half)
+const HE_CROWNS = {
+  incisor: [[0.04, 0.52], [0.16, 0.2], [0.5, 0.06], [0.84, 0.2], [0.97, 0.52], [0.84, 0.86], [0.5, 0.96], [0.16, 0.84]],
+  canine: [[0.08, 0.55], [0.28, 0.22], [0.5, 0.0], [0.72, 0.22], [0.93, 0.55], [0.72, 0.92], [0.28, 0.92]],
+  premolar: [[0.03, 0.5], [0.1, 0.2], [0.3, 0.07], [0.5, 0.16], [0.7, 0.07], [0.9, 0.2], [0.97, 0.5], [0.9, 0.8], [0.7, 0.93], [0.5, 0.84], [0.3, 0.93], [0.1, 0.8]],
+  upperMolar: [[0.03, 0.32], [0.2, 0.06], [0.55, 0.03], [0.9, 0.1], [0.98, 0.5], [0.88, 0.9], [0.55, 0.97], [0.14, 0.9], [0.02, 0.62]],
+  lowerMolar: [[0.03, 0.3], [0.14, 0.1], [0.36, 0.05], [0.52, 0.13], [0.72, 0.05], [0.9, 0.1], [0.98, 0.34], [0.98, 0.66], [0.9, 0.9], [0.7, 0.95], [0.52, 0.88], [0.34, 0.95], [0.13, 0.9], [0.03, 0.68]],
+};
+// the width of the crown (share of a cell) and its depth (share of the tallest crown)
+const HE_SIZE = { incisorU1: [0.86, 0.5], incisorU2: [0.7, 0.5], incisorL: [0.56, 0.5], canine: [0.74, 0.8], premolar: [0.78, 0.86], molar: [0.98, 1] };
+// Roots: one outline per kind of tooth, drawn by hand as points (u across the crown, -0.5..0.5,
+// distal on the left; v along the root, 0 at the crown, 1 at the tip), smoothed in the browser.
+// [length as a share of the root room, outline, canals]
+const HE_ROOTS = {
+  incisorU1: [0.9, [[-0.26, 0], [-0.25, 0.2], [-0.22, 0.45], [-0.17, 0.7], [-0.1, 0.9], [-0.05, 1], [0, 1.03], [0.05, 1], [0.1, 0.88], [0.16, 0.66], [0.21, 0.42], [0.24, 0.2], [0.26, 0]], [[[0, 0.02], [-0.01, 0.95]]]],
+  incisorU2: [0.86, [[-0.22, 0], [-0.21, 0.25], [-0.2, 0.5], [-0.2, 0.72], [-0.22, 0.9], [-0.2, 1], [-0.15, 1.03], [-0.1, 0.95], [-0.04, 0.78], [0.05, 0.55], [0.14, 0.3], [0.22, 0]], [[[0, 0.02], [-0.15, 0.95]]]],
+  incisorL1: [0.84, [[-0.2, 0], [-0.17, 0.3], [-0.13, 0.6], [-0.08, 0.85], [-0.02, 1.02], [0.04, 0.95], [0.09, 0.75], [0.14, 0.5], [0.18, 0.25], [0.2, 0]], [[[0, 0.02], [0, 0.95]]]],
+  incisorL2: [0.88, [[-0.21, 0], [-0.19, 0.3], [-0.16, 0.58], [-0.12, 0.82], [-0.08, 0.98], [-0.01, 1.03], [0.05, 0.9], [0.1, 0.68], [0.15, 0.42], [0.2, 0.2], [0.21, 0]], [[[0, 0.02], [-0.04, 0.95]]]],
+  canine: [1, [[-0.3, 0], [-0.28, 0.25], [-0.22, 0.5], [-0.15, 0.72], [-0.08, 0.9], [-0.03, 1.02], [0.02, 1.05], [0.07, 0.95], [0.13, 0.78], [0.2, 0.55], [0.26, 0.3], [0.3, 0]], [[[0, 0.02], [0.01, 0.97]]]],
+  premolarU1: [0.9, [[-0.3, 0], [-0.3, 0.3], [-0.32, 0.55], [-0.3, 0.8], [-0.25, 0.97], [-0.2, 0.9], [-0.14, 0.68], [-0.04, 0.52], [0.06, 0.62], [0.15, 0.82], [0.2, 0.97], [0.26, 0.9], [0.3, 0.65], [0.3, 0.3], [0.3, 0]], [[[-0.17, 0.02], [-0.24, 0.9]], [[0.17, 0.02], [0.22, 0.9]]]],
+  premolarU2: [0.92, [[-0.3, 0], [-0.29, 0.3], [-0.25, 0.6], [-0.18, 0.85], [-0.08, 1], [0, 1.03], [0.08, 0.98], [0.16, 0.82], [0.24, 0.58], [0.29, 0.3], [0.3, 0]], [[[0, 0.02], [0, 0.95]]]],
+  premolarL: [0.94, [[-0.26, 0], [-0.24, 0.3], [-0.18, 0.6], [-0.1, 0.85], [-0.03, 1.02], [0.04, 0.98], [0.1, 0.82], [0.17, 0.58], [0.23, 0.3], [0.26, 0]], [[[0, 0.02], [0.01, 0.95]]]],
+  molarU: [0.9, [[-0.42, 0], [-0.43, 0.25], [-0.47, 0.5], [-0.48, 0.72], [-0.43, 0.84], [-0.36, 0.76], [-0.31, 0.58], [-0.24, 0.44], [-0.17, 0.55], [-0.12, 0.78], [-0.06, 0.96], [0.02, 1.04], [0.09, 0.96], [0.14, 0.76], [0.19, 0.55], [0.24, 0.44], [0.31, 0.58], [0.36, 0.76], [0.43, 0.84], [0.48, 0.72], [0.47, 0.5], [0.43, 0.25], [0.42, 0]], [[[-0.36, 0.02], [-0.42, 0.78]], [[0.02, 0.02], [0.02, 0.97]], [[0.36, 0.02], [0.42, 0.78]]]],
+  molarL: [0.94, [[-0.44, 0], [-0.45, 0.2], [-0.47, 0.42], [-0.47, 0.65], [-0.44, 0.85], [-0.37, 0.98], [-0.3, 0.92], [-0.25, 0.75], [-0.2, 0.55], [-0.1, 0.4], [-0.02, 0.36], [0.06, 0.38], [0.14, 0.45], [0.22, 0.6], [0.28, 0.8], [0.33, 0.97], [0.4, 1.02], [0.45, 0.9], [0.47, 0.68], [0.47, 0.42], [0.45, 0.2], [0.44, 0]], [[[-0.27, 0.02], [-0.36, 0.9]], [[0.27, 0.02], [0.38, 0.92]]]],
+};
+
+function heSmooth(pts, k = 6) {
+  const n = pts.length, f = (v) => v.toFixed(1);
+  let d = `M${f(pts[0][0])} ${f(pts[0][1])}`;
+  for (let i = 0; i < n; i++) {
+    const [p0, p1, p2, p3] = [pts[(i - 1 + n) % n], pts[i], pts[(i + 1) % n], pts[(i + 2) % n]];
+    d += `C${f(p1[0] + (p2[0] - p0[0]) / k)} ${f(p1[1] + (p2[1] - p0[1]) / k)} ${f(p2[0] - (p3[0] - p1[0]) / k)} ${f(p2[1] - (p3[1] - p1[1]) / k)} ${f(p2[0])} ${f(p2[1])}`;
+  }
+  return d + "Z";
+}
+
+const heToothName = (t) => `${HE_QUADRANT[Math.floor(t / 10)]} ${HE_TOOTH_NAMES[(t % 10) - 1]}`;
+
+function heToothTip(t, st) {
+  const lines = [`<b>${t}</b> · ${esc(heToothName(t))}`];
+  const now = new Map();
+  for (const [sf, m] of Object.entries(st.surfaces)) now.set(m.name, [...(now.get(m.name) || []), sf]);
+  const items = [...now.entries()].map(([name, sfs]) => `${esc(name)} ${sfs.join("")}`).concat(Object.values(st.marks).map((m) => esc(m.name)));
+  lines.push(items.length ? `<span class="he-tip-sub">Now:</span> ${items.join(", ")}` : "<span class=\"he-tip-sub\">No records</span>");
+  if (st.history?.length) lines.push(`<span class="he-tip-sub">Visits:</span>`, ...st.history.map((h) => `${esc(h.date)} · ${esc(h.name)}${h.surfaces ? ` ${esc(h.surfaces)}` : ""}${h.material ? ` (${esc(h.material)})` : ""}`));
+  return lines.join("<br>");
+}
+
+function heTeethChart(state, mine, W) {
+  const pad = 8, gap = 18, cw = Math.min(80, Math.max(18, (W * 0.75 - 2 * pad - gap) / 16)), chMax = Math.min(72, cw * 0.95), rh = Math.min(84, cw * 1.2);
+  const width = 16 * cw + gap + 2 * pad;
+  const yUp = pad + rh, yNum1 = yUp + chMax + 26, yNum2 = yNum1 + 24, yLow = yNum2 + 18;
+  const H = yLow + chMax + rh + pad;
+  let out = "";
+  const draw = (list, upper) => list.forEach((t, i) => {
+    const pos = t % 10, half = i < 8; // the left half of the screen: quadrants 1 and 4, mesial on the right
+    const kind = pos <= 2 ? "incisor" : pos === 3 ? "canine" : pos <= 5 ? "premolar" : "molar";
+    const [wf, hf] = HE_SIZE[kind === "incisor" ? (upper ? (pos === 1 ? "incisorU1" : "incisorU2") : "incisorL") : kind];
+    const outline = HE_CROWNS[kind === "molar" ? (upper ? "upperMolar" : "lowerMolar") : kind];
+    const st = state[t] || { surfaces: {}, marks: {}, history: [] }, marks = st.marks;
+    const cx = pad + i * cw + (i >= 8 ? gap : 0) + cw / 2, bw = cw * 0.94 * wf, bh = chMax * hf;
+    const yMid = (upper ? yUp : yLow) + chMax / 2, bx = cx - bw / 2, by = yMid - bh / 2;
+    const P = (pts, sc = 1) => pts.map(([u, v]) => [cx + ((half ? u : 1 - u) - 0.5) * bw * sc, yMid + (v - 0.5) * bh * sc]);
+    const crown = heSmooth(P(outline)), inner = heSmooth(P(outline, 0.46));
+    const code = (c) => marks[c];
+    const restoration = ["crown", "temp_crown", "bridge_pontic", "denture", "veneer"].map(code).find(Boolean);
+    const hit = `<rect x="${cx - cw / 2}" y="${upper ? yMid - bh / 2 - rh : yMid - bh / 2}" width="${cw}" height="${bh + rh}" fill="transparent"/>`;
+    let g = `<g class="he-tooth" data-tooth="${t}" data-tip-html="${esc(heToothTip(t, st))}">`;
+    if (mine.has(t)) g += `<rect class="he-tooth-ring" x="${cx - cw / 2 + 1}" y="${(upper ? yMid - bh / 2 - rh : yMid - bh / 2) - 3}" width="${cw - 2}" height="${bh + rh + 6}" rx="8"/>`;
+    g += hit;
+    if (code("missing")) { out += g + `<path d="${crown}" fill="none" stroke="#b8bdc7" stroke-dasharray="3 3"/></g>`; return; }
+    // root: one zone, coloured by what was done to it
+    const rootKey = kind === "molar" ? (upper ? "molarU" : "molarL") : kind === "canine" ? "canine" : kind === "premolar" ? (upper ? (pos === 4 ? "premolarU1" : "premolarU2") : "premolarL") : upper ? (pos === 1 ? "incisorU1" : "incisorU2") : pos === 1 ? "incisorL1" : "incisorL2";
+    const baseY = upper ? by + bh * 0.1 : by + bh * 0.9, dir = upper ? -1 : 1;
+    const rootColor = code("implant") ? heToothColor(null, "implant") : code("root_canal") ? heToothColor("yellow-green") : code("needs_endo") ? heToothColor("beige") : code("resected") ? heToothColor("grey-blue") : null;
+    // every tooth is a little different: the length and the bend of the tip vary with its number
+    const rnd = (k) => { const v = Math.sin(t * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); };
+    const [lenShare, outline2, canals] = HE_ROOTS[rootKey], lenPx = rh * lenShare * (0.88 + rnd(1) * 0.11), tipShift = (rnd(2) - 0.5) * 0.1;
+    const RP = ([u, v]) => [cx + (half ? u : -u) * bw * 0.84 + (half ? 1 : -1) * Math.max(0, v - 0.6) * tipShift * bw, baseY + dir * v * lenPx];
+    const rootPath = heSmooth(outline2.map(RP), 6);
+    const tipPt = RP(outline2.reduce((m, p) => (p[1] > m[1] ? p : m)));
+    const roots = [{ path: rootPath, tip: tipPt, canal: canals.map((c) => `M${c.map(RP).map((p) => p.map((n) => n.toFixed(1)).join(" ")).join("L")}`).join("") }];
+    const rootFillStyle = rootColor ? `fill:${rootColor};fill-opacity:.92` : "fill:var(--surface)";
+    if (code("implant")) {
+      const r = roots[0], w = Math.min(bw * 0.34, 12), top = baseY, bottom = baseY + dir * rh * 0.85;
+      g += `<rect x="${cx - w / 2}" y="${Math.min(top, bottom)}" width="${w}" height="${Math.abs(bottom - top)}" rx="2" fill="${heToothColor(null, "implant")}" opacity=".9"/>`;
+      for (let k = 1; k < 8; k++) { const yy = top + (bottom - top) * (k / 8); g += `<path d="M${cx - w / 2 - 1.5} ${yy.toFixed(1)}H${cx + w / 2 + 1.5}" stroke="var(--he-steel)" stroke-width="1.1"/>`; }
+    } else {
+      const shapes = roots.map((r) => `<path d="${r.path}"/>`).join("");
+      g += `<g class="he-root-edge" style="stroke:#d3aab1;stroke-width:1.8;stroke-linejoin:round;fill:#d3aab1">${shapes}</g><g class="he-root-body" style="${rootFillStyle};stroke:none">${shapes}</g>`;
+      if (code("root_canal")) g += roots.map((r) => `<path d="${r.canal}" fill="none" stroke="#6b7d1e" stroke-width="1.3" stroke-linecap="round"/>`).join("");
+      if (code("fibre_post") || code("cast_post") || code("standard_post")) g += `<path d="M${cx} ${baseY.toFixed(1)}V${(baseY + dir * rh * 0.6).toFixed(1)}" stroke="var(--he-steel)" stroke-width="2.4" stroke-linecap="round"/>`;
+      if (code("periapical_lesion")) g += `<circle cx="${roots[0].tip[0].toFixed(1)}" cy="${(roots[0].tip[1] - dir * 3).toFixed(1)}" r="${Math.max(3.5, bw * 0.15)}" fill="${heToothColor("red")}" fill-opacity=".8"/>`;
+    }
+    // crown: surfaces by wedges around the middle, the chewing surface in the middle
+    const x1 = bx + bw, y1 = by + bh, ix = cx - bw * 0.23, iy = yMid - bh * 0.23, ix1 = cx + bw * 0.23, iy1 = yMid + bh * 0.23;
+    const top = upper ? "B" : "L", bottom = upper ? "L" : "B", lside = half ? "D" : "M", rside = half ? "M" : "D";
+    const fillOf = (sf) => { const m = st.surfaces[sf]; return m ? heToothColor(m.color, m.code) : "var(--surface)"; };
+    const wedge = (sf, d) => `<path data-s="${sf}" d="${d}" fill="${fillOf(sf)}" stroke="#b8bdc7" stroke-width=".8"/>`;
+    const id = `hc${t}`;
+    if (code("retained_root")) { out += g + `<path d="${crown}" fill="none" stroke="#b8bdc7" stroke-dasharray="3 3"/></g>`; return; }
+    g += `<clipPath id="${id}"><path d="${crown}"/></clipPath><g clip-path="url(#${id})">`;
+    g += wedge(top, `M${bx} ${by}H${x1}L${ix1} ${iy}H${ix}Z`) + wedge(bottom, `M${bx} ${y1}H${x1}L${ix1} ${iy1}H${ix}Z`);
+    g += wedge(lside, `M${bx} ${by}V${y1}L${ix} ${iy1}V${iy}Z`) + wedge(rside, `M${x1} ${by}V${y1}L${ix1} ${iy1}V${iy}Z`);
+    g += `</g><path data-s="O" d="${inner}" fill="${fillOf("O")}" stroke="#b8bdc7" stroke-width=".8"/>`;
+    if (restoration && !code("implant")) {
+      const c = heToothColor(restoration.color, restoration.code);
+      g += `<path d="${crown}" fill="${c}" fill-opacity=".55" stroke="${c}" stroke-width="2.4"/><path d="${heSmooth(P(outline, 0.7))}" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="1.2"/><path d="${heSmooth(P(outline, 0.4))}" fill="${c}" fill-opacity=".5" stroke="none"/>`;
+    } else if (code("implant")) {
+      g += `<path d="${crown}" fill="none" stroke="#b8bdc7" stroke-dasharray="3 3"/><circle cx="${cx}" cy="${yMid}" r="${Math.min(bw, bh) * 0.28}" fill="${heToothColor(null, "implant")}" stroke="var(--he-steel)" stroke-width="1.2"/><path d="M${cx - 2.6} ${yMid}H${cx + 2.6}M${cx} ${yMid - 2.6}V${yMid + 2.6}" stroke="#fff" stroke-width="1.2"/>`;
+    } else g += `<path d="${crown}" fill="none" stroke="#9aa1ad" stroke-width="1.1"/>`;
+    if (code("to_extract")) g += `<path d="M${bx + 3} ${by + 3}L${x1 - 3} ${y1 - 3}M${x1 - 3} ${by + 3}L${bx + 3} ${y1 - 3}" stroke="${heToothColor("red")}" stroke-width="2.2" stroke-linecap="round"/>`;
+    if (code("calculus")) g += `<circle cx="${bx + bw * 0.12}" cy="${by + bh * 0.14}" r="2.2" fill="${heToothColor("blue")}"/><circle cx="${x1 - bw * 0.12}" cy="${y1 - bh * 0.14}" r="2.2" fill="${heToothColor("blue")}"/>`;
+    if (code("orthodontic_bracket")) g += `<path d="M${bx - 2} ${yMid}H${x1 + 2}" stroke="var(--he-steel-light)" stroke-width="1.2"/><rect x="${cx - 3.5}" y="${yMid - 3.5}" width="7" height="7" rx="1.5" fill="#cfd5dc" stroke="var(--he-steel-light)" stroke-width="1.2"/>`;
+    if (code("retainer")) g += `<path d="M${bx + 1} ${y1 - 3}H${x1 - 1}" stroke="var(--he-steel-light)" stroke-width="2.2" stroke-linecap="round"/>`;
+    if (code("mobility")) g += `<text x="${cx}" y="${upper ? y1 + 11 : by - 4}" text-anchor="middle" font-size="11" font-weight="700" fill="${heToothColor("orange")}">↔</text>`;
+    if (code("periodontal_pocket")) g += `<path d="M${cx - 4} ${baseY.toFixed(1)}l4 ${dir * 7}l4 ${-dir * 7}z" fill="${heToothColor("red")}" fill-opacity=".85"/>`;
+    if (code("recession")) g += `<path d="M${cx - bw * 0.3} ${(baseY + dir * rh * 0.3).toFixed(1)}H${cx + bw * 0.3}" stroke="${heToothColor("red")}" stroke-width="1.6" stroke-dasharray="3 2"/>`;
+    if (code("bone_graft")) g += [[-0.2, 0.7], [0.15, 0.8], [0, 0.95], [-0.12, 0.88], [0.22, 0.65]].map(([u, v]) => `<circle cx="${(cx + u * bw).toFixed(1)}" cy="${(baseY + dir * v * rh).toFixed(1)}" r="1.7" fill="#d2b48c"/>`).join("");
+    if (code("impacted")) g += `<path d="M${bx} ${y1 + 4}H${x1}" stroke="#9aa1ad" stroke-dasharray="2 2"/>`;
+    out += g + `</g>`;
+  });
+  draw(HE_UPPER, true);
+  draw(HE_LOWER, false);
+  const labels = (list, yy) => list.map((t, i) => `<text class="he-tooth-num" x="${pad + i * cw + (i >= 8 ? gap : 0) + cw / 2}" y="${yy}" text-anchor="middle">${t}</text>`).join("");
+  return `<svg class="he-teeth" width="${width}" height="${H}" viewBox="0 0 ${width} ${H}">${labels(HE_UPPER, yNum1)}${labels(HE_LOWER, yNum2)}${out}</svg>`;
+}
+
+// The Teeth card: fetches the state of the teeth up to a date and paints it as wide as the card.
+async function heTeethCard(card, path, mine) {
+  const box = card.querySelector("[data-he-teeth]");
+  const state = await heApi(path).catch(() => ({}));
+  const paint = () => {
+    if (!box.isConnected) return;
+    if (!Object.keys(state).length && !mine.size) { box.innerHTML = hint("No dental records yet. Add a visit to a dentist with teeth."); return; }
+    box.innerHTML = heTeethChart(state, mine, Math.max(320, box.clientWidth));
+  };
+  paint();
+  window.heTeethPaint = paint;
+  if (!window.heTeethBound) { window.heTeethBound = true; window.addEventListener("resize", () => window.heTeethPaint?.()); }
+}
+
+// One tile per parameter of this entry that was read more than once (the card of Pulse Ox in the
+// sleep page, rebuilt): the value now, the readings before and after, and where they were.
+function heHistoryTiles(e, hist) {
+  const items = Object.values(hist);
+  if (!items.length) return "";
+  const tile = ({ param, points }) => {
+    const at = Math.max(0, points.findIndex((p) => p.entry_id === e.id)), me = points[at];
+    const around = points.slice(Math.max(0, at - 3), at + 4);
+    const unit = param?.unit || me.unit || "";
+    const off = me.flag === "high" || me.flag === "low";
+    const icon = heIcon("blood", 18);
+    const go = (p, label, cls = "") => `<button class="he-go ${cls}" data-he-goto="${p.entry_id}" data-tip="Open this entry (${esc(p.date)})">${label}</button>`;
+    const val = (p) => (p.value != null ? `${heNum(+p.value.toFixed(4))}${unit ? ` ${esc(unit)}` : ""}` : esc(p.text || "?"));
+    let body;
+    if (me.value != null) {
+      const vs = around.map((p) => p.value).filter((v) => v != null);
+      const lo = Math.min(...vs, me.ref_low ?? Infinity), hi = Math.max(...vs, me.ref_high ?? -Infinity), pad = (hi - lo || 1) * 0.15;
+      const W = 190, H = 54, X = (i) => 8 + (around.length > 1 ? (i / (around.length - 1)) * (W - 16) : (W - 16) / 2), Y = (v) => 6 + (1 - (v - (lo - pad)) / (hi - lo + 2 * pad)) * (H - 12);
+      const band = me.ref_low != null || me.ref_high != null ? `<rect x="0" width="${W}" y="${Y(me.ref_high ?? hi + pad).toFixed(1)}" height="${(Y(me.ref_low ?? lo - pad) - Y(me.ref_high ?? hi + pad)).toFixed(1)}" fill="var(--he-good)" opacity=".2"/>` : "";
+      const line = around.map((p, i) => `${i ? "L" : "M"}${X(i).toFixed(1)} ${Y(p.value).toFixed(1)}`).join("");
+      const dots = around.map((p, i) => `<g class="he-pt${p.entry_id === e.id ? " me" : ""}" data-he-goto="${p.entry_id}"><circle cx="${X(i).toFixed(1)}" cy="${Y(p.value).toFixed(1)}" r="9" fill="transparent" data-tip="${esc(`${p.date}\n${val(p)}`)}"/><circle class="he-dot" cx="${X(i).toFixed(1)}" cy="${Y(p.value).toFixed(1)}" r="${p.entry_id === e.id ? 4.6 : 3}"/></g>`).join("");
+      const prev = points[at - 1], next = points[at + 1];
+      body = `<div class="he-big${off ? " off" : ""}">${heNum(+me.value.toFixed(4))}<small>${esc(unit)}</small>${off ? `<span class="he-flag">${me.flag === "high" ? "↑" : "↓"}</span>` : ""}</div>
+        <svg class="he-spark" viewBox="0 0 ${W} ${H}" width="100%" height="${H}">${band}<path d="${line}" fill="none" stroke-width="1.8"/>${dots}</svg>
+        <div class="he-nb">${prev ? go(prev, `<span>‹ ${esc(prev.date)}</span><b>${val(prev)}</b>`) : "<span></span>"}${next ? go(next, `<span>${esc(next.date)} ›</span><b>${val(next)}</b>`, "r") : "<span></span>"}</div>`;
+    } else {
+      const chips = around.map((p) => `<button class="he-chip${p.entry_id === e.id ? " me" : ""}" data-he-goto="${p.entry_id}" data-tip="${esc(`${p.date}\n${p.text || "?"}`)}"><i></i><span>${esc(p.date.slice(2))}</span></button>`).join("");
+      body = `<div class="he-big txt${off ? " off" : ""}">${esc(me.text || "?")}</div><div class="he-chips">${chips}</div>
+        <div class="he-nb"><span>${num(at)} before</span><span>${num(points.length - 1 - at)} after</span></div>`;
+    }
+    return `<div class="card night-tile he-tile he-hist-tile"><h3 class="tile-title" data-tip="${esc(`Every reading of ${param?.name || "this parameter"}. Click a point to open that entry.`)}">${icon}<span>${esc(param?.name || "Parameter")}</span></h3>${body}</div>`;
+  };
+  return `<div class="he-hist">${items.map(tile).join("")}</div>`;
+}
+
+async function renderHealthEntry(id) {
+  view.innerHTML = `<div class="page-loader">${loaderHtml()}</div>`;
+  let e, cat, hist = {};
+  try { [e, cat, hist] = await Promise.all([heApi(`entries/${id}`), heApi("catalog"), heApi(`entries/${id}/history`).catch(() => ({}))]); } catch (err) { view.innerHTML = `<div class="card">${hint(esc(err.message))}</div>`; return; }
+  const kind = heKindName(e, cat);
+  view.innerHTML = `${backFrom("hentry", "#/health/list", "Health list")}
+    <div class="page-head"><h2 class="tb-activity-name">${heIcon(heIconOf(e), 24)}<span>${esc(kind)}</span><span class="head-date">${esc(heWhen(e))}</span></h2>
+      <div class="badges"><button class="badge" data-edit>Edit</button>
+        ${e.planned ? `<button class="badge" data-done>Mark done</button>` : ""}${e.review ? `<button class="badge" data-confirm>Mark reviewed</button>` : ""}
+        <input type="file" multiple hidden data-input></div><span class="spacer"></span>
+      ${prevNextHtml(e.prev_id && `#/health/entry/${e.prev_id}`, e.next_id && `#/health/entry/${e.next_id}`, "entry")}</div>
+    <div class="night-page he-cards">${heEntryCards(e, cat, hist)}</div>`;
+  view.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => { location.hash = b.dataset.go; }));
+  const q = (sel) => view.querySelector(sel);
+  q("[data-edit]").onclick = () => heForm(e, cat);
+  const act = (sel, path) => { const b = q(sel); if (b) b.onclick = async () => { await heApi(`entries/${id}/${path}`, { method: "POST" }); route(); }; };
+  act("[data-done]", "done");
+  act("[data-confirm]", "confirm");
+  const add = async (files) => { await heUploadAll(+id, files); route(); };
+  const input = q("[data-input]");
+  q("[data-he-zone]").onclick = () => input.click();
+  input.onchange = () => add([...input.files]);
+  const page = q(".he-cards");
+  page.addEventListener("dragover", (ev) => { if (ev.dataTransfer?.types?.includes("Files")) { ev.preventDefault(); q("[data-he-zone]")?.classList.add("dropping"); } });
+  page.addEventListener("dragleave", (ev) => { if (!page.contains(ev.relatedTarget)) q("[data-he-zone]")?.classList.remove("dropping"); });
+  page.addEventListener("drop", (ev) => { ev.preventDefault(); add([...ev.dataTransfer.files]); });
+  view.querySelectorAll("[data-he-view]").forEach((b) => b.onclick = () => heViewer(e.files.find((f) => f.id === +b.dataset.heView)));
+  heBindReview(view, cat);
+  // records and teeth point at each other
+  const clear = () => { view.querySelectorAll(".hl").forEach((x) => x.classList.remove("hl")); view.querySelector(".he-teeth")?.classList.remove("marking"); };
+  page.addEventListener("mouseover", (ev) => {
+    const row = ev.target.closest("[data-he-row]"), tooth = ev.target.closest(".he-tooth");
+    clear();
+    const svg = view.querySelector(".he-teeth");
+    if (row && svg) {
+      const g = svg.querySelector(`.he-tooth[data-tooth="${row.dataset.tooth}"]`);
+      if (!g) return;
+      svg.classList.add("marking");
+      g.classList.add("hl");
+      row.classList.add("hl");
+      const surfaces = row.dataset.surf;
+      g.querySelectorAll("[data-s]").forEach((p) => p.classList.toggle("hl-s", !surfaces || surfaces.includes(p.dataset.s)));
+    } else if (tooth) {
+      const rows = [...view.querySelectorAll(`[data-he-row][data-tooth="${tooth.dataset.tooth}"]`)];
+      rows.forEach((r) => r.classList.add("hl"));
+    }
+  });
+  page.addEventListener("mouseleave", () => { clear(); view.querySelectorAll(".hl-s").forEach((x) => x.classList.remove("hl-s")); });
+  const teethCard = q(".he-teeth-card");
+  if (teethCard) heTeethCard(teethCard, `dental?upto=${encodeURIComponent(e.date)}`, new Set(e.dental.map((d) => d.tooth)));
+  view.querySelectorAll("[data-he-goto]").forEach((b) => b.onclick = () => { location.hash = `#/health/entry/${b.dataset.heGoto}`; });
+}
+
+// ---- files ----------------------------------------------------------------------------------
+
+async function heUpload(entryId, file) {
+  if (file.size > 50 * 1024 * 1024) throw new Error(`${file.name}: a file may be at most 50 MB`);
+  const res = await fetch(`api/health/entries/${entryId}/files?${hePerson()}&name=${encodeURIComponent(file.name)}`, {
+    method: "POST", body: file, headers: { "Content-Type": file.type || "application/octet-stream" },
+  });
+  if (!res.ok) throw new Error(`${file.name}: ${(await res.json().catch(() => ({}))).error || res.statusText}`);
+}
+
+async function heUploadAll(entryId, files) {
+  const errors = [];
+  for (const f of files) {
+    try { await heUpload(entryId, f); } catch (e) { errors.push(e.message); }
+  }
+  if (errors.length) heAlert(errors.join("\n"));
+}
+
+function heDialog(cls, html) {
+  const dlg = document.createElement("dialog");
+  dlg.className = `wo-dialog he-dialog ${cls}`;
+  dlg.innerHTML = html;
+  document.body.append(dlg);
+  dlg.addEventListener("close", () => dlg.remove());
+  return dlg;
+}
+
+function heAlert(text) {
+  const dlg = heDialog("", `<div class="wo-head"><h3>Something went wrong</h3></div><div class="hint he-pre">${esc(text)}</div>
+    <div class="wo-foot"><span class="spacer"></span><button class="badge on" data-ok>OK</button></div>`);
+  dlg.querySelector("[data-ok]").onclick = () => dlg.close();
+  dlg.showModal();
+}
+
+function heConfirm(text, ok) {
+  return new Promise((resolve) => {
+    const dlg = heDialog("", `<div class="wo-head"><h3>${esc(text)}</h3></div>
+      <div class="wo-foot"><span class="spacer"></span><button class="badge" data-no>Cancel</button><button class="badge danger" data-yes>${esc(ok)}</button></div>`);
+    let answer = false;
+    dlg.querySelector("[data-no]").onclick = () => dlg.close();
+    dlg.querySelector("[data-yes]").onclick = () => { answer = true; dlg.close(); };
+    dlg.addEventListener("close", () => resolve(answer));
+    dlg.showModal();
+  });
+}
+
+function heViewer(f) {
+  const dlg = heDialog("he-viewer", `<img src="api/health/files/${f.id}?${hePerson()}" alt="${esc(f.name)}"><div class="wo-foot"><span class="he-viewer-name">${esc(f.name)}</span><span class="spacer"></span><button class="badge" data-zoom>Zoom</button><button class="badge" data-close>Close</button></div>`);
+  dlg.querySelector("[data-close]").onclick = () => dlg.close();
+  dlg.querySelector("[data-zoom]").onclick = () => dlg.classList.toggle("zoomed");
+  dlg.querySelector("img").onclick = () => dlg.classList.toggle("zoomed");
+  dlg.addEventListener("click", (ev) => { if (ev.target === dlg) dlg.close(); });
+  dlg.showModal();
+}
+
+// A drop zone with a list of staged files: `files` is the array it fills.
+function heDropZone(zone, files, repaint) {
+  const take = (list) => { for (const f of list) files.push({ file: f, entry: 0 }); repaint(); };
+  const input = zone.querySelector("input[type=file]");
+  zone.querySelector("[data-he-pick]").onclick = () => input.click();
+  input.onchange = () => { take([...input.files]); input.value = ""; };
+  zone.addEventListener("dragover", (ev) => { if (ev.dataTransfer?.types?.includes("Files")) { ev.preventDefault(); zone.classList.add("dropping"); } });
+  zone.addEventListener("dragleave", () => zone.classList.remove("dropping"));
+  zone.addEventListener("drop", (ev) => { ev.preventDefault(); zone.classList.remove("dropping"); take([...ev.dataTransfer.files]); });
+}
+const heZoneHtml = () => `<div class="he-zone" data-he-zone><span>Drop files here: scans, photos, PDFs, any document</span><button type="button" class="badge" data-he-pick>Choose files</button><input type="file" multiple hidden></div>`;
+
+// ---- review: proposed catalog items and unclassified results ---------------------------------
+
+const heFindParam = (cat, text) => {
+  const t = (text || "").trim().toLowerCase();
+  return cat.params.find((p) => p.name.toLowerCase() === t || p.code === t || p.aliases.includes(t));
+};
+
+// What is not in the catalog yet, on the page of its own entry: assign to a parameter of the same
+// group, or add it to the group as a new one.
+function heEntryReview(e, cat) {
+  const open = e.results.filter((r) => !r.code);
+  const proposed = [...new Map(e.results.filter((r) => r.code && r.param_status === "proposed").map((r) => [r.code, r])).values()];
+  if (!open.length && !proposed.length) return "";
+  const group = e.kind ? heCatName(cat, "kinds", e.kind) : "";
+  const list = cat.params.filter((p) => p.status === "accepted" && (!e.kind || p.kind === e.kind));
+  const value = (r) => (r.value_num != null ? `${heNum(r.value_num)}${r.unit ? " " + esc(r.unit) : ""}` : esc(r.value_text ?? ""));
+  const into = `<input list="he-rv-list" placeholder="Parameter of ${esc(group || "any group")}…" data-he-into>`;
+  const rows = open.map((r) => `<div class="he-rev" data-result="${r.id}"><div><b>${esc(r.std_name || r.raw_name || "?")}</b>
+      <small>${r.std_name && r.raw_name ? `printed “${esc(r.raw_name)}” · ` : ""}${value(r)}</small></div>
+      <div class="he-rev-act">${into}<button class="badge" data-he-assign>Assign</button><button class="badge on" data-he-new>Add as new</button></div></div>`).join("")
+    + proposed.map((r) => `<div class="he-rev" data-code="${esc(r.code)}"><div><b>${esc(r.param_name || r.code)}</b> <small>new in the catalog, waiting for your OK</small></div>
+      <div class="he-rev-act">${into}<button class="badge" data-he-merge>Merge</button><button class="badge on" data-he-accept>Accept</button></div></div>`).join("");
+  return heCard("wide review", "To review", `Not in the catalog yet. Pick a parameter of the group ${group || "of this test"}, or add it to the group.`, heIcon(e.kind && HE_ICON[e.kind] ? e.kind : "other", 18),
+    `${hint(`Group: ${esc(group || "none")}. “Add as new” puts the parameter in this group; the text in the box (if any) becomes its name.`)}${rows}
+    <datalist id="he-rv-list">${list.map((p) => `<option value="${esc(p.name)}"></option>`).join("")}</datalist>`);
+}
+
+function heBindReview(root, cat) {
+  const go = async (fn) => { try { await fn(); route(); } catch (err) { heAlert(err.message); } };
+  const typed = (b) => b.closest(".he-rev").querySelector("[data-he-into]").value.trim();
+  const target = (b) => heFindParam(cat, typed(b));
+  root.querySelectorAll("[data-he-accept]").forEach((b) => b.onclick = () => go(() => heApi(`catalog/params/${b.closest(".he-rev").dataset.code}/accept`, { method: "POST" })));
+  root.querySelectorAll("[data-he-merge]").forEach((b) => b.onclick = () => go(async () => {
+    const t = target(b);
+    if (!t) throw new Error("Pick an existing parameter from the list.");
+    await heApi(`catalog/params/${b.closest(".he-rev").dataset.code}/merge`, { method: "POST", body: JSON.stringify({ into: t.code }) });
+  }));
+  root.querySelectorAll("[data-he-assign]").forEach((b) => b.onclick = () => go(async () => {
+    const t = target(b);
+    if (!t) throw new Error("Pick an existing parameter from the list, or use “Add as new”.");
+    await heApi(`results/${b.closest(".he-rev").dataset.result}/assign`, { method: "POST", body: JSON.stringify({ code: t.code }) });
+  }));
+  root.querySelectorAll("[data-he-new]").forEach((b) => b.onclick = () => go(() => heApi(`results/${b.closest(".he-rev").dataset.result}/new-param`, { method: "POST", body: JSON.stringify({ name: typed(b) }) })));
+}
+
+// ---- the manual form -------------------------------------------------------------------------
+
+const hePick = (name, label, options, current) => badgeHtml(`hf-${name}`, label, esc(options.find(([v]) => v === current)?.[1] ?? "None"), { panel: `<div class="opt-panel">${pickList(`hf-${name}`, options, current)}</div>` });
+const heIn = (key, value, attrs = "") => `<input data-f="${key}" value="${esc(value ?? "")}" ${attrs}>`;
+const heField = (label, control) => `<div class="wo-field"><span class="opt-label">${label}</span><div class="wo-control">${control}</div></div>`;
+const heBoard = (inner) => `<div class="wo-board">${inner}</div>`;
+
+function heFormState(e) {
+  const f = {
+    type: e?.type || "visit", date: e?.date || todayDay(), end_date: e?.end_date || "", planned: e?.planned || false,
+    summary: e?.summary || "", symptoms: e?.type === "illness" ? e.title || "" : "", kind: e?.kind || "", area: e?.area || "", doctor: e?.doctor || "", place: e?.place || "", place_address: e?.place_address || "", recommendations: e?.recommendations || "",
+    reason: e?.reason || "", findings: e?.type === "test" ? "" : e?.findings || "", notes: e?.notes || "",
+    episode_id: e?.episode_id || 0, modality: e?.modality || "", region: e?.region || "", side: e?.side || "",
+    examFindings: e?.type === "test" && e?.modality ? e.findings || "" : "",
+    vaccine: e?.vaccine || "", disease: e?.disease || "", dose: e?.dose || "", batch: e?.batch || "", next_due: e?.next_due || "",
+    results: (e?.results || []).map((r) => ({ name: r.param_name || r.raw_name || "", orig: r.param_name || r.raw_name || "", code: r.code || null,
+      value: r.value_num ?? r.value_text ?? "", unit: r.unit || "", ref_low: r.ref_low ?? "", ref_high: r.ref_high ?? "" })),
+    dental: (e?.dental || []).map((d) => ({ tooth: d.tooth, surfaces: d.surfaces, code: d.code_name, material: d.material || "", baseline: !!d.baseline })),
+    files: [],
+  };
+  if (e?.type === "test" && !e.modality) f.findings = e.findings || "";
+  return f;
+}
+
+function heFormTitle(f, cat) {
+  // The stored title is a label made from the classification; the form never asks for one.
+  const area = cat.areas.find((a) => a.code === f.area)?.name;
+  if (f.type === "illness") return String(f.symptoms).trim().slice(0, 200) || "Illness";
+  if (f.type === "vaccination") return String(f.vaccine).trim() || "Vaccination";
+  if (f.type === "test") return (f.modality || "").trim() || cat.kinds.find((k) => k.code === f.kind)?.name || "Test";
+  return area || "Visit";
+}
+
+function heFormEntry(f, cat) {
+  const t = (v) => (String(v ?? "").trim() || null);
+  const e = { type: f.type, date: f.date, title: heFormTitle(f, cat), summary: t(f.summary), planned: f.type === "illness" ? false : f.planned, area: f.area || null, notes: t(f.notes) };
+  if (f.type === "visit") Object.assign(e, { doctor: t(f.doctor), place: t(f.place), place_address: t(f.place_address), reason: t(f.reason), findings: t(f.findings), recommendations: t(f.recommendations), episode_id: f.episode_id || null });
+  if (f.type === "test") {
+    Object.assign(e, { kind: f.kind || null, doctor: t(f.doctor), place: t(f.place), place_address: t(f.place_address), findings: t(f.findings), recommendations: t(f.recommendations), episode_id: f.episode_id || null });
+    if (f.kind === "imaging" || f.modality) e.exam = { modality: t(f.modality), region: t(f.region), side: f.side || null, findings: t(f.examFindings) };
+    e.results = f.results.filter((r) => r.name.trim() && String(r.value).trim() !== "").map((r) => {
+      const m = heFindParam(cat, r.name);
+      const number = /^\s*-?\d+([.,]\d+)?\s*$/.test(String(r.value)) ? Number(String(r.value).replace(",", ".")) : String(r.value).trim();
+      const n = (v) => (String(v).trim() === "" ? null : Number(String(v).replace(",", ".")));
+      return { code: m?.code || (r.code && r.orig === r.name ? r.code : null), name: r.name.trim(), value: number, unit: t(r.unit), ref_low: n(r.ref_low), ref_high: n(r.ref_high) };
+    });
+  }
+  if (f.type === "vaccination") Object.assign(e, { vaccine: t(f.vaccine), disease: t(f.disease), dose: f.dose ? Number(f.dose) : null, batch: t(f.batch), next_due: t(f.next_due), doctor: t(f.doctor), place: t(f.place), place_address: t(f.place_address) });
+  if (f.type === "illness") Object.assign(e, { end_date: t(f.end_date) });
+  if (f.type === "visit" && f.area === "dentistry") {
+    e.dental = f.dental.filter((d) => String(d.tooth).trim()).map((d) => ({
+      tooth: Number(d.tooth), surfaces: String(d.surfaces || "").toUpperCase(), baseline: !!d.baseline, material: t(d.material),
+      code: cat.dental_codes.find((c) => c.name.toLowerCase() === String(d.code).toLowerCase() || c.code === String(d.code).toLowerCase())?.code || String(d.code).trim(),
+    }));
+  }
+  return e;
+}
+
+function heForm(entry, cat) {
+  const f = heFormState(entry);
+  const editing = Boolean(entry);
+  heApi("entries?types=illness").then((r) => { f.illnesses = r.entries; paint(); }).catch(() => {});
+  const dlg = heDialog("he-form", `<div class="wo-head"><h3>${editing ? "Edit entry" : "Add an entry"}</h3></div><div data-body></div>
+    <div class="he-msg" data-msg></div>
+    <div class="wo-foot"><span class="spacer"></span><button class="badge" data-cancel>Cancel</button><button class="badge on" data-save>${editing ? "Save" : "Add"}</button></div>`);
+  const body = dlg.querySelector("[data-body]");
+  const msg = dlg.querySelector("[data-msg]");
+  const kinds = cat.kinds.map((k) => [k.code, k.name]);
+  const areas = [["", "None"], ...cat.areas.map((a) => [a.code, a.name])];
+  function paint() {
+    const t = f.type;
+    const episodes = [[0, "None"], ...(f.illnesses || []).filter((i) => !entry || i.id !== entry.id).map((i) => [String(i.id), `${i.title} (${i.date})`])];
+    const dateBadge = (key, label) => `<label class="badge he-date"><span>${label}</span><input type="date" data-f="${key}" value="${esc(f[key])}"></label>`;
+    const cell = (k, r, ph, cls = "") => `<td><input class="${cls}" placeholder="${ph}" data-k="${k}" value="${esc(r[k])}"></td>`;
+    const resultRows = f.results.map((r, i) => `<tr data-row="results" data-i="${i}">
+      <td><input list="he-params" placeholder="e.g. Hemoglobin" data-k="name" value="${esc(r.name)}"></td>${cell("value", r, "Value", "num")}${cell("unit", r, "Unit")}${cell("ref_low", r, "From", "num")}${cell("ref_high", r, "To", "num")}
+      <td class="actions"><button type="button" class="icon delete" data-del="results" data-i="${i}" title="Remove" aria-label="Remove">${ICON.trash}</button></td></tr>`).join("");
+    const dentalRows = f.dental.map((d, i) => `<tr data-row="dental" data-i="${i}">
+      ${cell("tooth", d, "FDI, e.g. 16", "num")}${cell("surfaces", d, "MDOBL")}<td><input list="he-dental" placeholder="State or mark" data-k="code" value="${esc(d.code)}"></td>${cell("material", d, "Material")}
+      <td class="actions"><button type="button" class="icon delete" data-del="dental" data-i="${i}" title="Remove" aria-label="Remove">${ICON.trash}</button></td></tr>`).join("");
+    const area = (k, label, n = 3, extra = "") => heField(label, `<textarea data-f="${k}" rows="${n}" ${extra}>${esc(f[k])}</textarea>`);
+    const input = (k, label, attrs = "") => heField(label, heIn(k, f[k], attrs));
+    const imaging = t === "test" && (f.kind === "imaging" || f.modality);
+    const parts = [heBoard(input("summary", "Summary", 'maxlength="80" placeholder="What it is about, 5–6 words"'))];
+    if (t !== "illness") parts.push(heBoard(input("doctor", "Doctor", 'placeholder="Title and name"') + input("place", "Place") + input("place_address", "Address")));
+    if (t === "vaccination") parts.push(heBoard(input("vaccine", "Vaccine") + input("disease", "Against") + input("dose", "Dose", 'type="number" min="1"') + input("batch", "Batch") + input("next_due", "Next dose due", 'type="date"')));
+    if (t === "illness") parts.push(heBoard(area("symptoms", "Symptoms", 3, 'maxlength="200"')));
+    if (t === "visit") parts.push(heBoard(area("reason", "Reason")));
+    if (imaging) parts.push(heBoard(input("modality", "Modality", 'list="he-modality" placeholder="X-ray, MRI, CT, ultrasound…"') + input("region", "Region") + heField("Side", hePick("side", "Side", [["", "None"], ["L", "Left"], ["R", "Right"], ["both", "Both"]], f.side)) + area("examFindings", "Exam findings")));
+    if (t === "test") parts.push(`<div class="wo-board he-results-board"><table class="data he-edit"><thead><tr><th>Parameter</th><th class="num">Value</th><th>Unit</th><th class="num">Range from</th><th class="num">Range to</th><th></th></tr></thead><tbody>${resultRows}</tbody></table>
+      <div class="he-board-foot"><button type="button" class="badge" data-add="results">Add a result</button>${hint("Pick the parameter from the list; its unit fills in by itself.")}</div></div>`);
+    if (t === "visit" || t === "test") parts.push(heBoard(area("findings", "Findings") + area("recommendations", "Recommendations")));
+    if (t === "visit" && f.area === "dentistry") parts.push(`<div class="wo-board he-results-board"><table class="data he-edit"><thead><tr><th class="num">Tooth</th><th>Surfaces</th><th>State</th><th>Material</th><th></th></tr></thead><tbody>${dentalRows}</tbody></table>
+      <div class="he-board-foot"><button type="button" class="badge" data-add="dental">Add a tooth</button></div></div>`);
+    parts.push(heBoard(area("notes", "Notes")));
+    if (!editing) parts.push(`${heZoneHtml()}<div class="he-staged" data-staged></div>`);
+    body.innerHTML = `<div class="he-badges">${hePick("type", "Type", HE_TYPES.map(([k]) => [k, HE_TYPE_NAME[k]]), t)}
+        ${t !== "vaccination" ? hePick("area", "Area", areas, f.area) : ""}
+        ${t !== "illness" ? hePick("planned", "Planned", [["no", "No"], ["yes", "Yes"]], f.planned ? "yes" : "no") : ""}
+        ${dateBadge("date", t === "illness" ? "Start" : "Date")}${t === "illness" ? dateBadge("end_date", "End") : ""}
+        ${t === "test" ? hePick("kind", "Kind", kinds, f.kind) : ""}
+        ${(t === "visit" || t === "test") && episodes.length > 1 ? hePick("episode", "Episode", episodes, String(f.episode_id)) : ""}</div>
+      
+      ${parts.join("")}
+      <datalist id="he-params">${cat.params.map((p) => `<option value="${esc(p.name)}"></option>`).join("")}</datalist>
+      <datalist id="he-dental">${cat.dental_codes.map((d) => `<option value="${esc(d.name)}"></option>`).join("")}</datalist>
+      <datalist id="he-modality">${["X-ray", "MRI", "CT", "Ultrasound", ...cat.modalities].filter((v, i, a) => a.indexOf(v) === i).map((m) => `<option value="${esc(m)}">`).join("")}</datalist>`;
+    bind();
+  }
+  function staged() {
+    const el = body.querySelector("[data-staged]");
+    if (el) el.innerHTML = f.files.map((x, i) => `<div class="he-stage"><span>${esc(x.file.name)}</span><small>${num(x.file.size / 1024)} KB</small><button type="button" class="badge" data-unstage="${i}">Remove</button></div>`).join("");
+    body.querySelectorAll("[data-unstage]").forEach((b) => b.onclick = () => { f.files.splice(+b.dataset.unstage, 1); staged(); });
+  }
+  function bind() {
+    bindBadges(dlg);
+    body.querySelectorAll("[data-f]").forEach((el) => el.oninput = () => { f[el.dataset.f] = el.value; });
+    body.querySelectorAll("[data-row] [data-k]").forEach((el) => el.oninput = () => { f[el.closest("[data-row]").dataset.row][+el.closest("[data-row]").dataset.i][el.dataset.k] = el.value; });
+    body.querySelectorAll('[data-row="results"] [data-k="name"]').forEach((el) => el.onchange = () => {
+      const m = heFindParam(cat, el.value), r = f.results[+el.closest("[data-row]").dataset.i];
+      if (m && !r.unit && m.unit) { r.unit = m.unit; paint(); }
+    });
+    body.querySelectorAll("[data-add]").forEach((b) => b.onclick = () => { f[b.dataset.add].push(b.dataset.add === "results" ? { name: "", orig: "", code: null, value: "", unit: "", ref_low: "", ref_high: "" } : { tooth: "", surfaces: "", code: "", material: "" }); paint(); });
+    body.querySelectorAll("[data-del]").forEach((b) => b.onclick = () => { f[b.dataset.del].splice(+b.dataset.i, 1); paint(); });
+    const set = (name, fn) => body.querySelectorAll(`[data-pick="hf-${name}"]`).forEach((b) => b.onclick = () => { fn(b.dataset.value); paint(); });
+    if (!editing) set("type", (v) => { f.type = v; if (v === "test") { f.kind ||= "blood"; if (!f.results.length) f.results.push({ name: "", orig: "", code: null, value: "", unit: "", ref_low: "", ref_high: "" }); } }); else body.querySelector('[data-badge="hf-type"]')?.setAttribute("disabled", "");
+    set("kind", (v) => { f.kind = v; });
+    set("area", (v) => { f.area = v; });
+    set("planned", (v) => { f.planned = v === "yes"; });
+    set("episode", (v) => { f.episode_id = +v; });
+    set("side", (v) => { f.side = v; });
+    const zone = body.querySelector("[data-he-zone]");
+    if (zone) { heDropZone(zone, f.files, staged); staged(); }
+  }
+  dlg.querySelector("[data-cancel]").onclick = () => dlg.close();
+  dlg.querySelector("[data-save]").onclick = async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    msg.textContent = "";
+    try {
+      const e = heFormEntry(f, cat);
+      const saved = await heApi(editing ? `entries/${entry.id}` : "entries", { method: editing ? "PUT" : "POST", body: JSON.stringify(e) });
+      const errors = [];
+      for (const x of f.files) { try { await heUpload(saved.id, x.file); } catch (err) { errors.push(err.message); } }
+      dlg.close();
+      if (errors.length) heAlert(errors.join("\n"));
+      route();
+    } catch (err) { msg.textContent = err.message; btn.disabled = false; }
+  };
+  paint();
+  dlg.showModal();
+}
+
+// ---- the JSON import -------------------------------------------------------------------------
+
+const HE_STATUS = { new: "New", duplicate: "Duplicate", review: "To review", invalid: "Invalid" };
+
+function heImport(cat) {
+  const st = { doc: null, items: [], pick: new Set(), files: [] };
+  const dlg = heDialog("he-form", `<div class="wo-head"><h3>Add entries from JSON</h3></div>
+    <div class="hint">Paste what the AI prompt produced and add the documents it read. Nothing is stored until you press Import.</div>
+    <textarea class="he-json" rows="9" data-json placeholder='{ "schema_version": 1, "entries": [ … ] }'></textarea>
+    ${heZoneHtml()}<div class="he-staged" data-staged></div>
+    <div class="he-preview" data-preview></div><div class="he-msg" data-msg></div>
+    <div class="wo-foot"><span class="spacer"></span><button class="badge" data-cancel>Cancel</button>
+      <button class="badge" data-check>Check</button><button class="badge on" data-import hidden>Import</button></div>`);
+  const area = dlg.querySelector("[data-json]"), prev = dlg.querySelector("[data-preview]"), msg = dlg.querySelector("[data-msg]");
+  const importBtn = dlg.querySelector("[data-import]");
+  const entryName = (i) => (st.items[i] ? `${st.items[i].entry.title || "Entry"} (${st.items[i].entry.date})` : "None");
+  const chosen = () => st.items.filter((it) => st.pick.has(it.index));
+  function matchFiles() {
+    for (const x of st.files) {
+      if (x.set) continue;
+      const hit = st.items.find((it) => it.entry.files?.includes?.(x.file.name));
+      x.entry = hit ? hit.index : st.items.length === 1 ? 0 : -1;
+    }
+  }
+  function paint() {
+    prev.innerHTML = `<div class="he-pis">${st.items.map((it) => `<label class="he-pi ${it.status}"><input type="checkbox" data-pick-item="${it.index}" ${st.pick.has(it.index) ? "checked" : ""} ${it.status === "invalid" || it.status === "duplicate" ? "disabled" : ""}>
+        <span class="he-tag ${it.status === "invalid" ? "bad" : it.status === "review" ? "warn" : ""}">${HE_STATUS[it.status]}</span>
+        <span class="he-item-t"><b>${esc(it.entry.title || "(no title)")}</b> <small>${esc(it.entry.date || "")} · ${esc(HE_TYPE_NAME[it.entry.type] || "")}${it.entry.results?.length ? ` · ${num(it.entry.results.length)} results` : ""}</small>
+        ${[...it.errors, ...it.notes].map((n) => `<small class="he-note">${esc(n)}</small>`).join("")}</span></label>`).join("")}</div>
+`;
+    prev.querySelectorAll("[data-pick-item]").forEach((c) => c.onchange = () => { c.checked ? st.pick.add(+c.dataset.pickItem) : st.pick.delete(+c.dataset.pickItem); importBtn.textContent = `Import ${chosen().length}`; importBtn.disabled = !chosen().length; });
+    staged();
+    importBtn.hidden = false;
+    importBtn.textContent = `Import ${chosen().length}`;
+    importBtn.disabled = !chosen().length;
+  }
+  function staged() {
+    matchFiles();
+    const el = dlg.querySelector("[data-staged]");
+    const options = [[-1, "None"], ...st.items.filter((it) => it.status !== "invalid").map((it) => [it.index, entryName(it.index)])];
+    el.innerHTML = st.files.map((x, i) => `<div class="he-stage"><span>${esc(x.file.name)}</span><small>${num(x.file.size / 1024)} KB</small>
+      ${st.items.length > 1 ? badgeHtml(`hs-${i}`, "Entry", esc(x.entry >= 0 ? entryName(x.entry) : "None"), { panel: `<div class="opt-panel">${pickList(`hs-${i}`, options, x.entry)}</div>` }) : ""}
+      <button type="button" class="badge" data-unstage="${i}">Remove</button></div>`).join("");
+    bindBadges(dlg);
+    el.querySelectorAll("[data-unstage]").forEach((b) => b.onclick = () => { st.files.splice(+b.dataset.unstage, 1); staged(); });
+    st.files.forEach((x, i) => el.querySelectorAll(`[data-pick="hs-${i}"]`).forEach((b) => b.onclick = () => { x.entry = +b.dataset.value; x.set = true; staged(); }));
+  }
+  heDropZone(dlg.querySelector("[data-he-zone]"), st.files, staged);
+  dlg.querySelector("[data-cancel]").onclick = () => dlg.close();
+  dlg.querySelector("[data-check]").onclick = async () => {
+    msg.textContent = "";
+    try {
+      st.doc = JSON.parse(area.value);
+    } catch (err) { msg.textContent = `This is not valid JSON: ${err.message}`; return; }
+    try {
+      const r = await heApi("import/preview", { method: "POST", body: JSON.stringify(st.doc) });
+      st.items = r.items;
+      st.pick = new Set(r.items.filter((it) => it.status === "new" || it.status === "review").map((it) => it.index));
+      paint();
+    } catch (err) { msg.textContent = err.message; }
+  };
+  importBtn.onclick = async () => {
+    importBtn.disabled = true;
+    msg.textContent = "";
+    try {
+      const r = await heApi("import", { method: "POST", body: JSON.stringify({ doc: st.doc, only: [...st.pick] }) });
+      const ids = Object.fromEntries(r.stored.map((s) => [s.index, s.id]));
+      const errors = [];
+      for (const x of st.files) {
+        if (ids[x.entry] == null) { if (x.entry < 0) errors.push(`${x.file.name}: not attached to an entry`); continue; }
+        try { await heUpload(ids[x.entry], x.file); } catch (err) { errors.push(err.message); }
+      }
+      dlg.close();
+      if (errors.length) heAlert(errors.join("\n"));
+      location.hash = "#/health/list";
+      route();
+    } catch (err) { msg.textContent = err.message; importBtn.disabled = false; }
+  };
+  dlg.showModal();
+}

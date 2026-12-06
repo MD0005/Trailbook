@@ -15,14 +15,19 @@ function mcpAddress(data) {
   return `${location.protocol}//${location.host}/mcp`;
 }
 
-// What a person can share, each on its own (mcp/access.py GROUPS); Health has no data yet.
+// What a person can share, each on its own (mcp/access.py GROUPS). Health is a pick list: it can
+// also be written (two groups: health = read, health_write = add and change entries).
 const MCP_GROUPS = [
   ["activities", "Activities", "Activities, records, training, plans, equipment"],
   ["sleep", "Sleep", "Nights, HRV, skin temperature"],
   ["travel", "Travel", "Google Maps Timeline: towns, countries, home and work"],
   ["fitness", "Fitness", "Recovery, stress, resting heart rate, steps, calories, weight"],
-  ["health", "Health", "Medical tests: not available yet", true],
 ];
+const MCP_HEALTH = [["off", "Off"], ["read", "Read"], ["write", "Write"], ["both", "Read + Write"]];
+const mcpHealthLevel = (shared) => shared.includes("health")
+  ? (shared.includes("health_write") ? "both" : "read") : shared.includes("health_write") ? "write" : "off";
+const mcpHealthGroups = (level) => level === "both" ? ["health", "health_write"]
+  : level === "read" ? ["health"] : level === "write" ? ["health_write"] : [];
 
 async function settingsMcp(el) {
   let data = await api("mcp");
@@ -49,7 +54,7 @@ async function settingsMcp(el) {
         </ol>`;
     const access = `<div class="card gen-card">
       <h3>MCP</h3>
-      <div class="hint">Read-only access for an AI assistant in your local network.</div>
+      <div class="hint">Read-only access for an AI assistant in your local network. Only Health can also be written, and only after you approve what it adds in the chat.</div>
       <div class="hint">Trailbook must be running and reachable from the computer with Claude Desktop.</div>
       ${state("So far your data has stayed private. What the assistant reads leaves your own environment and goes to an AI company, for example Anthropic.", "warn")}
       <div class="mcp-steps">${steps}</div>
@@ -60,10 +65,13 @@ async function settingsMcp(el) {
     }
     const person = (p) => {
       const shared = data.persons[p.id] || [];
-      const badge = ([key, label, about, later]) => `<button class="badge ${shared.includes(key) ? "on" : ""}" title="${esc(about)}"
-        ${later ? "disabled" : `data-mcp-person="${esc(p.id)}" data-mcp-group="${key}"`} aria-pressed="${shared.includes(key)}">${label}</button>`;
+      const badge = ([key, label, about]) => `<button class="badge ${shared.includes(key) ? "on" : ""}" title="${esc(about)}"
+        data-mcp-person="${esc(p.id)}" data-mcp-group="${key}" aria-pressed="${shared.includes(key)}">${label}</button>`;
+      const level = mcpHealthLevel(shared);
+      const health = badgeHtml(`mcp-health-${esc(p.id)}`, "Health", esc(MCP_HEALTH.find(([v]) => v === level)[1]),
+        { on: level !== "off", panel: `<div class="opt-panel">${pickList(`mcp-health-${esc(p.id)}`, MCP_HEALTH, level)}</div>` });
       return `<div class="garmin-person mcp-person ${shared.length ? "on" : ""}"><span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span>
-        <div class="badges">${MCP_GROUPS.map(badge).join("")}</div></div>`;
+        <div class="badges">${MCP_GROUPS.map(badge).join("")}${health}</div></div>`;
     };
     el.innerHTML = `${access}
       <div class="card gen-card">
@@ -105,6 +113,12 @@ async function settingsMcp(el) {
       const { mcpPerson: id, mcpGroup: group } = b.dataset;
       const shared = data.persons[id] || [];
       save({ persons: { ...data.persons, [id]: shared.includes(group) ? shared.filter((g) => g !== group) : [...shared, group] } });
+    });
+    bindBadges(el);
+    el.querySelectorAll('[data-pick^="mcp-health-"]').forEach((b) => b.onclick = () => {
+      const id = b.dataset.pick.slice("mcp-health-".length);
+      const rest = (data.persons[id] || []).filter((g) => !g.startsWith("health"));
+      save({ persons: { ...data.persons, [id]: [...rest, ...mcpHealthGroups(b.dataset.value)] } });
     });
     const q = (s) => el.querySelector(s);
     if (!data.enabled) return;

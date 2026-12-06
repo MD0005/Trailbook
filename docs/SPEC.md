@@ -1679,7 +1679,7 @@ workouts* on. Code: `planner.py` (workouts, estimates, text), `icu.py` (key, syn
 ---
 ---
 
-## 12e. MCP: read-only access for an AI assistant
+## 12e. MCP: read-only access for an AI assistant (Health can be written, §12g)
 
 Package `trailbook/mcp/`. An assistant (first target: **Claude Desktop** on a computer in the
 local network, free plan) asks Trailbook for the data; Trailbook computes, the assistant
@@ -1722,8 +1722,9 @@ interprets. No model is called by Trailbook, no new dependency, nothing runs whe
   and `bridge.js` (Node's standard library, Node ships with Claude Desktop) that passes the
   stdio messages to the server. It asks for the address and the token; the token is not inside.
 - **Data groups** (`access.GROUPS`, setting `mcp_persons`: person → groups), each switched on
-  its own per person; a person with none is not visible. **Health** (medical tests) is a greyed
-  badge: no data yet, off by default once it exists.
+  its own per person; a person with none is not visible. **Health** (§12g) is a pick list:
+  Off / Read / Write / Read + Write, off by default (groups `health`, `health_write`; the only
+  group that can be written, in two steps with a preview).
 
   | Group | What it gives |
   |---|---|
@@ -1795,6 +1796,363 @@ what there is; humidity in the temperature tooltip) with the indoor meter under 
 the Virtual label. Without one: the **Indoor conditions** tile under the heart rate zones. Kept
 data shows outside Home Assistant too (a restored backup). Formulas: Manual › Indoor
 conditions.
+
+On an activity, hovering a tile title whose content is not obvious says what it shows and where
+it comes from (`TILE_TIPS`, like the Sleep tiles).
+
+## 12g. Health (personal medical log)
+
+A tab of its own, **Health**, right after Wellbeing (one person; not with a pair). A medical log
+kept by hand, by pasted JSON and by an AI assistant over MCP. Trailbook stores and
+shows; it never interprets (no diagnoses, no advice). **Phase 1 is described here; phases 2–3
+are at the end.** Blood pressure and weight are Wellbeing metrics already and are **not**
+duplicated here.
+
+### Layout
+Header (§10 Page structure), the same on both pages: title, then **Time** (All time on every
+visit, fixed — decided with the owner; the slider spans the person's entries), **Type**
+(the Activities checkbox panel: group heads with counts, leaves with icons; visits by area —
+*Doctor visits › Orthopedics*, *Dentistry* — tests by kind, then *Vaccinations* and
+*Infections, illnesses, injuries*; URL `htypes` = leaves like `visit:orthopedics`,
+`test:blood`, `vaccination`, `illness`), **Add** (an `opt-panel` of rows with a hint and a badge:
+*Form*, *JSON*, *AI prompt*); at the right the switch **Overview** · **List**. No other header
+badges. What waits for review (proposed catalog items, unclassified results) is a **To review**
+card at the top of List, not a badge. **List** is the Activities table (date, type with icon,
+area, doctor, place, summary, files, delete; sortable); a row opens the **entry page** (`#/health/entry/<id>`, like an activity: Edit in the header, Previous / Next at the right; cards: first the type (icon and name in capitals, then *Visit date* / *Results date*, *Added date*, *Last revision*), *Doctor and place* (with how many visits there), *Attachments*; then *Reason*, *Findings*, *Recommendations* in one row, notes, *Results*, one row of **tiles of the parameters read more than once** (the current value, a mini plot of the readings around it with the printed range, the previous and next reading as links; a qualitative parameter is a row of dated chips instead), *Teeth* and dental records, related; no big Entry card). The timeline sits in one
+card. Forms and windows reuse `wo-dialog`, `wo-board` and `wo-field`; icons are drawn like the
+activity icons (`HE_ICON`, 24 px grid, 2.1 stroke, a few solid parts). A form has no title
+field: the stored title is derived (area, kind, vaccine, or the illness's symptoms).
+
+### Entry types
+| Type | Time | Planned | Notes |
+|---|---|---|---|
+| Doctor visit | a day | yes | area (specialty), doctor, facility and its address, reason (only when stated or plain from the text), findings, **recommendations** (referrals always as the last lines, each starting `Referral: `); dental visits carry **procedures** (below) |
+| Test / exam | a day | yes | a test kind and its results (below) and / or a descriptive exam; an **open referral** for a test is a planned test (date of the referral, its code or validity in notes) |
+| Vaccination | a day | yes | vaccine, target disease, dose number, batch (optional), **next dose due**: creates a planned vaccination entry |
+| Infection / illness / injury | a day, or start … end (no end = a single occurrence, e.g. a flu from that day) | no | name, body area, notes; an **episode** |
+
+**Who and where** (all types but illness): `doctor` = title and full name as printed ("lek. med. Jan Kowalski"; no licence number), `place` = the facility (the branch, not the owner company), `place_address` = its address when the document gives one. Never stored: the patient's name, ID or insurance numbers, birth date, home address.
+
+*Planned* = a date in the future or the flag `planned` (a done entry is the same entry with
+`planned` cleared: *Mark done*). **Episodes**: a visit or a test may point at one illness /
+injury entry (`episode_id`); the illness card lists the entries pinned to it.
+
+### Catalog (open, in the database, seeded, then grows)
+Everything below is data in the database, not code; a seed (migration) fills it and users and
+imports extend it. Nothing is hard-coded in the UI except the icons of the kinds.
+- **Test kinds** (`health_kinds`, each with its own icon in the app's line icon set in
+  `preview.js`): blood, hormones, urine, imaging, ECG / cardio, functional, endoscopy, microbiology, stool, other.
+- **Areas / specialties** (`health_areas`): orthopedics, cardiology, neurology, endocrinology,
+  dentistry, … (seeded; open).
+- **Parameters** (`health_params`): stable `code` (lowercase `a-z0-9_`, e.g. `ldl_cholesterol`,
+  immutable), name, kind, area, canonical unit, `value_type` (`numeric` | `text` |
+  `qualitative`), aliases (names as printed on documents, other languages), unit conversions
+  (`from unit → factor / offset to the canonical unit`), default reference range (optional).
+- **Descriptive exams** (imaging and the like): `modality` (X-ray, MRI, CT, ultrasound, …),
+  `region` (body region), `side` (`L` | `R` | `both` | none), plus findings text. They have no
+  parameters; they link by *modality + region + side*.
+- **Growth rules.** A name or code the catalog does not know comes in as a **proposed**
+  catalog entry (`status = proposed`) only when its code follows the strict rule; an item that
+  cannot be classified at all is stored as **unclassified, to review** (raw name, value, unit
+  kept). Review panel actions: **Accept** (as is or edited), **Edit**, **Merge into…** (picks
+  an existing parameter; the proposed name becomes an alias of it and its results move over).
+  Accepting never deletes results; an empty answer never overwrites stored data.
+- **Series and links.** Results of one parameter form a series (by `code`); imaging links by
+  modality + region + side; everything links by area (and by episode).
+
+**Summary** (`summary`, every entry, optional): what the entry is about in at most 6 words; the List shows it
+(falls back to a text made from the entry). The AI prompt asks for it.
+
+### Names and groups
+A test belongs to a **group** (its *kind*: blood, hormones, urine, stool, microbiology, serology,
+imaging, …; predefined, the AI picks one) and each catalog parameter lives in a group. Names are
+the **standard international names** (English; Latin for organisms), the way a laboratory
+dictionary such as LOINC names the component, never the language of the document: `name` is that
+name, `printed` the name as the document prints it (kept as an alias, so the next document with
+the same wording matches). Names are never stored in capitals (`tidy`: *HEMOGLOBIN* →
+*Hemoglobin*, doctors and places in Title Case; acronyms of up to 5 letters stay). A name the
+catalog does not know leaves the result *unclassified*; on the entry page the person assigns it
+to a parameter **of the entry's group**, or adds it to that group with one click (*Add as new*:
+code made from the name, unit from the result). There are no LOINC codes in the catalog: the standard names and the printed-name aliases do the matching (decided with the owner).
+
+### Results and units
+A numeric result stores **value + unit as on the document** (`value`, `unit`) plus the value
+converted to the canonical unit (`value_canon`) by the server; the original is always kept. A
+unit without a known conversion keeps `value_canon = NULL` and the result is flagged *unit to
+review*. Optional per result: reference range as printed (`ref_low`, `ref_high`, `ref_text`),
+a flag (`low` / `high` / `normal` computed from the range when both numbers exist, else as
+given), a comment. Qualitative values (`negative`, `positive`, `trace`, …) and text values are
+stored as text.
+
+### Data model (migration appended to `db.MIGRATIONS`)
+```
+health_kinds(code PK, name, icon, sort)
+health_areas(code PK, name, sort)
+health_params(code PK, name, kind, area, unit, value_type, ref_low, ref_high,
+              status /* accepted|proposed */, created_at)
+health_param_aliases(alias PK /* lowercase, folded */, code)
+health_param_units(code, unit, factor, shift, PK(code, unit))    -- unit → canonical unit
+health_entries(id PK, person_id, type /* visit|test|vaccination|illness */, date, end_date,
+               planned, area, kind, title, doctor, place, place_address, reason, findings,
+               recommendations, notes, summary,
+               episode_id /* → illness entry */, modality, region, side,
+               vaccine, disease, dose, batch, due_entry_id /* the planned next dose */,
+               source /* manual|json|mcp */, review /* NULL|unclassified */,
+               import_key, created_at, updated_at)
+health_results(id PK, entry_id, code /* NULL = unclassified */, raw_name, value_num, value_text,
+               unit, value_canon, ref_low, ref_high, ref_text, flag, comment)
+health_dental_codes(code PK, scope /* surface|tooth */, group /* state|mark */, name, color,
+                    sort)                                  -- the catalog of §Dental chart
+health_dental(id PK, entry_id, tooth /* FDI 11–48 */, surfaces /* subset of "MDOBL" */,
+              code, material, note, baseline /* 1 = state as of */)
+health_files(id PK, entry_id, name /* original file name */, ext, size, mime, created_at)
+```
+Indexes: `health_entries(person_id, date)`, `health_results(code)`,
+`health_entries(person_id, type, date)`. Duplicates (JSON import, MCP): same
+**person + date + code** (tests, per result), person + date + type + title (other types).
+
+### API (`/api/health/…`, `person` as everywhere)
+| Method | Path | Purpose |
+|---|---|---|
+| GET / POST | `/health/entries` | List (filters `types`, `kinds`, `picks` = Type-filter leaves, the Time filter `from` / `to` / `last` / `years`; an illness counts by its whole duration) with `span` (first / last day, years) / create (409 when already stored) |
+| GET / PUT / DELETE | `/health/entries/{id}` | One entry with results, dental records, files, pinned entries / replace (files stay) / delete (files go too) |
+| POST | `/health/entries/{id}/done`, `/confirm` | Mark a planned entry done / mark an entry flagged for review as reviewed |
+| POST | `/health/entries/{id}/files` | Upload: the file is the request body, `name` the file name (any file, ≤ 50 MB) |
+| GET / DELETE | `/health/files/{id}` | Serve inline / delete |
+| GET | `/health/catalog` | Kinds, areas, parameters (aliases, units), dental codes, the review lists, counts per type and kind |
+| POST / PUT | `/health/catalog/params`, `/health/catalog/params/{code}` | Add / edit a parameter |
+| POST | `/health/catalog/params/{code}/accept`, `/merge` | Accept a proposed parameter (optionally edited) / `{into}`: it becomes an alias, its results move |
+| POST | `/health/results/{id}/assign` | `{code}`: an unclassified result gets a parameter (its name becomes an alias) |
+| POST | `/health/import/preview`, `/health/import` | JSON (schema v1) → per entry `new` / `duplicate` / `review` / `invalid` with reasons, nothing stored / store `{doc, only}` (the entry numbers to import) |
+| GET | `/health/series?code=`, `/health/prompt` | The results of a parameter in its canonical unit / the generated AI prompt (text) |
+
+### JSON schema v1
+One object; the AI prompt (below) tells the assistant to return exactly this and nothing else.
+`schema_version` is required (`1`). Dates `YYYY-MM-DD`. Unknown fields are refused in the
+preview (listed, nothing guessed).
+```json
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "type": "test",
+      "date": "2026-03-14",
+      "planned": false,
+      "title": "Lipid panel",
+      "kind": "blood",
+      "area": "cardiology",
+      "doctor": "lek. med. Jan Kowalski",
+      "place": "Lab name, branch",
+      "place_address": "1 Example Street, Town",
+      "episode": null,
+      "notes": null,
+      "results": [
+        { "code": "ldl_cholesterol", "name": "LDL cholesterol", "value": 3.1,
+          "unit": "mmol/L", "ref_low": null, "ref_high": 3.0, "ref_text": "< 3,0",
+          "flag": "high", "comment": null },
+        { "code": null, "name": "Anti-XYZ", "value": "negative", "unit": null }
+      ],
+      "exam": null,
+      "files": ["lipid-panel.pdf"]
+    },
+    {
+      "type": "test", "date": "2026-02-02", "kind": "imaging", "title": "Knee MRI",
+      "area": "orthopedics",
+      "exam": { "modality": "MRI", "region": "knee", "side": "L", "findings": "…" },
+      "results": []
+    },
+    {
+      "type": "visit", "date": "2026-04-20", "area": "dentistry", "title": "Check-up",
+      "doctor": "lek. stom. Jan Nowak", "reason": null,
+      "recommendations": "Replace the filling in 47 at the next visit.",
+      "dental": [
+        { "tooth": 16, "surfaces": "OD", "code": "filling", "material": "composite" },
+        { "tooth": 26, "surfaces": "", "code": "crown", "material": "ceramic" },
+        { "tooth": 36, "surfaces": "", "code": "root_canal" }
+      ]
+    },
+    {
+      "type": "vaccination", "date": "2026-05-10", "title": "Tetanus",
+      "vaccine": "Td", "disease": "tetanus", "dose": 2, "batch": null,
+      "next_due": "2027-05-10"
+    },
+    { "type": "illness", "date": "2026-01-05", "end_date": null, "title": "Sprained ankle",
+      "area": "orthopedics", "notes": null }
+  ]
+}
+```
+Rules: `code` null = the server matches `name` by alias, else proposes a catalog item (strict
+code rule) or marks the result unclassified; `value` is a number or a string; `kind` and `area`
+must be catalog codes (unknown → proposed / to review in the preview); `planned` defaults to
+false; `episode` = the `title` + `date` of an illness entry in the same JSON or the stored one;
+`files` lists file names that the user attaches in the preview (matched by name, or by the
+**Entry: …** badge on each dropped file when the JSON holds several entries); `import_key`
+is computed by the server (`person + date + code`, §Data model).
+
+### AI prompt (**Copy prompt**)
+Generated by the server from the **live** catalog (`/api/health/prompt`): the role (extract,
+do not interpret), the schema v1 above with the example, the list of kind and area codes, every
+parameter with code, canonical unit and aliases, the unit and flag rules, the dental notation
+(FDI numbers, surfaces M D O B L), "return only the JSON, no comments, no extra fields,
+`null` for what the document does not say, never invent a value". It carries `schema_version`;
+a changed catalog changes the prompt.
+
+### Attachments
+Any file, at most 50 MB each; images and PDF are recognised by content and shown, everything else is only downloaded. Stored in
+`<data>/health-files/<person>/<entry id>/<file id>.<ext>` next to the database; the folder is
+in `backup.EXTRA_DIRS`, so Settings › Backup (export / restore) covers it. The original name
+is kept in `health_files.name` (never in the path); images and PDF are checked by signature, not by
+extension; files are served only through `/api/health/files/{id}` after the person check.
+Deleting an entry (or a file) deletes the files from disk; the Storage table in Settings › General
+gets a *Health files* line. UI: on the entry page's Attachments card image **thumbnails with zoom** (click: a
+viewer), **PDF tiles** opening in a new tab, a **drag-and-drop zone** on the card, the same
+zone in the manual form and in the JSON import preview.
+
+### Overview
+Top to bottom, one card each, one left and right edge (CHARTS.md):
+1. **Timeline** — time across, the period of the Time filter; a row per entry type (visits,
+   tests, vaccinations, illness). An entry = an icon in the app's line SVG set in `preview.js`:
+   visit (stethoscope), vaccination (syringe), test by kind (blood drop, hormone, urine cup,
+   scan, ECG line, gauge, endoscope, flask), planned = **dashed outline**, **paperclip** badge
+   on an entry with attachments, illness / injury = a **bar over its duration** (open end fades
+   out, with an arrow). Hover: a tooltip with the title and date; click: opens the entry.
+   Icons that would touch shrink, then merge into a dot that opens a list (as Wellbeing).
+2. **Dental chart** (below).
+3. **Entries per period** — stacked columns of visits, tests, vaccinations and illnesses per
+   day, week, month or year (the unit follows the range, as Travels › Overview); key figures
+   on the right.
+4. **Teeth** — always on the Overview, under *Entries per period* (the state today, see Dental chart); empty hint when there are no dental records.
+5. **Test results** — one numeric parameter with at least two readings (a *Parameter* badge at
+   the right of the head picks it; kept while on the tab): a line with a dot per reading (click
+   opens the entry), a fine dense grid in both directions, and the range of the latest reading
+   that has one as shades: good inside it, slightly off, off and far off outside (widths in
+   Manual › Health). Qualitative results are not charted.
+
+The timeline scrolls sideways when its entries would crowd one another (up to 12 times the
+screen width), the row names staying on the left.
+
+### Dental chart
+The *Teeth* card of a dentistry visit shows the teeth as of that visit (`GET /api/health/dental?upto=`):
+for every surface the latest record, tooth marks (crown, implant, missing, to extract, root
+canal…) on the crown or the root; the teeth treated at this visit have a frame. FDI numbers,
+upper jaw above, lower below, roots drawn towards the outside; no legend: pointing at a tooth shows its records and visits, pointing at a record in the table lights its tooth and surfaces (and the other way round). The dental codes (37: states of a surface and marks of a tooth, each with a short description shown as a tip in the records table) are seeded by `health.seed`; a code added later reaches every database at the next start.
+
+### List
+Newest first (planned on top, dashed): one **entry card** each — type icon, date, title, area
+and kind badges, planned / *from AI, to review* marks, the results as a compact table (flag
+coloured, series sparkline optional later), findings, files (thumbnails / tiles), pinned
+entries of an episode, **Edit**, **Mark done**, **Delete** (plain text buttons in the card's
+options panel). Filters are the header badges. A result row links to its series.
+
+### Manual form
+A panel in the style of Map › Options: type (badge + pick list), date, planned, title, area,
+kind, then the fields of the type; for tests rows of *parameter · value · unit* (parameter
+picked from the catalog or typed: unknown ones go to review), for dental visits rows of
+*tooth · surfaces · state or mark*; a file drop zone; **Save**. The same validation as the JSON
+import; the entry goes through the same *new / duplicate / to review* check.
+
+### Dental chart
+FDI numbering in two rows like a dentist's chart: upper 18 … 11 | 21 … 28, lower 48 … 41 |
+31 … 38. Each tooth is own SVG in the app's style (not a copy of a picture): a **crown in
+occlusal view with five surfaces** (mesial, distal, occlusal / incisal, buccal, lingual) over
+its **root outline** (1, 2 or 3 roots by position). The owner's legend is stored as catalog
+codes (`health_dental_codes`, table below), never as strings in the UI; names are English, Polish
+through translations. Colours are the owner's (tokens in CSS, light and dark).
+
+**States** (`scope = surface`: colour of one surface; `scope = tooth`: the whole tooth / roots):
+
+| Code | Colour | PL |
+|---|---|---|
+| `caries` | red | próchnica |
+| `filling` | green | wypełnienie |
+| `needs_endo` | light beige | do leczenia endodontycznego |
+| `root_canal` | yellow-green (roots) | leczony endodontycznie |
+| `resected` | grey-blue | po resekcji |
+| `in_treatment` | pink-violet | w trakcie leczenia |
+| `sealant` | yellow | lak szczelinowy |
+| `observe` | orange | do obserwacji |
+| `non_carious_defect` | blue | ubytek niepróchnicowy |
+| `missing_fragment` | brown | brak fragmentu zęba |
+| `secondary_caries` | magenta | próchnica wtórna |
+| `to_treat` | pale mint | ząb do leczenia |
+
+**Marks** (`scope = tooth`, drawn over the tooth, at most one per tooth unless noted):
+
+| Code | Drawing | PL |
+|---|---|---|
+| `crown` | grey filled crown shape | korona |
+| `bridge_pontic` | grey frame with a white crown inside | przęsło mostu |
+| `implant` | grey screw in place of the root | implant |
+| `denture` | grey crown shape with a pointed bottom | proteza |
+| `cast_post` | thick grey line in the root | wkład koronowo-korzeniowy |
+| `missing` | nothing drawn (only the number) | brak zęba |
+| `missing_bud` | empty grey circle | brak zawiązka |
+| `temp_crown` | light pink crown shape | korona tymczasowa |
+| `standard_post` | thin grey post with two crossbars at the top | wkład standardowy |
+| `veneer` | grey circle with "L" | licówka |
+| `fibre_post` | thin outlined grey post | wkład z włókna szklanego |
+| `impacted` | grey circle with "Z" | ząb zatrzymany |
+| `periapical_lesion` | small red ring at the root apex | zmiana okołowierzchołkowa |
+| `to_extract` | red filled circle with a white × | ząb do usunięcia |
+| `calculus` | small blue wavy line | kamień i osad nazębny |
+
+Posts, a periapical lesion and calculus may combine with a crown or a state; the rest exclude
+each other (the newest wins). A legend card under the chart lists the codes in use plus all
+states (drawn from the catalog).
+- **Records** belong to a dentistry visit: `tooth`, `surfaces` (subset of `MDOBL`, empty for a
+  tooth-wide state or a mark), a `code` from `health_dental_codes`, optional `material` and
+  `note`. A tooth's **current look** is the newest record per surface and per mark group
+  (`missing`, `to_extract` after the visit that removed it; an implant replaces the root).
+- A tooth without history can get a **baseline record** (`baseline = 1`, dated *state as of*).
+  Any later record overrides it.
+- **Hover** a tooth: a tooltip with its number and the visits that touched it (date, code,
+  surfaces). **Click**: a small window listing all linked visits, each opening its entry.
+- Teeth are a view of the data: nothing is stored per tooth besides `health_dental`.
+
+### MCP (the one place the MCP writes; everything else stays read-only, §12e)
+Health gets a **per-person permission** in Settings › MCP, a *Health* badge with a pick list
+**Off | Read | Write | Read + Write** (default Off); stored as the groups `health` (read) and
+`health_write` (add and change entries) of `mcp_persons`.
+- *Read* — `get_health_catalog` (types, kinds, areas, parameters with canonical units and
+  aliases, dental codes with meanings; with Write also the JSON format and an example) and
+  `get_health_entries` (period, type, kind, area, one entry, or `parameter` for one
+  measurement over time in its canonical unit with each reading's range).
+- *Write* — `add_health_entries` and `update_health_entry`, both in **two steps**:
+  1. A call **without `confirm`** stores nothing. It answers with a readable **preview** (what
+     is added; for an update, per field *was → will be*; skipped duplicates and problems) and a
+     short-lived signed **token** bound to the exact request.
+  2. The tool descriptions and the server instructions tell the assistant to **show the preview
+     to the person in the chat and wait for their OK**, then repeat the call with
+     `confirm = token`. The server cannot force the display, but it refuses a `confirm` that does
+     not match the request (or has expired, 15 min), so nothing is stored without a preview of
+     exactly that request.
+- *Update* replaces a given value and adds what is missing (results matched by parameter,
+  dental records by tooth and code); a field left out or sent empty changes nothing; **nothing
+  is ever deleted**; `notes` replaces, `append_notes` appends; the type cannot change.
+- **No review of what an assistant stores** (the entry's source is `mcp`, only bookkeeping).
+  The only review stays the existing one: a result of an unknown parameter waits in *To
+  review*. A wrong value is corrected by the owner with Edit.
+- **Files:** every stored or updated entry comes back with a **signed upload link**
+  (`/mcp/upload/{ticket}`, about 30 minutes, bound to person and entry, no state kept;
+  public path of the MCP port). `GET` is a small self-contained page with a drop zone (the
+  person opens the link from the chat and drops the file), `POST …?name=` takes the file body
+  (any type, at most 50 MB). The link dies when the person stops sharing Health writing.
+- The write path is a **separate short-lived connection** whose SQLite authorizer allows
+  writing only `health_*` tables; the connection of every other tool stays read-only.
+
+### Phases
+1. **Phase 1** (now): migration and seed catalog, API (entries, catalog with accept / merge,
+   JSON import with preview, attachments), the tab with List, manual form, JSON import with
+   file drop zones, entry card with attachments, the AI prompt, Overview › Timeline.
+2. **Phase 2**: dental chart, parameter charts with reference bands, vaccination follow-ups,
+   Manual › Health, Storage line, Settings › Backup check.
+3. **Phase 3** (done): MCP permission, read tools, two-step write tools, upload links.
+
+**Privacy.** No private data and no names of clinics, hospitals or providers anywhere in the
+repository: code, seed catalog, docs, tests, commits. Tests and examples use synthetic data
+only. Fetching the owner's records from any provider is not part of Trailbook.
+
+Formulas (unit conversion, flags) go to `docs/MANUAL.md` when built.
 
 ## 13. Migration to another device (export / restore)
 

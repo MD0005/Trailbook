@@ -308,8 +308,9 @@ def test_protocol(path):
     assert r["protocolVersion"] == protocol.VERSIONS[0]
     assert _rpc(c, token, "notifications/initialized", rid=None).status_code == 202
     tools = _rpc(c, token, "tools/list").json()["result"]["tools"]
-    assert [t["name"] for t in tools] == list(protocol.ORDER) and len(tools) == 25
-    assert all(t["annotations"]["readOnlyHint"] for t in tools)
+    assert [t["name"] for t in tools] == list(protocol.ORDER) and len(tools) == 29
+    writing = {"add_health_entries", "update_health_entry"}  # tests/test_health.py
+    assert all(t["annotations"]["readOnlyHint"] == (t["name"] not in writing) for t in tools)
     assert _rpc(c, token, "resources/list").json()["error"]["code"] == -32601
     # a client of the stateless revision falls back on an empty 400
     r = _rpc(c, token, "server/discover")
@@ -440,7 +441,9 @@ def test_every_tool_answers(path):
         assert not failed, (name, arguments, result)
         assert SECRET_DIR not in json.dumps(result), name
         seen.add(name)
-    assert seen == set(protocol.ORDER)
+    medical = {"get_health_catalog", "get_health_entries", "add_health_entries",
+               "update_health_entry"}  # tests/test_health.py  # fmt: skip
+    assert seen == set(protocol.ORDER) - medical
 
 
 def test_answers_in_detail(path):

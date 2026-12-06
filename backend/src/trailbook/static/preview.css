@@ -1590,12 +1590,21 @@ button[hidden] { display: none !important; }
 .wx-meter i.neg { border-radius: 3.5px 0 0 3.5px; }
 .route-wx-help { padding: 0 2px; line-height: 0; }
 /* indoor conditions: the tile of an activity without a route, and the settings card */
-.room-wx { flex-wrap: wrap; }
+.room-wx { line-height: 16px; white-space: nowrap; }
+.room-first { display: flex; align-items: center; gap: 6px; }
 .room-wx > span + span:not(.wx-aqi) { padding-left: 8px; border-left: 1px solid var(--line); }
+.room-wx .wx-sky { display: block; position: relative; top: -1px; } /* optically level with the digits */
+.act-room .tile-title svg { position: relative; top: -1px; }
 .room-co2 { display: flex; align-items: center; gap: 4px; }
-.room-co2 small { padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-2);
-                  font-size: 9px; font-weight: 700; color: var(--muted); }
-.act-room .route-wx-help { margin-top: 8px; }
+.room-co2 small { font-size: 8px; font-weight: 700; color: var(--muted); }
+.room-wx .wx-aqi { flex-direction: row; gap: 4px; }
+.room-wx .wx-aqi small { font-size: 8px; }
+/* the tile: everything in one row, the meter at its end */
+.room-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.room-row > .room-wx { display: contents; } /* the values and the meter: evenly spread */
+.room-row .room-wx > * { border-left: 0 !important; padding-left: 0 !important; white-space: nowrap; }
+.act-room .route-wx-help { display: flex; align-items: center; padding: 0; }
+.act-room .route-wx-help .wx-meter { width: 56px; }
 .act-col-hr > .act-room { flex: 0 0 auto; }
 .gen-card .room-types { margin-top: 10px; }
 [data-room-card] .card-row { margin-top: 10px; }
@@ -2974,3 +2983,6 @@ td.content-cell:has(.day-parts) { white-space: nowrap; } /* name and its content
 .card.guide { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .guide-steps { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: var(--muted); }
 .guide-steps .now { color: var(--accent); font-weight: 600; }
+
+/* the worst air is burgundy black: a faint rim keeps it seen on the dark tooltip */
+.aq-row u i, .aq-pill i { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .3); }

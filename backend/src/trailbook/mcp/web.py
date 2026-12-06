@@ -9,20 +9,65 @@ import hmac
 import json
 import os
 import re
+import tempfile
 from contextlib import closing
+from html import escape as html_escape
 from pathlib import Path
 from urllib.parse import quote
 
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.requests import ClientDisconnect, Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Route
 
-from .. import db, homeassistant, importer
+from .. import db, health, homeassistant, importer
 from . import access, bundle, protocol
 from .common import Ctx, ToolError
 
+UPLOAD_PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trailbook – add a file</title>
+<style>
+body{font:16px system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;
+background:#f4f4f2;color:#222}
+main{width:min(30rem,92vw)}
+h1{font-size:1.1rem;margin:0 0 .25rem}
+p{margin:.25rem 0 1rem;color:#666}
+label{display:block;border:2px dashed #aaa;border-radius:12px;padding:2.5rem 1rem;
+text-align:center;cursor:pointer;background:#fff}
+label.over{border-color:#2a6;background:#eefaf2}
+input{display:none}
+ul{list-style:none;padding:0;margin:1rem 0 0}
+li{padding:.35rem 0;border-bottom:1px solid #ddd}
+.ok{color:#176b3a}.bad{color:#b3261e}
+</style></head><body><main>
+<h1>Add a file to the entry</h1>
+<p>{{title}}</p>
+<label id="drop"><input id="file" type="file" multiple>
+Drop a file here or click to choose (PDF, photo or any file, up to 50 MB)</label>
+<ul id="log"></ul>
+</main>
+<script>
+const log = document.getElementById("log"), drop = document.getElementById("drop");
+async function send(file) {
+  const li = document.createElement("li");
+  li.textContent = file.name + " …";
+  log.prepend(li);
+  try {
+    const r = await fetch(location.pathname + "?name=" + encodeURIComponent(file.name),
+      { method: "POST", body: file });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.status);
+    li.textContent = file.name + " – added"; li.className = "ok";
+  } catch (e) { li.textContent = file.name + " – " + e.message; li.className = "bad"; }
+}
+document.getElementById("file").onchange = (e) => { [...e.target.files].forEach(send); e.target.value = ""; };
+["dragover", "dragenter"].forEach((n) => drop.addEventListener(n, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach((n) => drop.addEventListener(n, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", (e) => [...e.dataTransfer.files].forEach(send));
+</script></body></html>
+"""  # noqa: E501
 PORT_ENV = "TRAILBOOK_MCP_PORT"  # set in the container: an extra port with only the MCP
 MAX_BODY = 1_000_000
 
@@ -38,7 +83,7 @@ def is_public_path(path: str) -> bool:
     """The paths with their own access check (the MCP token or a signed link): exactly the
     two MCP routes. One segment after /mcp/file/: a longer path (`x/../..`) matches no route
     and would reach the app's files."""
-    return path == "/mcp" or re.fullmatch(r"/mcp/file/[^/]+", path) is not None
+    return path == "/mcp" or re.fullmatch(r"/mcp/(file|upload)/[^/]+", path) is not None
 
 
 class PortGuard:
@@ -81,7 +126,7 @@ def routes(db_path: str, port: int | None = None) -> list[Route]:
             same = hmac.compare_digest(current.encode(), secret.encode())
             if not access.enabled(c) or not same:
                 raise ToolError("MCP is off or the token was replaced")
-            yield Ctx(c, access.grants(c), data_dir, secret, base)
+            yield Ctx(c, access.grants(c), data_dir, secret, base, db_path=Path(db_path))
 
     def state() -> tuple[bool, str | None]:
         with closing(access.read_only(db_path)) as c:
@@ -148,7 +193,7 @@ def routes(db_path: str, port: int | None = None) -> list[Route]:
         def work():
             on, secret = state()
             what = access.open_ticket(secret, request.path_params["ticket"]) if secret else None
-            if not on or what is None:
+            if not on or what is None or "op" in what:
                 raise HTTPException(404, "the link is not valid any more: ask for a new one")
             try:
                 with context(base_url(request), secret) as ctx:
@@ -165,6 +210,71 @@ def routes(db_path: str, port: int | None = None) -> list[Route]:
                 "Cache-Control": "no-store",
             },
         )
+
+    # ---- Health: attaching a file to an entry from the assistant's link ---------------------
+
+    def upload_target(request: Request) -> tuple[str, str, int, str]:
+        """(secret, person id, entry id, entry title) a valid upload link points to."""
+        on, secret = state()
+        what = access.open_ticket(secret, request.path_params["ticket"]) if secret else None
+        if not on or not what or what.get("op") != "health_upload":
+            raise HTTPException(404, "the link is not valid any more: ask for a new one")
+        pid, eid = what["p"], what["e"]
+        try:
+            with context(base_url(request), secret) as ctx:
+                if not ctx.has(pid, "health_write"):
+                    raise ToolError("not shared for writing")
+                row = health.get_row(ctx.conn, pid, eid)
+        except (ToolError, health.HealthError) as exc:
+            raise HTTPException(404, "the link is not valid any more") from exc
+        return secret, pid, eid, f"{row['date']}  {row['title']}"
+
+    async def upload_page(request: Request):
+        _, _, _, title = await run_in_threadpool(upload_target, request)
+        return HTMLResponse(
+            UPLOAD_PAGE.replace("{{title}}", html_escape(title)),
+            headers={
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; "
+                "script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; "
+                "form-action 'none'",
+                "Referrer-Policy": "no-referrer",
+            },
+        )
+
+    async def upload_file(request: Request):
+        _, pid, eid, _ = await run_in_threadpool(upload_target, request)
+        if int(request.headers.get("content-length") or 0) > health.MAX_FILE:
+            raise HTTPException(413, "a file may be at most 50 MB")
+        folder = data_dir / health.FILES_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=folder, suffix=".part")
+        tmp = Path(tmp_name)
+        try:
+            size = 0
+            with os.fdopen(fd, "wb") as out:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > health.MAX_FILE:
+                        raise HTTPException(413, "a file may be at most 50 MB")
+                    out.write(chunk)
+
+            def store():
+                upload_target(request)  # the link and the permission, once more before writing
+                with closing(access.health_writer(db_path)) as w:
+                    return health.add_file(
+                        w, data_dir, pid, eid, request.query_params.get("name") or "", tmp
+                    )
+
+            try:
+                info = await run_in_threadpool(store)
+            except health.HealthError as exc:
+                raise HTTPException(exc.status, str(exc)) from exc
+            return JSONResponse(info, status_code=201)
+        except ClientDisconnect:
+            return Response(status_code=499)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     # ---- Settings > MCP (the app's own API, behind its login) -----------------------------
 
@@ -224,6 +334,8 @@ def routes(db_path: str, port: int | None = None) -> list[Route]:
     return [
         Route("/mcp", endpoint, methods=["GET", "POST", "DELETE"]),
         Route("/mcp/file/{ticket}", download),
+        Route("/mcp/upload/{ticket}", upload_page),
+        Route("/mcp/upload/{ticket}", upload_file, methods=["POST"]),
         Route("/api/mcp", settings_get),
         Route("/api/mcp", settings_put, methods=["PUT"]),
         Route("/api/mcp/token", new_token, methods=["POST"]),

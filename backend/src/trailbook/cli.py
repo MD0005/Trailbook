@@ -31,6 +31,14 @@ from . import (
 
 log = logging.getLogger("trailbook.import")
 
+# What the run's log lines call it, by trigger (the others: "Import run").
+_RUN_NAMES = {
+    "schedule": "Scheduled check of the folder and Garmin",
+    "garmin-web-schedule": "Scheduled Garmin extra data run",
+    "garmin-web-now": "Garmin extra data run",
+    "garmin-web": "Garmin extra data run",
+}
+
 
 def _set_low_priority() -> None:
     if hasattr(os, "nice"):
@@ -70,7 +78,8 @@ def cmd_scan(conn, args) -> int:
 
     started = importer.now_iso()
     jobs.write_progress(conn, state="running", phase="scan", started_at=started)
-    log.info("Import run started (%s)", trigger)
+    what = _RUN_NAMES.get(trigger, "Import run")
+    log.info("%s started (%s)", what, trigger)
     try:
         for line in travel.run_pending(conn, uploads_dir):
             log.info("Travels %s", line)
@@ -255,8 +264,8 @@ def cmd_scan(conn, args) -> int:
     )  # fmt: skip
     jobs.write_progress(conn, state="finished", started_at=started, finished_at=finished, **counts)
     (log.warning if result.errors else log.info)(
-        "Import run finished: %s new files, %s imported, %s skipped, %s duplicates, %s errors",
-        scan.new, result.imported, result.skipped, result.duplicates, result.errors,
+        "%s finished: %s new files, %s imported, %s skipped, %s duplicates, %s errors",
+        what, scan.new, result.imported, result.skipped, result.duplicates, result.errors,
     )  # fmt: skip
     return 0
 

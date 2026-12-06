@@ -141,7 +141,6 @@ class Scheduler:
             if self.job.running():
                 await asyncio.sleep(60)
                 continue
-            log.info("starting scheduled import run (%s)", trigger)
             if not self.job.start(trigger=trigger):
                 continue
             # Wait for the run to finish so the next due time is based on it.

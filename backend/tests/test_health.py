@@ -1,0 +1,667 @@
+"""Health: catalog, entries, JSON import, files (health.py, healthapi.py, SPEC §12g).
+
+Synthetic data only."""
+
+import json
+import sqlite3
+from contextlib import closing
+
+import pytest
+from starlette.testclient import TestClient
+
+from trailbook import backup, db, health
+from trailbook.api import create_app
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
+PDF = b"%PDF-1.4\n" + b"0" * 64
+
+
+@pytest.fixture
+def client(tmp_path):
+    path = tmp_path / "t.db"
+    with db.connect(path) as c:
+        c.execute("INSERT INTO persons (id, label) VALUES ('anna', 'Anna')")
+    app = create_app(path)
+    with TestClient(app) as cl:
+        cl.path = path
+        yield cl
+
+
+def lipid(**over):
+    e = {
+        "type": "test", "date": "2026-03-14", "title": "Lipid panel", "kind": "blood",
+        "results": [
+            {"code": "ldl_cholesterol", "name": "LDL", "value": 120, "unit": "mg/dL",
+             "ref_high": 115},
+            {"code": None, "name": "Hemoglobina", "value": "14,2", "unit": "g/dL"},
+        ],
+    }  # fmt: skip
+    return {**e, **over}
+
+
+def test_seed_is_idempotent_and_has_the_catalog(tmp_path):
+    c = db.connect(tmp_path / "t.db")
+    health.seed(c)
+    health.seed(c)
+    cat = health.catalog(c)
+    assert {k["code"] for k in cat["kinds"]} >= {"blood", "imaging", "cardio", "endoscopy"}
+    assert "dentistry" in {a["code"] for a in cat["areas"]}
+    assert {d["code"] for d in cat["dental_codes"]} >= {"caries", "root_canal", "to_extract"}
+    assert sum(1 for d in cat["dental_codes"] if d["grp"] == "state") == 15
+
+
+def test_numeric_result_is_converted_and_the_original_kept(client):
+    r = client.post("/api/health/entries?person=anna", json=lipid())
+    assert r.status_code == 201, r.text
+    res = {x["raw_name"]: x for x in r.json()["results"]}
+    ldl = res["LDL"]
+    assert ldl["unit"] == "mg/dL" and ldl["value_num"] == 120
+    assert ldl["value_canon"] == pytest.approx(3.1032, abs=1e-4)  # mmol/L
+    assert ldl["flag"] == "high"  # 120 > the printed range 115
+    hb = res["Hemoglobina"]  # matched by alias, comma decimal read
+    assert hb["code"] == "hemoglobin" and hb["value_num"] == 14.2
+
+
+def test_unknown_items_are_proposed_or_unclassified_and_can_be_reviewed(client):
+    e = lipid(results=[
+        {"code": "anti_xyz_igg", "name": "Anti-XYZ IgG", "value": "negative"},
+        {"code": None, "name": "Strange thing", "value": 4, "unit": "u"},
+    ])  # fmt: skip
+    entry = client.post("/api/health/entries?person=anna", json=e).json()
+    assert entry["review"] == "unclassified"
+    cat = client.get("/api/health/catalog?person=anna").json()
+    assert [p["code"] for p in cat["review"]["proposed"]] == ["anti_xyz_igg"]
+    [loose] = cat["review"]["unclassified"]
+    assert loose["raw_name"] == "Strange thing"
+    # accept the proposal, assign the loose result to a known parameter
+    assert (
+        client.post("/api/health/catalog/params/anti_xyz_igg/accept?person=anna").json()["status"]
+        == "accepted"
+    )
+    r = client.post(f"/api/health/results/{loose['id']}/assign?person=anna", json={"code": "crp"})
+    assert r.status_code == 204
+    cat = client.get("/api/health/catalog?person=anna").json()
+    assert cat["review"] == {"proposed": [], "unclassified": []}
+    # the name is an alias now: the next document needs no review
+    again = lipid(
+        date="2026-04-01", results=[{"name": "Strange thing", "value": 1, "unit": "mg/L"}]
+    )
+    assert (
+        client.post("/api/health/entries?person=anna", json=again).json()["results"][0]["code"]
+        == "crp"
+    )
+
+
+def test_merge_adds_an_alias_and_moves_results(client):
+    e = lipid(
+        results=[
+            {"code": "chol_total_x", "name": "Cholesterol total", "value": 5, "unit": "mmol/L"}
+        ]
+    )
+    client.post("/api/health/entries?person=anna", json=e)
+    r = client.post(
+        "/api/health/catalog/params/chol_total_x/merge?person=anna",
+        json={"into": "total_cholesterol"},
+    )
+    assert r.status_code == 200
+    [entry] = client.get("/api/health/entries?person=anna").json()["entries"]
+    assert entry["results"][0]["code"] == "total_cholesterol"
+    assert health.alias_code(db.connect(client.path), "Cholesterol total") == "total_cholesterol"
+
+
+def test_unit_without_conversion_is_flagged_for_review(client):
+    e = lipid(results=[{"code": "crp", "name": "CRP", "value": 3, "unit": "stones"}])
+    [res] = client.post("/api/health/entries?person=anna", json=e).json()["results"]
+    assert res["value_canon"] is None and res["unit_review"] is True and res["value_num"] == 3
+
+
+def test_json_import_preview_and_duplicates(client):
+    doc = {"schema_version": 1, "entries": [
+        lipid(),
+        {"type": "illness", "date": "2026-01-05", "title": "Sprained ankle", "area": "orthopedics"},
+        {"type": "visit", "date": "2026-01-09", "title": "Ankle check", "area": "orthopedics",
+         "episode": {"title": "Sprained ankle", "date": "2026-01-05"}},
+        {"type": "bogus", "date": "2026-13-45", "title": "x", "surprise": 1},
+    ]}  # fmt: skip
+    pv = client.post("/api/health/import/preview?person=anna", json=doc).json()
+    assert [i["status"] for i in pv["items"]] == ["new", "new", "new", "invalid"]
+    assert any("unknown field: surprise" in e for e in pv["items"][3]["errors"])
+    stored = client.post("/api/health/import?person=anna", json={"doc": doc}).json()["stored"]
+    assert [s["index"] for s in stored] == [0, 1, 2]
+    visit = next(
+        e
+        for e in client.get("/api/health/entries?person=anna").json()["entries"]
+        if e["title"] == "Ankle check"
+    )
+    assert visit["episode_title"] == "Sprained ankle"
+    again = client.post("/api/health/import/preview?person=anna", json=doc).json()
+    assert [i["status"] for i in again["items"]] == [
+        "duplicate",
+        "duplicate",
+        "duplicate",
+        "invalid",
+    ]
+    # a manual entry with the same date and results is refused too
+    assert client.post("/api/health/entries?person=anna", json=lipid()).status_code == 409
+
+
+def test_partly_stored_results_are_skipped(client):
+    client.post(
+        "/api/health/entries?person=anna",
+        json=lipid(results=[{"code": "crp", "name": "CRP", "value": 1, "unit": "mg/L"}]),
+    )
+    doc = {"schema_version": 1, "entries": [lipid(results=[
+        {"code": "crp", "name": "CRP", "value": 1, "unit": "mg/L"},
+        {"code": "tsh", "name": "TSH", "value": 2, "unit": "mIU/L"},
+    ])]}  # fmt: skip
+    [item] = client.post("/api/health/import/preview?person=anna", json=doc).json()["items"]
+    assert item["status"] == "new" and item["skip"] == [0]
+    client.post("/api/health/import?person=anna", json={"doc": doc})
+    day = client.get("/api/health/entries?person=anna&from=2026-03-14&to=2026-03-14").json()[
+        "entries"
+    ]
+    assert sorted(r["code"] for e in day for r in e["results"]) == ["crp", "tsh"]
+
+
+def test_schema_version_is_required(client):
+    r = client.post("/api/health/import/preview?person=anna", json={"entries": []})
+    assert r.status_code == 400 and "schema_version" in r.json()["error"]
+
+
+def test_vaccination_creates_the_planned_next_dose(client):
+    e = {"type": "vaccination", "date": "2026-05-10", "title": "Tetanus", "vaccine": "Td",
+         "dose": 2, "next_due": "2027-05-10"}  # fmt: skip
+    client.post("/api/health/entries?person=anna", json=e)
+    rows = client.get("/api/health/entries?person=anna").json()["entries"]
+    planned = [r for r in rows if r["planned"]]
+    assert len(planned) == 1 and planned[0]["date"] == "2027-05-10" and planned[0]["dose"] == 3
+    client.post(f"/api/health/entries/{planned[0]['id']}/done?person=anna")
+    assert not any(
+        r["planned"] for r in client.get("/api/health/entries?person=anna").json()["entries"]
+    )
+
+
+def test_dental_records_and_codes(client):
+    e = {"type": "visit", "date": "2026-04-20", "title": "Check-up", "area": "dentistry",
+         "dental": [{"tooth": 16, "surfaces": "do", "code": "filling"}]}  # fmt: skip
+    entry = client.post("/api/health/entries?person=anna", json=e).json()
+    assert entry["dental"][0]["surfaces"] == "DO" and entry["dental"][0]["code_name"] == "Filling"
+    bad = {**e, "date": "2026-04-21", "dental": [{"tooth": 19, "code": "filling"}]}
+    assert client.post("/api/health/entries?person=anna", json=bad).status_code == 400
+    bad["dental"] = [{"tooth": 16, "code": "nonsense"}]
+    assert client.post("/api/health/entries?person=anna", json=bad).status_code == 400
+
+
+def test_filters_and_illness_overlap(client):
+    client.post("/api/health/entries?person=anna", json=lipid())
+    flu = {"type": "illness", "date": "2026-03-01", "end_date": "2026-03-20", "title": "Flu"}
+    client.post("/api/health/entries?person=anna", json=flu)
+
+    def get(q):
+        r = client.get(f"/api/health/entries?person=anna&{q}")
+        return [e["title"] for e in r.json()["entries"]]
+
+    assert get("types=illness") == ["Flu"]
+    assert get("kinds=blood") == ["Lipid panel"]
+    assert get("from=2026-03-15&to=2026-03-30") == ["Flu"]  # the illness overlaps the period
+    assert sorted(get("years=2026")) == ["Flu", "Lipid panel"] and get("years=2025") == []
+
+
+def test_files_are_stored_served_and_removed_with_the_entry(client, tmp_path):
+    eid = client.post("/api/health/entries?person=anna", json=lipid()).json()["id"]
+    url = f"/api/health/entries/{eid}/files?person=anna&name="
+    other = client.post(url + "notes.TXT", content=b"plain text")  # any file is kept
+    assert other.status_code == 201 and other.json()["mime"] == "application/octet-stream"
+    got = client.get(f"/api/health/files/{other.json()['id']}?person=anna")
+    assert got.headers["content-disposition"] == "attachment"
+    r = client.post(url + "..\\evil/scan one.png", content=PNG)
+    assert r.status_code == 201 and r.json()["name"] == "scan one.png"
+    pdf = client.post(url + "doc.pdf", content=PDF).json()
+    folder = tmp_path / "health-files" / "anna" / str(eid)
+    assert sorted(p.suffix for p in folder.iterdir()) == [".pdf", ".png", ".txt"]
+    got = client.get(f"/api/health/files/{pdf['id']}?person=anna")
+    assert got.status_code == 200 and got.headers["content-type"] == "application/pdf"
+    assert got.content == PDF
+    assert client.get(f"/api/health/files/{pdf['id']}?person=nobody").status_code == 400
+    assert client.delete(f"/api/health/files/{pdf['id']}?person=anna").status_code == 204
+    assert client.get(f"/api/health/files/{pdf['id']}?person=anna").status_code == 404
+    assert client.delete(f"/api/health/entries/{eid}?person=anna").status_code == 204
+    assert not folder.exists()
+
+
+def test_prompt_comes_from_the_live_catalog(client):
+    first = client.get("/api/health/prompt").text
+    assert "schema_version: 1" in first and "ldl_cholesterol" in first and "Example" in first
+    client.post("/api/health/catalog/params?person=anna", json={
+        "code": "my_marker", "name": "My marker", "kind": "blood", "unit": "u/L"})  # fmt: skip
+    assert "my_marker" in client.get("/api/health/prompt").text
+
+
+def test_health_files_are_in_the_backup():
+    assert "health-files" in backup.EXTRA_DIRS
+
+
+def test_each_person_sees_only_their_own(client):
+    with db.connect(client.path) as c:
+        c.execute("INSERT INTO persons (id, label) VALUES ('ben', 'Ben')")
+    eid = client.post("/api/health/entries?person=anna", json=lipid()).json()["id"]
+    assert client.get("/api/health/entries?person=ben").json()["entries"] == []
+    assert client.get(f"/api/health/entries/{eid}?person=ben").status_code == 404
+    assert client.delete(f"/api/health/entries/{eid}?person=ben").status_code == 404
+
+
+def test_visit_keeps_facility_address_doctor_and_recommendations(client):
+    e = {
+        "type": "visit", "date": "2026-05-12", "title": "Orthopedic consultation",
+        "area": "orthopedics", "doctor": "lek. med. Jan Kowalski", "place": "Clinic, Main branch",
+        "place_address": "1 Example Street, Town", "reason": "Knee pain",
+        "findings": "Tendon overload.", "recommendations": "X-ray, exercises, follow-up.",
+    }  # fmt: skip
+    r = client.post("/api/health/entries?person=anna", json=e)
+    assert r.status_code == 201, r.text
+    got = r.json()
+    for k in ("doctor", "place", "place_address", "reason", "findings", "recommendations"):
+        assert got[k] == e[k]
+    # an open referral is a planned test
+    ref = {"type": "test", "date": "2026-05-12", "title": "Knee X-ray", "kind": "imaging",
+           "planned": True, "notes": "referral 123",
+           "exam": {"modality": "X-ray", "region": "knee", "side": "R"}}  # fmt: skip
+    assert client.post("/api/health/entries?person=anna", json=ref).json()["planned"] is True
+    assert "recommendations" in client.get("/api/health/prompt").text
+
+
+def test_capitals_are_tidied_and_a_new_parameter_joins_the_group_of_its_entry(client):
+    doc = {
+        "schema_version": 1,
+        "entries": [
+            {
+                "type": "test", "date": "2026-02-01", "title": "Stool", "kind": "stool",
+                "place": "SAMPLE LABORATORY NAME",
+                "results": [
+                    {"name": "STOOL CULTURE SALMONELLA", "printed": "POSIEW SALMONELLA",
+                     "value": "negative"},
+                ],
+            }
+        ],
+    }  # fmt: skip
+    r = client.post("/api/health/import?person=anna", json={"doc": doc, "only": None})
+    assert r.status_code == 200
+    e = client.get("/api/health/entries?person=anna").json()["entries"][0]
+    assert e["place"] == "Sample Laboratory Name" and e["review"] == "unclassified"
+    res = e["results"][0]
+    assert res["std_name"] == "Stool culture salmonella" and res["raw_name"] == "Posiew salmonella"
+    p = client.post(f"/api/health/results/{res['id']}/new-param?person=anna", json={})
+    assert p.status_code == 200 and p.json()["kind"] == "stool"
+    e = client.get(f"/api/health/entries/{e['id']}?person=anna").json()
+    assert e["results"][0]["code"] == p.json()["code"] and e["review"] is None
+
+
+def test_history_lists_the_readings_of_a_repeated_parameter(client):
+    ids = []
+    for date, v in (("2025-01-10", 110), ("2025-06-10", 120), ("2026-01-10", 130)):
+        r = client.post(
+            "/api/health/entries?person=anna",
+            json=lipid(date=date, results=[{"code": "ldl_cholesterol", "name": "LDL", "value": v,
+                                            "unit": "mg/dL", "ref_high": 115}]),
+        )  # fmt: skip
+        ids.append(r.json()["id"])
+    h = client.get(f"/api/health/entries/{ids[1]}/history?person=anna").json()
+    pts = h["ldl_cholesterol"]["points"]
+    assert [p["entry_id"] for p in pts] == ids
+    assert [p["value"] for p in pts] == sorted(p["value"] for p in pts)  # canonical unit, rising
+    # a parameter read once has no tile
+    one = client.post("/api/health/entries?person=anna", json=lipid(date="2027-01-01")).json()
+    assert (
+        "hemoglobin"
+        not in client.get(f"/api/health/entries/{one['id']}/history?person=anna").json()
+    )
+
+
+def test_dental_state_keeps_the_latest_record_of_every_surface(client):
+    def visit(date, records):
+        r = client.post(
+            "/api/health/entries?person=anna",
+            json={"type": "visit", "date": date, "title": "Dentist", "area": "dentistry",
+                  "dental": records},
+        )  # fmt: skip
+        assert r.status_code == 201, r.text
+
+    visit("2025-01-01", [{"tooth": 16, "surfaces": "MO", "code": "caries"},
+                         {"tooth": 36, "surfaces": "", "code": "crown"}])  # fmt: skip
+    visit("2025-06-01", [{"tooth": 16, "surfaces": "O", "code": "filling"},
+                         {"tooth": 36, "surfaces": "", "code": "to_extract"}])  # fmt: skip
+    visit("2026-01-01", [{"tooth": 16, "surfaces": "D", "code": "observe"}])
+    early = client.get("/api/health/dental?person=anna&upto=2025-03-01").json()
+    assert {s: m["code"] for s, m in early["16"]["surfaces"].items()} == {
+        "M": "caries",
+        "O": "caries",
+    }
+    late = client.get("/api/health/dental?person=anna&upto=2026-06-01").json()
+    assert {s: m["code"] for s, m in late["16"]["surfaces"].items()} == {
+        "M": "caries",
+        "O": "filling",
+        "D": "observe",
+    }
+    assert set(late["36"]["marks"]) == {"crown", "to_extract"} and late["36"]["surfaces"] == {}
+    # a plan to extract does not erase the fillings
+    visit("2026-03-01", [{"tooth": 16, "surfaces": "", "code": "to_extract"}])
+    last = client.get("/api/health/dental?person=anna&upto=2026-06-01").json()
+    assert "O" in last["16"]["surfaces"] and "to_extract" in last["16"]["marks"]
+
+
+def test_range_limits_are_converted_like_the_value_with_the_shift(client):
+    """HbA1c: mmol/mol -> % is x 0,09148 + 2,152, so the limit 42 is about 5,99 %."""
+    ids = []
+    for date, v in (("2025-01-01", 40), ("2026-01-01", 48)):
+        r = client.post(
+            "/api/health/entries?person=anna",
+            json={"type": "test", "date": date, "title": "HbA1c", "kind": "blood",
+                  "results": [{"code": "hba1c", "name": "HbA1c", "value": v, "unit": "mmol/mol",
+                               "ref_high": 42}]},
+        )  # fmt: skip
+        ids.append(r.json()["id"])
+    want = 42 * 0.09148 + 2.152
+    shown = client.get(f"/api/health/entries/{ids[0]}?person=anna").json()["results"][0]
+    assert shown["ref_high_canon"] == pytest.approx(want, abs=1e-3)
+    hist = client.get(f"/api/health/entries/{ids[0]}/history?person=anna").json()["hba1c"]
+    assert [p["ref_high"] for p in hist["points"]] == pytest.approx([want, want], abs=1e-3)
+    series = client.get("/api/health/series?person=anna&code=hba1c").json()["points"]
+    assert series[0]["ref_high_canon"] == pytest.approx(want, abs=1e-3)
+
+
+def test_a_result_of_another_person_cannot_be_assigned(client):
+    with db.connect(client.path) as c:
+        c.execute("INSERT INTO persons (id, label) VALUES ('ben', 'Ben')")
+    odd = lipid(results=[{"code": None, "name": "Zzz unknown marker", "value": 3, "unit": "u"}])
+    eid = client.post("/api/health/entries?person=anna", json=odd).json()["id"]
+    res = client.get(f"/api/health/entries/{eid}?person=anna").json()["results"]
+    loose = next(r for r in res if r["code"] is None)
+    url = f"/api/health/results/{loose['id']}/assign"
+    assert client.post(url + "?person=ben", json={"code": "ldl_cholesterol"}).status_code == 404
+    got = client.get(f"/api/health/entries/{eid}?person=anna").json()["results"]
+    assert next(r for r in got if r["id"] == loose["id"])["code"] is None
+    assert client.post(url + "?person=anna", json={"code": "hemoglobin"}).status_code == 204
+
+
+def test_editing_a_vaccination_moves_its_planned_next_dose(client):
+    e = {"type": "vaccination", "date": "2026-05-10", "title": "Tetanus", "vaccine": "Td",
+         "dose": 1, "next_due": "2027-05-10"}  # fmt: skip
+    eid = client.post("/api/health/entries?person=anna", json=e).json()["id"]
+    shown = client.get(f"/api/health/entries/{eid}?person=anna").json()
+    assert shown["next_due"] == "2027-05-10"
+    r = client.put(f"/api/health/entries/{eid}?person=anna", json={**e, "next_due": "2027-08-01"})
+    assert r.status_code == 200, r.text
+    planned = [x for x in client.get("/api/health/entries?person=anna").json()["entries"]
+               if x["planned"]]  # fmt: skip
+    assert [p["date"] for p in planned] == ["2027-08-01"]
+    # a form without the date leaves the planned dose alone
+    client.put(f"/api/health/entries/{eid}?person=anna", json={**e, "next_due": None})
+    assert len([x for x in client.get("/api/health/entries?person=anna").json()["entries"]
+                if x["planned"]]) == 1  # fmt: skip
+    # an entry with no next dose gets one when a date is added
+    e2 = {**e, "title": "Flu", "next_due": None}
+    e2id = client.post("/api/health/entries?person=anna", json=e2).json()["id"]
+    client.put(f"/api/health/entries/{e2id}?person=anna", json={**e2, "next_due": "2027-01-01"})
+    rows = client.get("/api/health/entries?person=anna").json()["entries"]
+    dates = sorted(x["date"] for x in rows if x["planned"])
+    assert dates == ["2027-01-01", "2027-08-01"]
+
+
+# ---- MCP (mcp/medical.py) ---------------------------------------------------------------
+
+
+def _mcp(client, groups):
+    r = client.put("/api/mcp", json={"enabled": True, "persons": {"anna": groups}})
+    assert r.status_code == 200, r.text
+    token = r.json()["token"]
+
+    def call(name, **arguments):
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": name, "arguments": arguments}}  # fmt: skip
+        r = client.post("/mcp", json=body, headers={"Authorization": f"Bearer {token}"})
+        assert r.status_code == 200, r.text
+        result = r.json()["result"]
+        text = result["content"][0]["text"]
+        return (text, True) if result.get("isError") else (json.loads(text), False)
+
+    def listed():
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        r = client.post("/mcp", json=body, headers={"Authorization": f"Bearer {token}"})
+        return {t["name"]: t for t in r.json()["result"]["tools"]}
+
+    call.listed = listed
+    call.token = token
+    return call
+
+
+def _rows(client, sql, *args):
+    with closing(db.connect(client.path, apply_migrations=False)) as c:
+        return [dict(r) for r in c.execute(sql, args)]
+
+
+VISIT = {
+    "type": "visit", "date": "2026-02-10", "title": "Check-up", "area": "dentistry",
+    "notes": "first", "dental": [{"tooth": 16, "surfaces": "O", "code": "filling"}],
+}  # fmt: skip
+
+
+def test_mcp_health_is_off_until_shared(client):
+    call = _mcp(client, ["activities"])
+    names = call.listed()
+    assert not any(n.startswith(("get_health_e", "get_health_c", "add_health", "update_health"))
+                   for n in names)  # fmt: skip
+    text, failed = call("get_health_entries", person_id="anna")
+    assert failed
+
+
+def test_mcp_read_only_cannot_write(client):
+    call = _mcp(client, ["health"])
+    names = call.listed()
+    assert "get_health_entries" in names and "get_health_catalog" in names
+    assert "add_health_entries" not in names
+    assert names["get_health_entries"]["annotations"]["readOnlyHint"] is True
+    text, failed = call("add_health_entries", person_id="anna", entries=[VISIT])
+    assert failed
+    cat, _ = call("get_health_catalog")
+    assert "entry_format" not in cat and cat["dental_codes"] and cat["parameters"]
+
+
+def test_mcp_add_is_two_steps(client):
+    call = _mcp(client, ["health", "health_write"])
+    names = call.listed()
+    assert names["add_health_entries"]["annotations"]["readOnlyHint"] is False
+    assert "entry_format" in call("get_health_catalog")[0]
+    first, failed = call("add_health_entries", person_id="anna", entries=[VISIT, lipid()])
+    assert not failed and first["stored"] is False, first
+    assert first["will_add"] == 2, first
+    assert any("Check-up" in line for line in first["preview"]) and first["confirm"]
+    assert _rows(client, "SELECT * FROM health_entries") == []  # the preview wrote nothing
+    # another request does not match the token
+    text, failed = call("add_health_entries", person_id="anna", entries=[VISIT],
+                        confirm=first["confirm"])  # fmt: skip
+    assert failed and "does not match" in text
+    assert _rows(client, "SELECT * FROM health_entries") == []
+    done, failed = call("add_health_entries", person_id="anna", entries=[VISIT, lipid()],
+                        confirm=first["confirm"])  # fmt: skip
+    assert not failed and done["stored"] is True and len(done["added"]) == 2
+    rows = _rows(client, "SELECT source, review FROM health_entries ORDER BY id")
+    assert [r["source"] for r in rows] == ["mcp", "mcp"]
+    assert [r["review"] for r in rows] == [None, None]  # no review of what an assistant added
+    odd = {"type": "test", "date": "2026-04-01", "title": "Odd", "kind": "blood",
+           "results": [{"name": "Zzyzx marker", "value": 3, "unit": "u"}]}  # fmt: skip
+    p2, _ = call("add_health_entries", person_id="anna", entries=[odd])
+    call("add_health_entries", person_id="anna", entries=[odd], confirm=p2["confirm"])
+    review = _rows(client, "SELECT review FROM health_entries WHERE title = 'Odd'")
+    assert review[0]["review"] == "unclassified"  # only a new kind of result waits
+    assert all("/mcp/upload/" in a["upload_link"] for a in done["added"])
+    # asked again: already stored
+    again, _ = call("add_health_entries", person_id="anna", entries=[VISIT])
+    assert again["will_add"] == 0 and "confirm" not in again
+
+
+def test_mcp_invalid_entries_are_not_confirmed(client):
+    call = _mcp(client, ["health_write"])
+    first, _ = call("add_health_entries", person_id="anna",
+                    entries=[{"type": "visit", "title": "No date"}])  # fmt: skip
+    assert first["will_add"] == 0 and first["not_added"][0]["problems"]
+    assert "confirm" not in first
+
+
+def test_mcp_update_replaces_adds_and_never_deletes(client):
+    call = _mcp(client, ["health", "health_write"])
+    first, _ = call("add_health_entries", person_id="anna", entries=[VISIT])
+    call("add_health_entries", person_id="anna", entries=[VISIT], confirm=first["confirm"])
+    eid = _rows(client, "SELECT id FROM health_entries")[0]["id"]
+    args = {"person_id": "anna", "entry_id": eid,
+            "changes": {"title": "Check-up 2", "doctor": "", "reason": None,
+                        "dental": [{"tooth": 16, "code": "filling", "surfaces": "OD"},
+                                   {"tooth": 17, "surfaces": "", "code": "caries"}]},
+            "append_notes": "second"}  # fmt: skip
+    preview, failed = call("update_health_entry", **args)
+    assert not failed and preview["stored"] is False
+    text = "\n".join(preview["changes"])
+    assert "title: Check-up → Check-up 2" in text
+    assert "notes: first → first\nsecond" in text
+    assert "surfaces: O → DO" in text and "dental added" in text
+    assert "doctor" not in text and "reason" not in text  # empty fields change nothing
+    assert _rows(client, "SELECT title FROM health_entries")[0]["title"] == "Check-up"
+    text2, failed = call("update_health_entry", **args, confirm="x.y")
+    assert failed
+    done, failed = call("update_health_entry", **args, confirm=preview["confirm"])
+    assert not failed and done["stored"] is True and "/mcp/upload/" in done["upload_link"]
+    row = _rows(client, "SELECT title, notes, source FROM health_entries")[0]
+    assert row == {"title": "Check-up 2", "notes": "first\nsecond", "source": "manual"} or (
+        row["title"] == "Check-up 2" and row["notes"] == "first\nsecond"
+    )
+    dental = _rows(client, "SELECT tooth, surfaces, code FROM health_dental ORDER BY tooth")
+    assert [(d["tooth"], d["surfaces"]) for d in dental] == [(16, "DO"), (17, "")]
+    # the same request again changes nothing
+    nothing, _ = call("update_health_entry", person_id="anna", entry_id=eid,
+                      changes={"title": "Check-up 2"})  # fmt: skip
+    assert nothing["stored"] is False and "confirm" not in nothing
+    # the type cannot change
+    text, failed = call("update_health_entry", person_id="anna", entry_id=eid,
+                        changes={"type": "test"})  # fmt: skip
+    assert failed
+
+
+def test_mcp_update_result_value_shows_was_and_will_be(client):
+    call = _mcp(client, ["health_write"])
+    first, _ = call("add_health_entries", person_id="anna", entries=[lipid()])
+    call("add_health_entries", person_id="anna", entries=[lipid()], confirm=first["confirm"])
+    eid = _rows(client, "SELECT id FROM health_entries")[0]["id"]
+    preview, _ = call("update_health_entry", person_id="anna", entry_id=eid,
+                      changes={"results": [{"code": "ldl_cholesterol", "value": 99}]})  # fmt: skip
+    assert any("value: 120 → 99" in line for line in preview["changes"]), preview
+    call("update_health_entry", person_id="anna", entry_id=eid,
+         changes={"results": [{"code": "ldl_cholesterol", "value": 99}]},
+         confirm=preview["confirm"])  # fmt: skip
+    values = _rows(client, "SELECT code, value_num FROM health_results ORDER BY id")
+    assert values[0]["value_num"] == 99 and len(values) == 2  # the other result stays
+
+
+def test_mcp_another_person_is_refused(client):
+    with closing(db.connect(client.path, apply_migrations=False)) as c:
+        c.execute("INSERT INTO persons (id, label) VALUES ('bob', 'Bob')")
+    call = _mcp(client, ["health", "health_write"])
+    text, failed = call("get_health_entries", person_id="bob")
+    assert failed
+    text, failed = call("add_health_entries", person_id="bob", entries=[VISIT])
+    assert failed
+
+
+def test_mcp_reads_entries_and_series(client):
+    call = _mcp(client, ["health", "health_write"])
+    entries = [
+        lipid(),
+        lipid(
+            date="2025-03-14",
+            results=[{"code": "ldl_cholesterol", "name": "LDL", "value": 130, "unit": "mg/dL"}],
+        ),
+    ]
+    first, _ = call("add_health_entries", person_id="anna", entries=entries)
+    call("add_health_entries", person_id="anna", entries=entries, confirm=first["confirm"])
+    got, _ = call("get_health_entries", person_id="anna", types=["test"])
+    assert got["total"] == 2 and got["entries"][0]["date"] == "2026-03-14"
+    series, _ = call("get_health_entries", person_id="anna", parameter="ldl_cholesterol")
+    assert [p["date"] for p in series["points"]] == ["2025-03-14", "2026-03-14"]
+    one, _ = call("get_health_entries", person_id="anna", entry_id=got["entries"][0]["id"])
+    assert one["entries"][0]["results"][0]["name"]
+
+
+def test_mcp_writer_touches_only_health_tables(client):
+    from trailbook.mcp import access
+
+    with closing(access.health_writer(client.path)) as w:
+        w.execute("INSERT INTO health_kinds (code, name, sort) VALUES ('zzz', 'Z', 99)")
+        for sql in ("UPDATE persons SET label = 'x'", "DELETE FROM activities",
+                    "CREATE TABLE t (x)", "UPDATE settings SET value = 'x'"):  # fmt: skip
+            with pytest.raises(sqlite3.DatabaseError):
+                w.execute(sql)
+
+
+def test_mcp_upload_link_takes_a_file(client):
+    call = _mcp(client, ["health_write"])
+    first, _ = call("add_health_entries", person_id="anna", entries=[VISIT])
+    done, _ = call(
+        "add_health_entries", person_id="anna", entries=[VISIT], confirm=first["confirm"]
+    )
+    link = done["added"][0]["upload_link"]
+    path = link[link.index("/mcp/upload/") :]
+    page = client.get(path)
+    assert page.status_code == 200 and "Check-up" in page.text
+    assert "default-src 'none'" in page.headers["content-security-policy"]
+    r = client.post(path + "?name=letter.pdf", content=PDF)
+    assert r.status_code == 201 and r.json()["name"] == "letter.pdf"
+    assert _rows(client, "SELECT name FROM health_files")[0]["name"] == "letter.pdf"
+    assert client.post(path.replace("/upload/", "/upload/x"), content=PDF).status_code == 404
+    big = client.post(path, content=b"0" * 10, headers={"content-length": str(health.MAX_FILE + 1)})
+    assert big.status_code in (400, 413)
+    # a link of a person who no longer shares writing is dead
+    _mcp(client, ["health"])
+    assert client.get(path).status_code == 404
+    # nor does it open as a download link
+    assert client.get("/mcp/file/" + path.rsplit("/", 1)[1]).status_code == 404
+
+
+def test_mcp_upload_path_is_public_on_the_extra_port():
+    from trailbook.mcp import web
+
+    assert web.is_public_path("/mcp/upload/abc.def")
+    assert not web.is_public_path("/mcp/upload/a/b")
+    assert not web.is_public_path("/mcp/upload")
+
+
+def test_mcp_catalog_needs_a_health_grant(client):
+    call = _mcp(client, ["activities"])
+    text, failed = call("get_health_catalog")
+    assert failed and "unknown tool" in text
+
+
+def test_mcp_update_token_is_used_once(client, monkeypatch):
+    call = _mcp(client, ["health_write"])
+    first, _ = call("add_health_entries", person_id="anna", entries=[VISIT])
+    call("add_health_entries", person_id="anna", entries=[VISIT], confirm=first["confirm"])
+    eid = _rows(client, "SELECT id FROM health_entries")[0]["id"]
+    args = {"person_id": "anna", "entry_id": eid, "append_notes": "more"}
+    preview, _ = call("update_health_entry", **args)
+    call("update_health_entry", **args, confirm=preview["confirm"])
+    _rows(client, "SELECT 1")
+    with closing(db.connect(client.path, apply_migrations=False)) as c:
+        c.execute("UPDATE health_entries SET updated_at = '2000-01-01T00:00:00Z'")  # time passes
+    text, failed = call("update_health_entry", **args, confirm=preview["confirm"])
+    assert failed and "does not match" in text
+
+
+def test_history_never_shows_a_source_value_as_canonical(client):
+    def entry(day, value, unit):
+        res = {"code": "ldl_cholesterol", "name": "LDL", "value": value, "unit": unit}
+        return {"type": "test", "date": day, "title": "T", "kind": "blood", "results": [res]}
+
+    r = client.post("/api/health/entries?person=anna", json=entry("2026-01-01", 100, "zzz"))
+    r2 = client.post("/api/health/entries?person=anna", json=entry("2026-02-01", 3, "mmol/L"))
+    assert r.status_code < 300 and r2.status_code < 300
+    eid = r2.json()["id"]
+    h = client.get(f"/api/health/entries/{eid}/history?person=anna").json()
+    pts = h["ldl_cholesterol"]["points"]
+    assert pts[0]["value"] is None and "100" in pts[0]["text"]

@@ -150,7 +150,7 @@ Runs and rides only; needs temperature or CO₂. There is no wind indoors, so it
 | Temperature cap | 12 | 12 |
 
 - The heat cost is multiplied by `1 + (humidity − 50) / 100` above 50 % (the cap still holds).
-- CO₂ above 1 500 ppm: 1 point per 500 ppm, at most 4. A sign of a room without fresh air more
+- CO₂ above 1 200 ppm: 1 point per 500 ppm, at most 4. A sign of a room without fresh air more
   than a measured effect on performance.
 - PM and gases do not change the meter; they are in the AQI.
 
@@ -1103,6 +1103,29 @@ underscores (`Michał Nowak` → `michal_nowak`); renaming the person changes on
 - Labels use the app's number format: `21:20`, `4:16 /km`, `32,1 km/h`, `310 W`, `12,35 km`,
   differences `20 s`, `0,4 s` (below 10 s), `1:05` (a minute or more), `10 W`.
 
+## Health (medical log)
+
+- **Units:** a numeric result keeps the value and unit as printed. For the series it is also
+  stored in the parameter's own (canonical) unit: `value × factor + shift`, with the factor
+  and shift of the unit set for that parameter (mg/dL → mmol/L for glucose is × 0,0555; HbA1c
+  in mmol/mol → % is × 0,09148 + 2,152). A unit without a conversion keeps no converted value
+  and is marked *unit?* until a conversion is added; the results are converted again then.
+- **Flag:** the one printed on the document (low, high, normal); without one, a number against
+  the range printed with that result (below the lower limit = low, above the upper = high).
+  Without a printed range there is no flag. Trailbook does not judge a value on its own.
+- **Names:** a result is matched to a parameter by its code, else by a name or alias (lower
+  case, no accents, single spaces). Unknown names wait in *To review*; merging one into a
+  parameter makes its name an alias of it.
+
+- **Result chart shades:** the range printed with the latest reading of the parameter (in the
+  canonical unit). Width w = upper − lower limit (with one limit only: half of its value).
+  Inside the range: good; up to 0,25 w outside: slightly off; up to 0,75 w: off; further: far
+  off. The shades only show distance from the printed range, not a diagnosis.
+- **Teeth:** per surface (M D O B L) the latest record up to the visit's date wins (a filling
+  replaces the caries under it); a record without surfaces covers the whole tooth; a missing or
+  implanted tooth, or one under a crown, bridge pontic or denture, drops what was recorded on
+  it before. A tooth marked *to extract* keeps its fillings (it is only a plan).
+
 ## MCP (answers to an AI assistant)
 
 Settings › MCP. The numbers are the app's own (load, fitness, best efforts, suggestions,
@@ -1110,6 +1133,14 @@ planned estimates); these are worked out only here. Nothing is saved.
 
 - **What is shared:** per person, Activities, Sleep, Travel and Fitness, each on its own. Data of
   a group switched off is refused or left out, also inside answers of another group.
+- **Health** (medical log): Off, Read, Write or Read + Write per person. Writing is the only
+  thing the assistant may change, and only in two steps: the first call stores nothing and
+  returns a preview with a token, the assistant shows it to you in the chat, and only after
+  your OK repeats the call with the token (valid 15 minutes, for exactly that request). An
+  update replaces the values it names and adds missing results and dental records; it never
+  deletes. What it stores is not marked for review; only a result of an unknown parameter waits
+  in To review. After storing, each entry has a link (about 30 minutes) where you drop the
+  original file.
 - **Travel:** per day the kilometres, minutes and number of trips of each way, towns of the
   stays, countries, home and work. No coordinates or routes.
 - **Restless moments:** clock time = bedtime + the moment's share of the night.

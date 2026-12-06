@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import sqlite3
+import uuid
 import zipfile
 from calendar import monthrange
 from contextlib import asynccontextmanager, closing, suppress
@@ -52,6 +53,8 @@ from . import (
     gear,
     hacards,
     hasensors,
+    health,
+    healthapi,
     homeassistant,
     icu,
     icufiles,
@@ -471,7 +474,8 @@ _UPLOAD_FREE_MARGIN = 256 * 1024**2  # disk space an upload must leave free
 def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
     """`mcp_port`: a second port the server listens on, which serves only the MCP."""
     db_path = str(db_path)
-    db.connect(db_path).close()  # apply migrations once
+    with closing(db.connect(db_path)) as c0:  # apply migrations once
+        health.seed(c0)
     try:
         backup.recover(db_path)  # a restore interrupted by a power cut is undone
     except Exception:  # noqa: BLE001 - the server starts anyway; tried again next time
@@ -1795,8 +1799,8 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         target = uploads_dir / re.sub(r"[^A-Za-z0-9._-]+", "_", pid) / f"{stamp}-{safe}"
         target.parent.mkdir(parents=True, exist_ok=True)
         if timeline:  # only the last file is kept; written aside until it is whole
-            target = travel.timeline_file(uploads_dir, pid).with_suffix(".new")
-            target.unlink(missing_ok=True)
+            # one name per upload: two at once never write into the same file
+            target = travel.timeline_file(uploads_dir, pid).with_suffix(f".{uuid.uuid4().hex}.new")
         n = 1
         while target.exists():  # several files with one name in the same second
             n += 1
@@ -3621,6 +3625,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
 
     routes = [
+        *healthapi.routes(db_path),
         Route("/api/info", info),
         Route("/api/update", update_get),
         Route("/api/update", update_install, methods=["POST"]),
@@ -3792,8 +3797,9 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                     try:
                         await run_in_threadpool(work)
                         in_batch += 1
-                        progress.done += 1
-                    except OSError:  # logged by surface.compute, cooldown set
+                        progress.answered()
+                    except OSError as exc:  # the cooldown is set; one log line per outage
+                        progress.failed(exc, surface.cooldown_left())
                         in_batch = 0
                     except Exception:  # noqa: BLE001 - keep the loop alive
                         log.exception("Road surface of activity %s failed", aid)
@@ -3851,8 +3857,9 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                     try:
                         await run_in_threadpool(work)
                         in_batch += 1
-                        progress.done += 1
-                    except OSError:  # logged by weather, cooldown set
+                        progress.answered()
+                    except OSError as exc:  # the cooldown is set; one log line per outage
+                        progress.failed(exc, weather.cooldown_left())
                         in_batch = 0
                     except Exception:  # noqa: BLE001 - keep the loop alive
                         log.exception("Fetching the %s failed", name)

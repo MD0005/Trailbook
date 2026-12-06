@@ -9,15 +9,33 @@ def test_progress_lines(caplog):
     p.finish()  # nothing ran: no line
     assert p.due(now=0)
     p.note("travel day weather 3", now=0)
-    p.done = 2
+    assert not p.due(now=p.EVERY_S)  # nothing fetched since: no line
+    p.answered(now=10)
+    p.answered(now=20)
     assert not p.due(now=60)
     assert p.due(now=p.EVERY_S)
     p.note("travel day weather 1", now=p.EVERY_S)
     p.finish()
     assert [r.getMessage() for r in caplog.records] == [
-        "Weather: fetching in the background, to get: travel day weather 3",
+        "Weather: started, to get: travel day weather 3",
         "Weather: 2 fetched so far, to get: travel day weather 1",
-        "Weather: all fetched (2)",
+        "Weather: finished, 2 fetched",
+    ]
+
+
+def test_progress_outage_is_two_lines(caplog):
+    caplog.set_level(logging.INFO, logger="trailbook.weather")
+    p = applog.Progress("weather", "Weather")
+    p.note("x 5", now=0)
+    for t in (10, 700, 1400):  # three failed tries, one warning
+        p.failed("server not available (HTTP 502)", 600, now=t)
+    p.answered(now=1800)
+    p.finish()
+    assert [r.getMessage() for r in caplog.records] == [
+        "Weather: started, to get: x 5",
+        "Weather: paused, server not available (HTTP 502); next try in 10 min",
+        "Weather: continues, the server answers again (paused 30 min)",
+        "Weather: finished, 1 fetched",
     ]
 
 

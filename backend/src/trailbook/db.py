@@ -963,6 +963,123 @@ MIGRATIONS: list[str] = [
         pending     INTEGER NOT NULL DEFAULT 0
     );
     """,
+    # v61 — Health (health.py, SPEC §12g): the open catalog (seeded by health.seed), the
+    # entries of a person with their results, dental records and files.
+    """
+    CREATE TABLE health_kinds (
+        code TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        sort INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE health_areas (
+        code TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        sort INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE health_params (
+        code       TEXT PRIMARY KEY,
+        name       TEXT NOT NULL,
+        kind       TEXT,
+        area       TEXT,
+        unit       TEXT,
+        value_type TEXT NOT NULL DEFAULT 'numeric',
+        status     TEXT NOT NULL DEFAULT 'accepted',
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE health_param_aliases (
+        alias TEXT PRIMARY KEY,
+        code  TEXT NOT NULL REFERENCES health_params(code) ON DELETE CASCADE
+    );
+    CREATE TABLE health_param_units (
+        code   TEXT NOT NULL REFERENCES health_params(code) ON DELETE CASCADE,
+        unit   TEXT NOT NULL,
+        factor REAL NOT NULL DEFAULT 1,
+        shift  REAL NOT NULL DEFAULT 0,
+        PRIMARY KEY (code, unit)
+    );
+    CREATE TABLE health_dental_codes (
+        code  TEXT PRIMARY KEY,
+        scope TEXT NOT NULL,
+        grp   TEXT NOT NULL,
+        name  TEXT NOT NULL,
+        color TEXT,
+        sort  INTEGER NOT NULL DEFAULT 0,
+        description TEXT
+    );
+    CREATE TABLE health_entries (
+        id          INTEGER PRIMARY KEY,
+        person_id   TEXT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+        type        TEXT NOT NULL,
+        date        TEXT NOT NULL,
+        end_date    TEXT,
+        planned     INTEGER NOT NULL DEFAULT 0,
+        area        TEXT,
+        kind        TEXT,
+        title       TEXT NOT NULL,
+        doctor      TEXT,
+        place       TEXT,
+        reason      TEXT,
+        findings    TEXT,
+        notes       TEXT,
+        episode_id  INTEGER REFERENCES health_entries(id) ON DELETE SET NULL,
+        modality    TEXT,
+        region      TEXT,
+        side        TEXT,
+        vaccine     TEXT,
+        disease     TEXT,
+        dose        INTEGER,
+        batch       TEXT,
+        due_entry_id INTEGER REFERENCES health_entries(id) ON DELETE SET NULL,
+        source      TEXT NOT NULL DEFAULT 'manual',
+        review      TEXT,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL,
+        place_address   TEXT,
+        recommendations TEXT,
+        summary         TEXT
+    );
+    CREATE INDEX health_entries_person ON health_entries(person_id, date);
+    CREATE INDEX health_entries_type ON health_entries(person_id, type, date);
+    CREATE TABLE health_results (
+        id          INTEGER PRIMARY KEY,
+        entry_id    INTEGER NOT NULL REFERENCES health_entries(id) ON DELETE CASCADE,
+        code        TEXT REFERENCES health_params(code) ON UPDATE CASCADE,
+        raw_name    TEXT,
+        value_num   REAL,
+        value_text  TEXT,
+        unit        TEXT,
+        value_canon REAL,
+        ref_low     REAL,
+        ref_high    REAL,
+        ref_text    TEXT,
+        flag        TEXT,
+        comment     TEXT,
+        std_name    TEXT
+    );
+    CREATE INDEX health_results_entry ON health_results(entry_id);
+    CREATE INDEX health_results_code ON health_results(code);
+    CREATE TABLE health_dental (
+        id       INTEGER PRIMARY KEY,
+        entry_id INTEGER NOT NULL REFERENCES health_entries(id) ON DELETE CASCADE,
+        tooth    INTEGER NOT NULL,
+        surfaces TEXT NOT NULL DEFAULT '',
+        code     TEXT NOT NULL REFERENCES health_dental_codes(code),
+        material TEXT,
+        note     TEXT,
+        baseline INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX health_dental_entry ON health_dental(entry_id);
+    CREATE TABLE health_files (
+        id         INTEGER PRIMARY KEY,
+        entry_id   INTEGER NOT NULL REFERENCES health_entries(id) ON DELETE CASCADE,
+        name       TEXT NOT NULL,
+        ext        TEXT NOT NULL,
+        size       INTEGER NOT NULL,
+        mime       TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX health_files_entry ON health_files(entry_id);
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

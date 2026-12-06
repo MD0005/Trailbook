@@ -362,6 +362,11 @@ def import_file(conn: sqlite3.Connection, person_id: str, path: str | Path) -> d
         conn.execute(
             "DELETE FROM travel_segments WHERE person_id = ? AND day = ?", (person_id, again)
         )
+        if again:  # the day's route changed: its weather and air are worked out anew
+            for table in ("travel_weather", "travel_air"):
+                conn.execute(
+                    f"DELETE FROM {table} WHERE person_id = ? AND day = ?", (person_id, again)
+                )
         conn.executemany(
             """INSERT INTO travel_segments (person_id, kind, start_utc, end_utc, day, minute,
                    seconds, mode, distance_m, lat, lon, polyline, semantic, place, country,
@@ -420,6 +425,8 @@ def run_pending(conn: sqlite3.Connection, uploads_dir: Path) -> list[str]:
         (len(_PENDING) + 1, _PENDING + "%"),
     ).fetchall()
     for (pid,) in waiting:
+        # cleared before the read: an upload that arrives meanwhile sets it again
+        db.set_setting(conn, _PENDING + pid, None)
         try:
             result = import_file(conn, pid, timeline_file(uploads_dir, pid))
             db.set_setting(conn, _ADDED + pid, str(result["days"]))
@@ -430,7 +437,6 @@ def run_pending(conn: sqlite3.Connection, uploads_dir: Path) -> list[str]:
         except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
             db.set_setting(conn, _ERROR + pid, str(exc)[:300])
             done.append(f"{pid}: Timeline file not read: {exc}")
-        db.set_setting(conn, _PENDING + pid, None)
     return done
 
 

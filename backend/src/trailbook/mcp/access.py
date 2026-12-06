@@ -19,7 +19,8 @@ SETTING_PERSONS = "mcp_persons"
 SETTING_TOKEN = "mcp_token"  # never in an export (backup.TRANSIENT_SETTINGS)
 LINK_TTL_S = 30 * 60
 # what a person can share, each on its own (docs/SPEC.md §12e)
-GROUPS = ("activities", "sleep", "travel", "fitness")
+# health: read the medical log; health_write: add and change entries (docs/SPEC.md §12g)
+GROUPS = ("activities", "sleep", "travel", "fitness", "health", "health_write")
 # a person shared before there were groups: what the MCP could read then (travel came later)
 BEFORE_GROUPS = ("activities", "sleep", "fitness")
 
@@ -31,6 +32,30 @@ def read_only(db_path: str | Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout = 10000")
     conn.execute("PRAGMA query_only = ON")
+    return conn
+
+
+def _health_only(action, arg1, arg2, dbname, source) -> int:
+    """SQLite authorizer: reading is free, writing only to the health_* tables."""
+    if action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE):
+        return sqlite3.SQLITE_OK if str(arg1).startswith("health_") else sqlite3.SQLITE_DENY
+    if action in (
+        sqlite3.SQLITE_READ,
+        sqlite3.SQLITE_SELECT,
+        sqlite3.SQLITE_FUNCTION,
+        sqlite3.SQLITE_TRANSACTION,
+        sqlite3.SQLITE_SAVEPOINT,
+        sqlite3.SQLITE_RECURSIVE,
+    ):
+        return sqlite3.SQLITE_OK
+    return sqlite3.SQLITE_DENY
+
+
+def health_writer(db_path: str | Path) -> sqlite3.Connection:
+    """A short-lived writable connection that may change nothing but the health_* tables
+    (the only write the MCP has)."""
+    conn = db.connect(db_path, apply_migrations=False)
+    conn.set_authorizer(_health_only)
     return conn
 
 

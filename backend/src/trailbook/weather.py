@@ -157,12 +157,8 @@ def compute(conn: sqlite3.Connection, activity_id: int) -> dict | None:
                 if got and got.get("temperature_2m") is not None:
                     hours.append(got)
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-            wait = _failed()
-            logging.getLogger("trailbook.weather").warning(
-                "Weather of activity %s: server not available (%s), next try in %d min",
-                activity_id, exc, math.ceil(wait / 60),
-            )  # fmt: skip
-            raise OSError(f"weather server: {exc}") from exc
+            _failed()  # not logged here: the background loop writes one line per outage
+            raise OSError(f"weather server not available ({exc})") from exc
         _answered()
         if hours:
             temps = [x["temperature_2m"] for x in hours]
@@ -285,12 +281,8 @@ def travel_day(conn: sqlite3.Connection, person_id: str, day: str) -> list[dict]
                     "town": p["town"],
                 })  # fmt: skip
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        wait = _failed()
-        logging.getLogger("trailbook.weather").warning(
-            "Weather of travel day %s: server not available (%s), next try in %d min",
-            day, exc, math.ceil(wait / 60),
-        )  # fmt: skip
-        raise OSError(f"weather server: {exc}") from exc
+        _failed()
+        raise OSError(f"weather server not available ({exc})") from exc
     _answered()
     keep_travel(conn, person_id, day, samples)
     return samples
@@ -340,12 +332,8 @@ def _air_at(places: list[tuple[float, float, datetime]], what: str) -> list[dict
             got = _hour(asked[key], when, _AIR_HOURLY) or {}
             out.append({k: got[v] for k, v in AIR_KEYS.items() if got.get(v) is not None})
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        wait = _failed()
-        logging.getLogger("trailbook.weather").warning(
-            "Air quality of %s: server not available (%s), next try in %d min",
-            what, exc, math.ceil(wait / 60),
-        )  # fmt: skip
-        raise OSError(f"air quality server: {exc}") from exc
+        _failed()
+        raise OSError(f"air quality server not available ({exc})") from exc
     if asked:
         _answered()
     return out

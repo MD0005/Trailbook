@@ -15,7 +15,6 @@ the activity owner's profile name in the User-Agent. Pure standard library.
 from __future__ import annotations
 
 import json
-import logging
 import math
 import sqlite3
 import time
@@ -378,13 +377,10 @@ def compute(conn: sqlite3.Connection, activity_id: int) -> dict | None:
     try:
         ways = fetch_ways(points, url, max(5, CHUNK >> fails), user_agent=user_agent)
     except (Refused, json.JSONDecodeError) as exc:
-        wait = _refused(getattr(exc, "retry_after", None))
+        _refused(getattr(exc, "retry_after", None))
         _activity_failed(activity_id)
-        logging.getLogger("trailbook.surface").warning(
-            "Road surface of activity %s: map data server not available (%s), next try in %d min",
-            activity_id, exc, math.ceil(wait / 60),
-        )  # fmt: skip
-        raise OSError(f"map data server: {exc}") from exc
+        # not logged here: the background loop writes one line per outage (applog.Progress)
+        raise OSError(f"map data server not available ({exc})") from exc
     _answered()
     _failed.pop(activity_id, None)
     runs = match(points, ways)

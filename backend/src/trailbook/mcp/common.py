@@ -38,15 +38,18 @@ class Ctx:
     base_url: str  # of this server as the client reached it
     today: date = field(default_factory=date.today)
     cache: dict = field(default_factory=dict)
-    group: str | None = None  # the data group of the tool running; None: it checks itself
+    group: str | tuple | None = None  # the data group(s) of the tool running; None: it checks
+    db_path: Path | None = None  # of the database: the health tools write through it
 
     @property
     def allowed(self) -> list[str]:
         """The people the running tool may be asked about."""
-        return [p for p, g in self.grants.items() if self.group is None or self.group in g]
+        return [p for p, g in self.grants.items() if self.group is None or self.has(p, self.group)]
 
-    def has(self, pid: str, group: str) -> bool:
-        return group in self.grants.get(pid, ())
+    def has(self, pid: str, group: str | tuple) -> bool:
+        """Whether the person shares the group (any of them, for a tuple)."""
+        groups = (group,) if isinstance(group, str) else group
+        return any(g in self.grants.get(pid, ()) for g in groups)
 
     def need(self, pid: str, group: str) -> None:
         if not self.has(pid, group):
@@ -67,8 +70,9 @@ class Ctx:
 TOOLS: dict[str, dict] = {}
 
 
-def not_shared(pid: str, group: str) -> str:
-    return f"'{pid}' does not share {group} data (Trailbook > Settings > MCP)"
+def not_shared(pid: str, group: str | tuple) -> str:
+    name = group if isinstance(group, str) else group[0]
+    return f"'{pid}' does not share {name.replace('_', ' ')} data (Trailbook > Settings > MCP)"
 
 
 def tool(
@@ -76,7 +80,7 @@ def tool(
     description: str,
     properties: dict,
     required: tuple[str, ...] = (),
-    group: str | None = None,
+    group: str | tuple | None = None,
 ):
     """`group`: the data group the whole tool belongs to; without one the tool checks what it
     reads itself."""

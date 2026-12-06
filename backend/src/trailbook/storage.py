@@ -312,6 +312,7 @@ def usage(db_path: str | Path, root: str | None = None) -> dict:
     exports = backup.exports_dir(db_path).resolve()
     tiles = data / "tilecache"
     pictures = data / "thumbs"
+    medical = data / "health-files"  # health.FILES_DIR
 
     database = [p for p in data.glob(f"{db_path.name}*") if p.is_file()]
     found = [("database", data, (len(database), sum(p.stat().st_size for p in database)))]
@@ -323,7 +324,8 @@ def usage(db_path: str | Path, root: str | None = None) -> dict:
     found.append(("exports", exports, _walk(exports)))
     found.append(("tiles", tiles, _walk(tiles)))
     found.append(("thumbs", pictures, _walk(pictures)))
-    files, size = _walk(data, [uploads, exports, tiles, pictures])
+    found.append(("health", medical, _walk(medical)))
+    files, size = _walk(data, [uploads, exports, tiles, pictures, medical])
     found.append(("other", data, (files - len(database), size - found[0][2][1])))
 
     items = [

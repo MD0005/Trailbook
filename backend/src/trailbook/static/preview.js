@@ -263,6 +263,7 @@ const NAV = [
   { key: "fitness", label: "Fitness", single: true },
   { key: "sleep", label: "Sleep", single: true },
   { key: "wellbeing", label: "Wellbeing", single: true },
+  { key: "health", label: "Health", single: true },
   { key: "gear", label: "Gear", single: true },
   { key: "stats", label: "Statistics", single: true },
 ];
@@ -1382,7 +1383,7 @@ async function renderActivity(id, col = null) {
   const chartsPanel = `<div class="opt-panel"><div class="checks checks-col">${available.map((x) =>
     `<label class="check"><input type="checkbox" data-chart-key="${x.key}" ${isShown(x.key) ? "checked" : ""}> ${metricIcon(x.icon, 16)} ${esc(x.label)}</label>`).join("")}</div></div>`;
   const chartsBox = available.length && chartX ? `<div class="charts" data-charts></div>` : "";
-  const lapsCard = laps.options.length ? `<div class="card"><div class="card-head"><h3 class="tile-title">${metricIcon("laps", 18)}<span>Laps</span></h3><span class="spacer"></span>
+  const lapsCard = laps.options.length ? `<div class="card"><div class="card-head"><h3 class="tile-title"${tileTip(TILE_TIPS.laps)}>${metricIcon("laps", 18)}<span>Laps</span></h3><span class="spacer"></span>
         <div class="badges">${badgeHtml("laps-n", "Group", lapsLabel(lapsN), { panel: `<div class="opt-panel">${pickList("laps-n", laps.options.map((n) => [n, lapsLabel(n)]), lapsN)}</div>`, right: true })}</div></div>
       <div data-laps>${lapsTable(a, laps, lapsN)}</div></div>` : "";
   const owner = `${avatar(person(a.person_id), 22)} <b>${esc(personLabel(a.person_id))}</b>`;
@@ -1631,7 +1632,7 @@ async function renderActivity(id, col = null) {
   const fillSurfaceTile = () => {
     const box = root.querySelector("[data-surface-share]");
     if (!box) return;
-    box.innerHTML = `<h3 class="tile-title">${metricIcon("route", 18)}<span>Surface</span></h3>${surfaceShareHtml(surfaceData)}`;
+    box.innerHTML = `<h3 class="tile-title"${tileTip(TILE_TIPS.surface)}>${metricIcon("route", 18)}<span>Surface</span></h3>${surfaceShareHtml(surfaceData)}`;
     const d = chartX?.distance;
     box.querySelectorAll("[data-surface-kind]").forEach((el) => {
       el.onmouseenter = () => {
@@ -1815,6 +1816,20 @@ const DEVICE_KIND_LABEL = { watch: "Watch", bike_computer: "Bike computer", app:
   speed_cadence: "Speed / cadence sensor", foot_pod: "Foot pod", shifting: "Shifting", sensor: "Sensor",
   scale: "Scale" };
 const devicePic = (d) => `<div class="device-pic">${d.image ? `<img src="${esc(d.image)}" alt="">` : `<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${DEVICE_ART[d.kind] || DEVICE_ART.sensor}</svg>`}</div>`;
+// Hover texts of the tile titles on an activity: what it shows, then where it comes from.
+// Only where that is not obvious from the tile itself.
+const TILE_TIPS = {
+  laps: "The activity in pieces. Group: their length, or the watch's own laps.\nSource: the watch's laps, or cut by Trailbook from the recorded data.",
+  gear: "What recorded the activity, then the shoes or bike paired with it.\nSource: the activity file; shoes and bikes from Home Assistant or Garmin Connect.",
+  hr: "Share of the activity in each heart rate zone. Point at a zone: its time, and where it was.",
+  pzones: "Share of the activity in each power zone. Point at a zone: its time, and where it was.",
+  zonesSource: "Source: the watch's time in zones, with the watch's zone limits.",
+  surface: "Share of the route by road surface. Next to parallel roads it can pick the wrong one.\nSource: OpenStreetMap, matched to your GPS route.",
+  power: "The highest average power you held for each duration; stops count as 0 W. Dashed: your best of the period in Options › Compare with.\nSource: power of the activity file, computed by Trailbook.",
+  hrCurve: "The highest average heart rate you held for each duration. Dashed: your best of the period in Options › Compare with.\nSource: heart rate of the activity file, computed by Trailbook.",
+  efforts: "The best this activity had over each distance or time, next to your best of the year and of the compared period. Laurel: a new best. Point at a row: where it was.\nSource: computed by Trailbook from the recorded data.",
+};
+const tileTip = (text) => ` data-tip="${esc(text)}"`;
 // The Gear tile: the activity's devices, then the shoes or bike paired with it (a.equipment,
 // Gear › Equipment), each a link to its activities in its person's own view.
 function devicesHtml(a) {
@@ -1833,7 +1848,7 @@ function devicesHtml(a) {
       ? `<a class="device plain-link" href="#/activities?${new URLSearchParams({ equipment: x.key })}" data-tip="Show its activities">${inner}</a>`
       : `<div class="device">${inner}</div>`;
   });
-  return `<div class="card act-tile act-devices"><h3 class="tile-title">${metricIcon("watch", 18)}<span>Gear</span></h3><div class="devices">${devices.join("")}${paired.join("")}</div></div>`;
+  return `<div class="card act-tile act-devices"><h3 class="tile-title"${tileTip(TILE_TIPS.gear)}>${metricIcon("watch", 18)}<span>Gear</span></h3><div class="devices">${devices.join("")}${paired.join("")}</div></div>`;
 }
 
 // A segment ridden in the activity: title with its name (link), a Show segment badge and the
@@ -1886,7 +1901,9 @@ function zoneBars(a, kind) {
 function computedZonesTip(a, kind) {
   let from = null;
   try { const z = JSON.parse(a.zones || "{}")[kind]; if (z?.computed) from = z.from; } catch { from = null; }
-  return from ? ` data-tip="Counted from the ${kind === "hr" ? "heart rate" : "power"}, with the zones of your activity of ${esc(from.slice(0, 10))}"` : "";
+  const source = from ? `Source: counted from the ${kind === "hr" ? "heart rate" : "power"} by Trailbook, with the zones of your activity of ${from.slice(0, 10)}.` : TILE_TIPS.zonesSource;
+  return tileTip(`${TILE_TIPS[kind === "hr" ? "hr" : "pzones"]}
+${source}`);
 }
 function hrZonesCard(a) {
   const bars = zoneBars(a, "hr");
@@ -1897,7 +1914,7 @@ function hrZonesCard(a) {
 const hasSurface = (a) => Boolean(a.has_gps) && !a.activity_type?.startsWith("virtual_");
 // Road surface tile (filled when the map data arrives).
 function surfaceCardHtml(a) {
-  return hasSurface(a) ? `<div class="card act-tile act-surface" data-surface-share><h3 class="tile-title">${metricIcon("route", 18)}<span>Surface</span></h3><div class="hint">Loading map data…</div></div>` : "";
+  return hasSurface(a) ? `<div class="card act-tile act-surface" data-surface-share><h3 class="tile-title"${tileTip(TILE_TIPS.surface)}>${metricIcon("route", 18)}<span>Surface</span></h3><div class="hint">Loading map data…</div></div>` : "";
 }
 // Surface shares: one stacked bar in the surface hatching and the share of each kind.
 function surfaceShareHtml(sf) {
@@ -1910,7 +1927,7 @@ function surfaceShareHtml(sf) {
 // Power curve (rides: a power meter, not an estimate).
 function powerCard(a, efforts) {
   if (a.category !== "ride" || efforts.filter((e) => e.kind === "power").length < 2) return "";
-  return `<div class="card act-tile act-power"><h3 class="tile-title">${metricIcon("power", 18)}<span>Power curve</span></h3>
+  return `<div class="card act-tile act-power"><h3 class="tile-title"${tileTip(TILE_TIPS.power)}>${metricIcon("power", 18)}<span>Power curve</span></h3>
     <div class="curve-box" data-power-curve></div></div>`;
 }
 // Power in zones: a small tile of its own (like Surface) with the zones as one bar.
@@ -1961,7 +1978,7 @@ function fitZoneStrip(root) {
 // Heart rate curve tile (shown instead of the power tile when there is none).
 function hrCurveCard(efforts) {
   if (efforts.filter((e) => e.kind === "hr").length < 2) return "";
-  return `<div class="card act-tile act-power"><div class="slides"><div class="slide"><h3 class="tile-title">${metricIcon("heart_rate", 18)}<span>Heart rate curve</span></h3>
+  return `<div class="card act-tile act-power"><div class="slides"><div class="slide"><h3 class="tile-title"${tileTip(TILE_TIPS.hrCurve)}>${metricIcon("heart_rate", 18)}<span>Heart rate curve</span></h3>
     <div class="curve-box" data-hr-curve></div></div></div></div>`;
 }
 // Sliding tiles: dots switch, horizontal scroll (trackpad, touch) moves the dots.
@@ -2037,7 +2054,7 @@ function effortsCard(efforts, compareKey, category, segs = [], year = todayDay()
     : t != null ? `${recLink(clock(t), b?.start_time_utc ? localTime(b).slice(0, 10) : "", b?.activity_id, tip)}<span class="effort-speed">${segSpeed(s, t)}</span>` : `<span class="effort-rec">–</span><span></span>`);
   const segRows = segs.map((s, k) => `<div class="effort effort-seg" data-seg-effort="${k}"><span class="effort-name" title="Segment: ${esc(s.segment.name || "Segment")}">${esc(s.segment.name || "Segment")}</span>
       <b>${clock(s.effort.elapsed_s)}</b><span class="effort-speed">${segSpeed(s, s.effort.elapsed_s)}</span>${segCell(s, s.year_best, yearTip, s.year_best_effort, s.year_prev)}${segCell(s, s.all_best, "All-time best", s.all_best_effort, s.all_prev)}</div>`).join("");
-  return `<div class="card act-tile act-efforts"><h3 class="tile-title"${indoor ? ` data-tip="Indoor rides (virtual, trainer): distances and top speed compared with indoor rides only, power with all rides"` : ""}>${LAUREL_SVG}<span>Best efforts${indoor ? " virtual" : ""}</span></h3>
+  return `<div class="card act-tile act-efforts"><h3 class="tile-title"${tileTip(TILE_TIPS.efforts + (indoor ? "\nIndoor rides: distances and top speed compared with indoor rides only, power with all rides." : ""))}>${LAUREL_SVG}<span>Best efforts${indoor ? " virtual" : ""}</span></h3>
     <div class="efforts"><div class="effort effort-head"><span></span><span class="eh-now" data-tip="This activity">Activity</span><span class="eh-year" data-tip="${thisYear ? "Best this year: from 1 January to today" : `Best in the whole year ${year}`}">${thisYear ? "YTD" : year}</span><span class="eh-rec" data-tip="${long}">${short}</span></div>
     ${list.filter((e) => !power(e)).map((e) => row(e)).join("")}${segRows}${list.filter(power).map((e) => row(e)).join("")}</div></div>`;
   function row(e) {
@@ -2082,12 +2099,12 @@ const SKY_SVG = {
 };
 const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 
-// Air quality (European AQI, lower is better) as a pill: the fuller, the redder, black past
-// 100. Its tooltip: six pollutants against the EU daily limits of 2030 (µg/m³), each bar up to
+// Air quality (European AQI, lower is better) as a pill: the fuller, the redder, burgundy
+// black past 100 (still seen on the dark tooltip). Its tooltip: six pollutants against the EU daily limits of 2030 (µg/m³), each bar up to
 // 150 % of its limit, so the limit is one dashed line through all of them.
 const AIR_LIMITS = [["pm2_5", "PM2.5", 25], ["pm10", "PM10", 45], ["no2", "NO₂", 50], ["o3", "O₃", 120], ["so2", "SO₂", 50], ["co", "CO", 4000]];
 const AIR_WORDS = [[20, "Good"], [40, "Fair"], [60, "Moderate"], [80, "Poor"], [100, "Very poor"], [Infinity, "Extremely poor"]];
-const AIR_STOPS = [[0, [47, 158, 68]], [30, [116, 184, 22]], [50, [242, 178, 0]], [70, [224, 49, 49]], [90, [134, 20, 20]], [110, [20, 8, 8]]];
+const AIR_STOPS = [[0, [47, 158, 68]], [30, [116, 184, 22]], [50, [242, 178, 0]], [70, [224, 49, 49]], [90, [134, 20, 20]], [110, [104, 18, 44]]];
 function airColor(v) {
   const i = AIR_STOPS.findIndex(([at]) => v <= at);
   if (i <= 0) return `rgb(${AIR_STOPS[i ? AIR_STOPS.length - 1 : 0][1]})`;
@@ -2095,8 +2112,9 @@ function airColor(v) {
   return `rgb(${from.map((x, n) => Math.round(x + (to[n] - x) * k))})`;
 }
 const airPill = (aqi) => `<span class="aq-pill"><i style="width:${Math.max(8, Math.min(100, aqi))}%;background:${airColor(aqi)}"></i></span>`;
-function airTip(air) {
-  const rows = AIR_LIMITS.map(([k, name, limit]) => {
+// measuredOnly: leave out the pollutants without a value (indoors: no sensor for them)
+function airTip(air, measuredOnly = false) {
+  const rows = AIR_LIMITS.filter(([k]) => !measuredOnly || air[k] != null).map(([k, name, limit]) => {
     const v = air[k], share = v == null ? 0 : v / limit;
     return `<div class="aq-row"><span>${name}</span><u><i style="width:${Math.min(100, (share / 1.5) * 100).toFixed(1)}%;background:${airColor(share * 60)}"></i></u><b>${v == null ? "–" : num(v, v < 10 ? 1 : 0)}</b></div>`;
   }).join("");
@@ -2888,9 +2906,9 @@ function noteTrail(hash) {
   if (i < 0) TRAIL.push(hash); else TRAIL.length = i + 1;
 }
 // the page of one night is a level of its own below the Sleep tabs
-const pageKind = (hash) => (hash.startsWith("#/sleep/night/") ? "night" : hash.startsWith("#/travels/day/") ? "tday" : hash.replace(/^#\//, "").split(/[/?]/)[0]);
+const pageKind = (hash) => (hash.startsWith("#/sleep/night/") ? "night" : hash.startsWith("#/travels/day/") ? "tday" : hash.startsWith("#/health/entry/") ? "hentry" : hash.replace(/^#\//, "").split(/[/?]/)[0]);
 const PAGE_NAMES = { segment: "Segment", settings: "Settings", manual: "Manual", ha: "Home Assistant" };
-const TAB_NAMES = [["#/travels/list", "Travels list"], ["#/travels", "Travels"], ["#/sleep/list", "Sleep list"], ["#/sleep", "Sleep overview"], ["#/wellbeing/recovery", "Stress & recovery"]];
+const TAB_NAMES = [["#/health/list", "Health list"], ["#/health", "Health overview"], ["#/travels/list", "Travels list"], ["#/travels", "Travels"], ["#/sleep/list", "Sleep list"], ["#/sleep", "Sleep overview"], ["#/wellbeing/recovery", "Stress & recovery"]];
 // A back link to where the person came from: the latest page of the trail of another kind than
 // `own` (Previous / Next stay on one level); none (a direct link, a reload): `href`.
 function backFrom(own, href, label) {
@@ -3679,7 +3697,7 @@ async function settingsLog(el) {
 // Settings › General › Storage: files and their size by place (GET /api/storage).
 const STORAGE_LABEL = {
   database: "Database", uploads: "Uploaded and downloaded files", folder: "Watched folder",
-  exports: "Exports", tiles: "Map tiles (cache)", thumbs: "Activity thumbnails (cache)", other: "Other (logs, pictures…)",
+  exports: "Exports", health: "Health files", tiles: "Map tiles (cache)", thumbs: "Activity thumbnails (cache)", other: "Other (logs, pictures…)",
 };
 async function showStorage(card) {
   const data = await api("storage").catch(() => null);
@@ -4750,7 +4768,7 @@ async function route() {
       UI.person = CURRENT;
     }
     // Pages a pair does not have, and those that only make sense for one person.
-    const single = section === "fitness" || section === "stats" || section === "wellbeing" || section === "sleep" || section === "gear";
+    const single = section === "fitness" || section === "stats" || section === "wellbeing" || section === "sleep" || section === "gear" || section === "health";
     if (section === "compare" || (section === "ha" && !APP.ha) || (PAIR && !PAIR_PAGES.includes(section)) || (CURRENT === "all" && single)) { location.hash = "#/activities"; return; }
     const chosen = PAIR ? PAIR.join(",") : CURRENT !== "all" ? CURRENT : "";
     const who = chosen ? "?" + new URLSearchParams({ person: chosen }) : "";
@@ -4777,6 +4795,7 @@ async function route() {
     else if (section === "wellbeing" && ["sleep", "sleep-list", "night"].includes(parts[1])) { // the old addresses of Sleep
       location.replace("#/sleep" + (parts[1] === "night" ? `/night/${parts[2] || ""}` : parts[1] === "sleep-list" ? "/list" : "") + location.hash.replace(/^[^?]*/, ""));
     } else if (section === "wellbeing") await renderWellbeing(parts[1], params);
+    else if (section === "health") await renderHealth(parts[1], parts[1] === "entry" ? { id: parts[2] } : params);
     else if (section === "gear") await renderGearPage(parts[1], params);
     else if (PLANNED[section]) renderPlanned(section);
     else await renderActivities(params);
