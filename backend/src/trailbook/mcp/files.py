@@ -15,7 +15,7 @@ from pathlib import Path
 
 from garmin_fit_sdk import Decoder, Profile, Stream
 
-from .. import export, importer, trackfile
+from .. import export, health, importer, trackfile
 from . import access
 from .common import (
     CURSOR,
@@ -390,6 +390,16 @@ def fetch(ctx: Ctx, what: dict) -> tuple[bytes, str]:
     """The download a link stands for: (content, file name). Access is checked again, and the
     record must still be the one the link was made for (SQLite may give an id again)."""
     stale = ToolError("the link is not valid any more: ask for a new one")
+    if what.get("health_file") is not None:
+        pid = what.get("owner")
+        if not ctx.has(pid, "health"):
+            raise stale
+        try:
+            path, row = health.file_path(ctx.conn, ctx.data_dir, pid, what["health_file"])
+        except health.HealthError as exc:
+            raise stale from exc
+        with _one_at_a_time():
+            return path.read_bytes(), row["name"]
     if what.get("activity_id") is not None:
         a = activity(ctx, what["activity_id"])
         if (a["person_id"], _activity_identity(a)) != (what.get("owner"), what.get("of")):

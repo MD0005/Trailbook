@@ -749,7 +749,8 @@ def names(c: sqlite3.Connection, person: str) -> list[dict]:
     out: dict[str, dict] = {}
     for r in c.execute(
         """SELECT r.code, r.std_name, r.raw_name, r.value_num, r.value_text, r.unit,
-                  p.name AS param_name, p.comment AS param_comment, e.id AS entry_id, e.date
+                  r.value_canon, p.name AS param_name, p.comment AS param_comment,
+                  e.id AS entry_id, e.date
            FROM health_results r
            JOIN health_entries e ON e.id = r.entry_id
            LEFT JOIN health_params p ON p.code = r.code
@@ -760,21 +761,47 @@ def names(c: sqlite3.Connection, person: str) -> list[dict]:
         key = r["code"] or " " + fold(name)  # a code has no space: the two never meet
         row = out.setdefault(
             key,
-            {"code": r["code"], "name": name, "comment": r["param_comment"], "uses": []},
-        )
+            {"code": r["code"], "name": name, "comment": r["param_comment"], "uses": [],
+             "points": 0},
+        )  # fmt: skip
+        row["points"] += r["code"] is not None and r["value_canon"] is not None
         row["uses"].append(
             {k: r[k] for k in ("entry_id", "date", "value_num", "value_text", "unit")}
         )
+    aliases: dict[str, list[str]] = {}
+    for r in c.execute("SELECT alias, code FROM health_param_aliases ORDER BY alias"):
+        aliases.setdefault(r["code"], []).append(r["alias"])
     for row in out.values():
         row["count"] = len(row["uses"])
+        row["chart"] = row.pop("points") > 1  # the Test results chart needs two numbers
+        own = _built_in(row["code"])
+        row["synonyms"] = [
+            {"name": a, "built_in": a in own}
+            for a in aliases.get(row["code"], [])
+            if a != fold(row["name"])
+        ]
     return sorted(out.values(), key=lambda x: (fold(x["name"]), x["code"] or ""))
 
 
+def _built_in(code: str | None) -> set[str]:
+    """The synonyms the app itself gives a parameter (`seed` keeps them there)."""
+    for known, name, _kind, _area, _unit, aliases, _conv in PARAMS:
+        if known == code:
+            return {fold(name), fold(known.replace("_", " ")), *map(fold, aliases)}
+    return set()
+
+
+def remove_synonym(c: sqlite3.Connection, code: str, alias: str) -> None:
+    """Take a synonym away from a test. One the app knows for another parameter goes back to it."""
+    if fold(alias) in _built_in(code):
+        raise HealthError("a built-in synonym of this test stays")
+    c.execute("DELETE FROM health_param_aliases WHERE alias = ? AND code = ?", (fold(alias), code))
+    seed(c)
+
+
 def _named(c: sqlite3.Connection, name: str, but: str | None) -> str | None:
-    """The parameter other than `but` that goes by this name."""
-    found = alias_code(c, name)
-    if found and found != but:
-        return found
+    """The parameter other than `but` that is called this now. Aliases do not count: they keep
+    earlier names, and two tests must not be put together because of a name one no longer has."""
     return next(
         (
             r["code"]
@@ -804,6 +831,8 @@ def edit_name(c: sqlite3.Connection, person: str, body: object) -> None:
             raise HealthError("parameter not found", 404)
     else:
         code, new = _classify(c, person, str(body.get("old") or ""), new), None
+    if body.get("remove_synonym"):
+        remove_synonym(c, code, str(body["remove_synonym"]))
     if new and new != param(c, code)["name"]:
         code = _rename(c, code, new)
     if "comment" in body:
@@ -825,7 +854,7 @@ def _classify(c: sqlite3.Connection, person: str, old: str, new: str | None) -> 
     ]
     if not ids:
         raise HealthError("result not found", 404)
-    code = _named(c, new or old, None)
+    code = _named(c, new or old, None) or alias_code(c, new or old)
     if code is None:
         code = new_param_for_result(c, person, ids[0], new or old)["code"]
     for result_id in ids:
@@ -857,7 +886,8 @@ def _rename(c: sqlite3.Connection, code: str, new: str) -> str:
             (code,),
         )
     c.execute("UPDATE health_params SET name = ?, status = 'accepted' WHERE code = ?", (new, code))
-    c.execute("INSERT OR IGNORE INTO health_param_aliases VALUES (?, ?)", (fold(new), code))
+    # the name is this parameter's from now on, also for the results that come later
+    c.execute("INSERT OR REPLACE INTO health_param_aliases VALUES (?, ?)", (fold(new), code))
     return code
 
 

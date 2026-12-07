@@ -19,7 +19,7 @@ from . import (  # noqa: F401 - register them
     training,
     travel,
 )
-from .common import TOOLS, Ctx, ToolError, check
+from .common import CONTENT, TOOLS, Ctx, ToolError, check
 
 log = logging.getLogger("trailbook.mcp")
 
@@ -56,7 +56,8 @@ coordinates.
 
 Health (medical log: visits, procedures, tests incl. eye exams, vaccinations, illnesses,
 dental): get_health_catalog gives the codes, list_health_tests the tests the person has results
-of, get_health_entries the entries and, with `parameter`, one measurement over time. Only when
+of, get_health_entries the entries and, with `parameter`, one measurement over time,
+get_health_file an attached document (read it only when the question needs the original). Only when
 the person shares health_write you have add_health_entries and update_health_entry. They
 work in two steps and you must follow both: the first call stores nothing and returns a preview
 and a token; SHOW THAT PREVIEW to the person in the chat (what is added, or what changes from
@@ -93,7 +94,7 @@ ORDER = (
     "get_records", "get_equipment_usage", "get_training_calendar", "suggest_training",
     "get_plan_adherence", "evaluate_goals", "correlate_metrics", "analyze_event_response",
     "compare_people", "list_source_files", "inspect_fit", "download_activity",
-    "get_health_catalog", "list_health_tests", "get_health_entries",
+    "get_health_catalog", "list_health_tests", "get_health_entries", "get_health_file",
     "add_health_entries", "update_health_entry",
 )  # fmt: skip
 
@@ -138,6 +139,7 @@ def call_tool(ctx: Ctx, name: str, arguments: dict) -> dict:
         if ctx.group is not None and not ctx.allowed:  # nobody shares it: as if not listed
             return failed(f"unknown tool '{name}'")
         result = tool["run"](ctx, arguments)
+        blocks = result.pop(CONTENT, [])
         out = json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     except ToolError as exc:
         return failed(str(exc))
@@ -149,7 +151,7 @@ def call_tool(ctx: Ctx, name: str, arguments: dict) -> dict:
             f"the answer is too large ({len(out)} characters): ask for a shorter period, a "
             "coarser bucket, fewer metrics or channels, or a smaller limit"
         )
-    return {"content": [{"type": "text", "text": out}]}
+    return {"content": [{"type": "text", "text": out}, *blocks]}
 
 
 def handle(message, context) -> dict | None:

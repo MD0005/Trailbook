@@ -1098,8 +1098,8 @@ a.head-date:hover { color: var(--accent); text-decoration: none; }
 .opt-row.na .opt-control { opacity: .35; filter: grayscale(1); cursor: default; }
 
 /* Shared filters: Time (range slider, clickable dates, year chips) and Type (checkbox list) */
-.tf { min-width: 340px; width: max-content; max-width: min(560px, calc(100vw - 32px)); }
-.tf .tf-last { flex-wrap: nowrap; } /* All time and the five periods in one row */
+.tf { min-width: 340px; width: max-content; max-width: min(660px, calc(100vw - 32px)); }
+.tf .tf-last .chip { white-space: nowrap; } /* a label never breaks; a narrow panel wraps whole buttons */
 .tf-slider { position: relative; height: 28px; margin: 6px 8px 2px; }
 .tf-track { position: absolute; left: 0; right: 0; top: 12px; height: 4px; border-radius: 2px;
             background: var(--line); }
@@ -3015,3 +3015,10 @@ td.content-cell:has(.day-parts) { white-space: nowrap; } /* name and its content
 .wb-age-scale i { position: absolute; top: 50%; width: 13px; height: 13px; border-radius: 50%; transform: translate(-50%, -50%); border: 2px solid var(--surface); }
 .wb-age-scale::before { content: ""; position: absolute; inset: -8px -8px; } /* a wider area for the tooltip */
 i.wb-age-now { background: var(--c); } i.wb-age-goal { background: #e8833a; } i.wb-age-age { background: var(--muted); }
+.he-name-cell { display: flex; align-items: center; gap: 6px; }
+.he-name-cell input { flex: 1; min-width: 0; }
+.he-onchart { flex: 0 0 16px; display: inline-flex; color: var(--accent); }
+.he-syn { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; max-width: 320px; }
+.he-syn span { display: inline-flex; align-items: center; gap: 2px; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; font-size: 11px; color: var(--muted); }
+.he-syn button { all: unset; cursor: pointer; padding: 0 2px; font-size: 13px; }
+.he-syn button:hover { color: var(--accent); }

@@ -308,7 +308,7 @@ def test_protocol(path):
     assert r["protocolVersion"] == protocol.VERSIONS[0]
     assert _rpc(c, token, "notifications/initialized", rid=None).status_code == 202
     tools = _rpc(c, token, "tools/list").json()["result"]["tools"]
-    assert [t["name"] for t in tools] == list(protocol.ORDER) and len(tools) == 30
+    assert [t["name"] for t in tools] == list(protocol.ORDER) and len(tools) == 31
     writing = {"add_health_entries", "update_health_entry"}  # tests/test_health.py
     assert all(t["annotations"]["readOnlyHint"] == (t["name"] not in writing) for t in tools)
     assert _rpc(c, token, "resources/list").json()["error"]["code"] == -32601
@@ -441,7 +441,7 @@ def test_every_tool_answers(path):
         assert not failed, (name, arguments, result)
         assert SECRET_DIR not in json.dumps(result), name
         seen.add(name)
-    medical = {"get_health_catalog", "list_health_tests", "get_health_entries",
+    medical = {"get_health_catalog", "list_health_tests", "get_health_entries", "get_health_file",
                "add_health_entries", "update_health_entry"}  # tests/test_health.py  # fmt: skip
     assert seen == set(protocol.ORDER) - medical
 

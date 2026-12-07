@@ -971,6 +971,76 @@ def test_names_can_be_renamed_joined_and_commented(client):
     assert r.status_code >= 400
 
 
+def test_an_earlier_name_does_not_join_tests(client):
+    for code, name, unit in [("gran", "Gran #", "tys/ul"), ("gran_2", "Gran %", "%")]:
+        e = {"type": "test", "date": "2026-01-01", "title": code, "kind": "blood",
+             "results": [{"name": name, "code": code, "value": 1, "unit": unit}]}  # fmt: skip
+        assert client.post("/api/health/entries?person=anna", json=e).status_code < 300
+
+    def rename(code, name):
+        body = {"code": code, "name": name}
+        assert client.put("/api/health/names?person=anna", json=body).status_code == 200
+
+    rename("gran", "Granulocytes %")  # the wrong one at first
+    rename("gran", "Granulocytes #")
+    rename("gran_2", "Granulocytes %")  # a name the other had before
+    got = client.get("/api/health/names?person=anna").json()
+    assert {(n["code"], n["name"], n["count"]) for n in got} == {
+        ("gran", "Granulocytes #", 1),
+        ("gran_2", "Granulocytes %", 1),
+    }
+    rows = _rows(client, "SELECT code FROM health_param_aliases WHERE alias = 'granulocytes %'")
+    assert [r["code"] for r in rows] == ["gran_2"]
+
+
+def test_synonyms_and_the_chart_mark(client):
+    for day in ("2026-01-01", "2026-02-01"):
+        e = {
+            "type": "test",
+            "date": day,
+            "title": "Blood",
+            "kind": "blood",
+            "results": [{"name": "RBC", "code": "rbc", "value": 4.8, "unit": "10^12/L"}],
+        }
+        assert client.post("/api/health/entries?person=anna", json=e).status_code < 300
+
+    def put(**body):
+        return client.put("/api/health/names?person=anna", json={"code": "rbc", **body})
+
+    def row():
+        return client.get("/api/health/names?person=anna").json()[0]
+
+    assert row()["chart"] is True
+    assert put(name="Mine").status_code == 200
+    assert put(name="Other").status_code == 200
+    synonyms = {s["name"]: s["built_in"] for s in row()["synonyms"]}
+    assert synonyms["mine"] is False and synonyms["erythrocytes"] is True
+    assert put(remove_synonym="mine").status_code == 200
+    assert "mine" not in {s["name"] for s in row()["synonyms"]}
+    assert put(remove_synonym="erythrocytes").status_code >= 400
+
+
+def test_mcp_gives_a_health_file(client):
+    call = _mcp(client, ["health"])
+    entry = client.post("/api/health/entries?person=anna", json=lipid()).json()
+    eid = _rows(client, "SELECT id FROM health_entries")[0]["id"]
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+    r = client.post(f"/api/health/entries/{eid}/files?person=anna&name=scan.png", content=png)
+    assert r.status_code < 300, (r.text, entry)
+    fid = _rows(client, "SELECT id FROM health_files")[0]["id"]
+    got, _ = call("get_health_entries", person_id="anna", entry_id=eid)
+    assert got["entries"][0]["files"][0]["file_id"] == fid
+    params = {"name": "get_health_file", "arguments": {"person_id": "anna", "file_id": fid}}
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
+    headers = {"Authorization": f"Bearer {call.token}"}
+    content = client.post("/mcp", json=body, headers=headers).json()["result"]["content"]
+    assert content[1]["type"] == "image" and content[1]["mimeType"] == "image/png"
+    link = json.loads(content[0]["text"])["url"]
+    assert client.get(link).content == png
+    client.put("/api/mcp", json={"persons": {}})  # access is checked again when it is opened
+    assert client.get(link).status_code == 404
+
+
 def test_mcp_update_unpins_moves_and_clears(client):
     call = _mcp(client, ["health_write"])
     ill = {"type": "illness", "date": "2026-01-05", "end_date": "2026-01-20", "title": "Cold"}

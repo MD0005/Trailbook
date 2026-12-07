@@ -2035,7 +2035,7 @@ Top to bottom, one card each, one left and right edge (CHARTS.md):
 
    The Edit window of an entry has **Delete** on the left of its foot (asks first; then back to where the entry was opened from).
 
-   **Test names** (a badge in the header of Overview and List) opens a window with a table of every measured name of the person, alphabetical: name (editable), count, results (date, value, unit; each opens its entry) and comment (editable). Saved on leaving a field (`GET` / `PUT /api/health/names`). A new name changes all results of the parameter; a name another parameter has puts the two together (the code the app ships with stays). A comment (`health_params.comment`) takes the place of the MedlinePlus description beside a result. The catalog is shared by everyone, so names and comments are too.
+   **Test names** (a badge in the header of Overview and List) opens a window with a table of every measured name of the person, alphabetical: name (editable), count, results (date, value, unit; each opens its entry) and comment (editable). Saved on leaving a field (`GET` / `PUT /api/health/names`). A new name changes all results of the parameter; a name another parameter is called now puts the two together (the code the app ships with stays); aliases do not count, and the new name becomes this parameter's alias. Under each name are its aliases (removable unless built in; `PUT` with `remove_synonym`), and a chart icon marks a test with two or more numbers. A comment (`health_params.comment`) takes the place of the MedlinePlus description beside a result. The catalog is shared by everyone, so names and comments are too.
 2. **Dental chart** (below).
 3. **Entries per period** — stacked columns of visits, procedures, tests, vaccinations and illnesses per
    day, week, month or year (the unit follows the range, as Travels › Overview); key figures
@@ -2134,6 +2134,7 @@ Health gets a **per-person permission** in Settings › MCP, a *Health* badge wi
 **Off | Read | Write | Read + Write** (default Off); stored as the groups `health` (read) and
 `health_write` (add and change entries) of `mcp_persons`.
 - *Clear and unpin* — `update_health_entry` never empties a field by an empty value; the fields named in `clear` are emptied (not type, date, title), `episode` unpins the entry. Shown in the preview like every change.
+- *Read* — `get_health_file` (one attached file by `file_id`: image or PDF up to 3.5 MB as a content block, and a signed download link; needs `health`).
 - *Read* — `list_health_tests` (every test the person has results of: code, name, count, first and last day, units, comment); all results of one: `get_health_entries` with `parameter`.
 - *Read* — `get_health_catalog` (types, kinds, areas, parameters with canonical units and
   aliases, dental codes with meanings; with Write also the JSON format and an example) and

@@ -68,6 +68,7 @@ class Ctx:
 # ---- registry ------------------------------------------------------------------------------
 
 TOOLS: dict[str, dict] = {}
+CONTENT = "_content"  # a result's key for content blocks sent beside its JSON (a file)
 
 
 def not_shared(pid: str, group: str | tuple) -> str:

@@ -129,7 +129,8 @@ function roomHelp(activityType, r) {
   const humid = 1 + Math.max(0, (rh ?? 50) - 50) / 100;
   const tempTerm = t == null ? 0 : t < prof.lo ? -Math.min(prof.tempMax, (prof.lo - t) * prof.cold)
     : t > prof.hi ? -Math.min(prof.tempMax, (t - prof.hi) * prof.heat * humid) : 0;
-  const airTerm = r.co2 == null ? 0 : -Math.min(4, Math.max(0, r.co2 - 1200) / 500);
+  // steps of 200 ppm, each worth exactly the next level's threshold: the word changes with them
+  const airTerm = r.co2 == null || r.co2 <= 1200 ? 0 : r.co2 <= 1400 ? -1.5 : r.co2 <= 1600 ? -4 : -10;
   const score = tempTerm + airTerm;
   const level = score > -1.5 ? 0 : score > -4 ? -1 : score > -10 ? -2 : -3;
   const at = (v, min, max) => Math.max(0, Math.min(100, ((v - min) / (max - min)) * 100));
@@ -140,7 +141,7 @@ function roomHelp(activityType, r) {
   const parts = [
     t == null ? "" : block(`Temperature ${num(t, 1)} °C${rh == null ? "" : ` · ${num(rh)} %`}`, tempTerm, at(prof.lo, 5, 35), at(prof.hi, 5, 35), at(t, 5, 35), "5 °C", "35 °C",
       `${prof.lo}–${prof.hi} °C is best for ${prof.label} indoors; humidity above 50 % makes heat cost more`),
-    r.co2 == null ? "" : block(`CO₂ ${num(r.co2)} ppm`, airTerm, 0, at(1200, 400, 3500), at(r.co2, 400, 3500), "400", "3 500 ppm", "Counts above 1 200 ppm: the room needs air"),
+    r.co2 == null ? "" : block(`CO₂ ${num(r.co2)} ppm`, airTerm, 0, at(1200, 400, 3500), at(r.co2, 400, 3500), "400", "3 500 ppm", "Above 1 200 ppm: 1,5 points; above 1 400: 4; above 1 600: 10. The room needs air"),
   ].join("");
   const title = `${HELP_WORDS[level]} (${signed(score)})`;
   return { score, level, title, tip: `<div class="wh-tip"><div class="aq-head"><b>${title}</b><small>points</small></div>${parts}<div class="aq-foot">Green: no points lost · dot: this activity</div></div>` };

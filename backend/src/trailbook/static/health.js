@@ -1363,13 +1363,15 @@ async function renderHealthEntry(id) {
 
 // ---- Test names: one table to tidy up the names -----------------------------------------------
 
+const HE_CHART_MARK = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16h16"/><path d="m7 15 4-5 3 3 5-6"/></svg>`;
+
 // Every name with how often and where it was measured. Name and comment are saved on leaving the
 // field; a name another test already has joins the two. A result opens its entry (to fix a unit).
 async function heNamesDialog() {
   let rows = await heApi("names");
   let changed = false;
   const dlg = heDialog("he-names", `<div class="wo-head"><h3>Test names</h3></div>
-    <div class="hint">A new name applies to every entry, values stay as they are; two tests with the same name are merged.</div>
+    <div class="hint">A new name applies to every entry, values stay as they are; two tests with the same name are merged. Synonyms are other names a new result is recognised by. The chart icon marks tests the Test results chart can draw (two or more numbers).</div>
     <div class="he-names-scroll" data-body></div>
     <div class="wo-foot"><span class="spacer"></span><button type="button" class="badge" data-close>Close</button></div>`);
   const body = dlg.querySelector("[data-body]");
@@ -1378,7 +1380,8 @@ async function heNamesDialog() {
     if (!rows.length) { body.innerHTML = hint("No test results yet."); return; }
     rows.sort((a, b) => a.name.localeCompare(b.name));
     body.innerHTML = `<table class="data he-names-table"><thead><tr><th>Name</th><th class="num">Count</th><th>Results</th><th>Comment</th></tr></thead><tbody>${rows.map((r, i) => `<tr data-i="${i}">
-      <td><input data-k="name" value="${esc(r.name)}" aria-label="Name" maxlength="200"></td><td class="num">${num(r.count)}</td>
+      <td><div class="he-name-cell"><input data-k="name" value="${esc(r.name)}" aria-label="Name" maxlength="200">${r.chart ? `<span class="he-onchart" data-tip="Has a chart in Test results" aria-label="Has a chart">${HE_CHART_MARK}</span>` : `<span class="he-onchart"></span>`}</div>
+        ${r.synonyms.length ? `<div class="he-syn">${r.synonyms.map((s) => s.built_in ? `<span data-tip="Built-in synonym">${esc(s.name)}</span>` : `<span>${esc(s.name)}<button type="button" data-syn="${esc(s.name)}" data-tip="Remove this synonym" aria-label="Remove the synonym ${esc(s.name)}">×</button></span>`).join("")}</div>` : ""}</td><td class="num">${num(r.count)}</td>
       <td><div class="he-uses">${r.uses.map((u) => `<a class="chart-ribbon" style="--c:#8d99ae" href="#/health/entry/${u.entry_id}" data-go="${u.entry_id}" data-tip="Open the entry"><span class="chart-ribbon-label">${esc(u.date)}</span>${esc(val(u))}</a>`).join("")}</div></td>
       <td><input data-k="comment" value="${esc(r.comment ?? "")}" placeholder="Add a comment" aria-label="Comment"></td></tr>`).join("")}</tbody></table>`;
   };
@@ -1408,6 +1411,21 @@ async function heNamesDialog() {
   body.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.matches("input")) { ev.preventDefault(); ev.target.blur(); } });
   let to = 0;
   body.addEventListener("click", (ev) => {
+    const syn = ev.target.closest("[data-syn]");
+    if (syn) {
+      const r = rows[+syn.closest("tr").dataset.i], send = { code: r.code, old: r.name, remove_synonym: syn.dataset.syn };
+      saving = saving.then(async () => {
+        try {
+          const next = await heApi("names", { method: "PUT", body: JSON.stringify(send) });
+          changed = true;
+          const at = body.scrollTop;
+          rows = next;
+          paint();
+          body.scrollTop = at;
+        } catch (e) { heAlert(e.message); }
+      });
+      return;
+    }
     const go = ev.target.closest("[data-go]");
     if (go) { ev.preventDefault(); to = +go.dataset.go; dlg.close(); }
   });
@@ -1567,7 +1585,8 @@ function heFormState(e) {
     examFindings: e?.type === "test" && e?.modality ? e.findings || "" : "",
     vaccine: e?.vaccine || "", disease: e?.disease || "", dose: e?.dose || "", batch: e?.batch || "", next_due: e?.next_due || "",
     results: (e?.results || []).map((r) => ({ name: r.param_name || r.raw_name || "", orig: r.param_name || r.raw_name || "", code: r.code || null,
-      value: r.value_num ?? r.value_text ?? "", unit: r.unit || "", ref_low: r.ref_low ?? "", ref_high: r.ref_high ?? "", test_code: r.test_code || "" })),
+      value: r.value_num ?? r.value_text ?? "", unit: r.unit || "", ref_low: r.ref_low ?? "", ref_high: r.ref_high ?? "", test_code: r.test_code || "",
+      kept: { printed: r.raw_name || null, comment: r.comment || null, ref_text: r.ref_text || null, flag: r.flag || null, value: r.value_num ?? r.value_text ?? "", ref_low: r.ref_low ?? "", ref_high: r.ref_high ?? "" } })),
     dental: (e?.dental || []).map((d) => ({ tooth: d.tooth, surfaces: d.surfaces, code: d.code_name, material: d.material || "", baseline: !!d.baseline })),
     files: [],
   };
@@ -1597,7 +1616,12 @@ function heFormEntry(f, cat) {
       const m = heFindParam(cat, r.name);
       const number = /^\s*-?\d+([.,]\d+)?\s*$/.test(String(r.value)) ? Number(String(r.value).replace(",", ".")) : String(r.value).trim();
       const n = (v) => (String(v).trim() === "" ? null : Number(String(v).replace(",", ".")));
-      return { code: m?.code || (r.code && r.orig === r.name ? r.code : null), name: r.name.trim(), value: number, unit: t(r.unit), ref_low: n(r.ref_low), ref_high: n(r.ref_high), test_code: t(r.test_code) };
+      // what the form does not show stays: the comment always, the rest while it still fits the row
+      const k = r.kept || {}, same = (key) => String(r[key]) === String(k[key]);
+      const range = same("ref_low") && same("ref_high");
+      const printed = (m || r.orig === r.name) && k.printed !== r.name.trim() ? k.printed : null;
+      return { code: m?.code || (r.code && r.orig === r.name ? r.code : null), name: r.name.trim(), value: number, unit: t(r.unit), ref_low: n(r.ref_low), ref_high: n(r.ref_high), test_code: t(r.test_code),
+        printed: printed || null, comment: k.comment || null, ref_text: range ? k.ref_text || null : null, flag: range && same("value") ? k.flag || null : null };
     });
   }
   if (f.type === "vaccination") Object.assign(e, { vaccine: t(f.vaccine), disease: t(f.disease), dose: f.dose ? Number(f.dose) : null, batch: t(f.batch), next_due: t(f.next_due), doctor: t(f.doctor), place: t(f.place), place_address: t(f.place_address) });

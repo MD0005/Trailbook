@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.8
+
+### Added
+- Health: Test names shows the synonyms of a test, lets you remove your own, and marks tests that
+  have a chart.
+- MCP: `get_health_file`: an assistant can read the documents attached to Health entries.
+
+### Changed
+- Indoor meter: CO₂ changes the rating above 1 200, 1 400 and 1 600 ppm.
+
+### Fixed
+- Health: renaming a test no longer joins it with another one by an earlier name.
+- Health: editing an entry keeps the comments and other details of its results.
+- Time filter: the buttons no longer break into two lines.
+
 ## 0.2.7
 
 ### Added

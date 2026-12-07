@@ -150,8 +150,9 @@ Runs and rides only; needs temperature or CO₂. There is no wind indoors, so it
 | Temperature cap | 12 | 12 |
 
 - The heat cost is multiplied by `1 + (humidity − 50) / 100` above 50 % (the cap still holds).
-- CO₂ above 1 200 ppm: 1 point per 500 ppm, at most 4. A sign of a room without fresh air more
-  than a measured effect on performance.
+- CO₂ above 1 200 ppm: 1,5 points; above 1 400 ppm: 4; above 1 600 ppm: 10. With a comfortable
+  temperature each step is the next level. A sign of a room without fresh air more than a
+  measured effect on performance.
 - PM and gases do not change the meter; they are in the AQI.
 
 ## Segments: both directions
@@ -1152,9 +1153,15 @@ underscores (`Michał Nowak` → `michal_nowak`); renaming the person changes on
   it before. A tooth marked *to extract* keeps its fillings (it is only a plan).
 - **Test names:** the name of a result is its parameter's; without a parameter, the name on the
   document. Count and the list of results cover all time and ignore the page filters. Renaming
-  changes every result of the parameter; when another parameter has that name (or an alias of it),
+  changes every result of the parameter; when another parameter is called that now (earlier names and
+  synonyms do not count),
   the two become one and the results are converted to its unit again (no conversion known: *unit?*).
   Joining cannot be undone from the window. Your comment replaces the description beside a result.
+  Under a name are its synonyms: other names a new result is recognised by. One you or a document
+  added can be removed (a built-in one of another parameter goes back to it). The chart icon marks a
+  test with two or more numbers in its canonical unit, over all time.
+- **Editing an entry** keeps the comment of each result, and its printed name, text range and flag
+  while the row they belong to is not changed.
 - **Illnesses and injuries per year:** by the area of the entry: orthopedics, general practice, all
   the others (and entries without an area) together as *Other specialisations*.
 
@@ -1163,6 +1170,9 @@ underscores (`Michał Nowak` → `michal_nowak`); renaming the person changes on
 Settings › MCP. The numbers are the app's own (load, fitness, best efforts, suggestions,
 planned estimates); these are worked out only here. Nothing is saved.
 
+- **Health files:** `get_health_file` gives one attached document to an assistant that may read
+  Health: an image or PDF up to 3.5 MB with the answer, and a download link (30 minutes) for any.
+  The document goes as it is, with everything printed on it.
 - **What is shared:** per person, Activities, Sleep, Travel and Fitness, each on its own. Data of
   a group switched off is refused or left out, also inside answers of another group.
 - **Health** (medical log): Off, Read, Write or Read + Write per person. Writing is the only
