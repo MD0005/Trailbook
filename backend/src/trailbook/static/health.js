@@ -52,6 +52,10 @@ const heIconOf = (e) => (e.type === "test" ? (HE_ICON[e.kind] ? e.kind : "other"
 // Four colour groups: doctor visits, vaccinations, infections / illnesses / injuries, every test.
 const heGroup = (e) => (e.type === "illness" ? "illness" : e.type === "procedure" ? "procedure" : e.type === "test" ? "test" : e.type === "vaccination" ? "vaccination" : "visit");
 const heGroupOfKey = (key) => (key === "illness" ? "illness" : key.startsWith("procedure") ? "procedure" : key.startsWith("test") ? "test" : key === "vaccination" ? "vaccination" : "visit"); // a Type filter key
+// on the timeline an illness of these areas shows the area's own icon (injuries and ordinary
+// illnesses at a glance); the others keep the illness icon
+const HE_ILL_OWN = ["orthopedics", "general"];
+const heTlIcon = (e) => (e.type === "visit" || (e.type === "illness" && HE_ILL_OWN.includes(e.area)) ? heAreaIcon(e.area) : heIconOf(e));
 const heCatName = (cat, list, code) => (code ? cat[list].find((x) => x.code === code)?.name || code : "");
 
 const heNum = (v) => {
@@ -140,17 +144,19 @@ async function renderHealth(tab, params) {
   const route = tab === "list" ? "#/health/list" : "#/health";
   const sw = switchHtml("hetab", [["overview", "<span>Overview</span>"], ["list", "<span>List</span>"]], tab);
   view.innerHTML = `${pageHead("Health", "", sw)}<div class="he-body"><div class="page-loader">${loaderHtml()}</div></div>`;
-  // the overview opens on the last 3 years (all time when the record is shorter)
-  const dflt = tab === "overview" && !timeActive(params);
-  if (dflt) params = { ...params, last: "3y" };
+  // both tabs open on the last 6 years (all time when the record is shorter)
+  const dflt = !timeActive(params);
+  if (dflt) params = { ...params, last: "6y" };
   const q = heQuery(params);
   const [data, cat] = await Promise.all([heApi("entries?" + new URLSearchParams(q)), heApi("catalog")]);
   TIME_RANGE = { first: data.span.first, last: data.span.last, years: data.span.years };
-  if (dflt && data.span.first >= lastSince("3y")) params = { ...params, last: "all" };
+  if (dflt && data.span.first >= lastSince("6y")) params = { ...params, last: "all" };
   const head = view.querySelector(".page-head");
-  head.querySelector(".badges").innerHTML = timeBadge(params) + heTypeBadge(params, cat) + (tab === "list" ? heGroupBadge(params) : "") + heAddBadge() + heSearchBadge(params);
+  head.querySelector(".badges").innerHTML = timeBadge(params, { long: true }) + heTypeBadge(params, cat) + (tab === "list" ? heGroupBadge(params) : "") + heAddBadge()
+    + `<button type="button" class="badge" data-he-names data-tip="Every test name with its results: rename, join and comment.">Test names</button>` + heSearchBadge(params);
   bindBadges(head);
-  bindFilterBadges(head, route, params);
+  head.querySelector("[data-he-names]").onclick = () => heNamesDialog().catch((e) => heAlert(e.message));
+  bindFilterBadges(head, route, params, { allTime: "all" });
   const keep = Object.fromEntries(["from", "to", "last", "years", "htypes", "q", "hgroup"].filter((k) => params[k]).map((k) => [k, params[k]]));
   head.querySelectorAll("[data-switch=hetab]").forEach((b) => b.onclick = () => {
     location.hash = (b.dataset.value === "list" ? "#/health/list" : "#/health") + (Object.keys(keep).length ? "?" + new URLSearchParams(keep) : "");
@@ -227,7 +233,10 @@ ${e.date}`,
 
 // how many rows of items one kind may take on the timeline
 const HE_LANES = { visit: 4, procedure: 1, test: 3, vaccination: 1, illness: 1 };
+const HE_STEP = 15; // px: how far apart two icons of one line stay at least
 const HE_ROWS = [["visit", "Visits"], ["procedure", "Procedures"], ["test", "Tests"], ["vaccination", "Vaccinations"], ["illness", "Illnesses & injuries"]];
+// the timeline has its own order: procedures under tests
+const HE_TL_ORDER = ["visit", "test", "procedure", "vaccination", "illness"];
 const HE_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 // the colours of the three groups (health.css: --he-g-*); vaccinations are yellow
@@ -235,7 +244,7 @@ const HE_COLORS = { visit: "#3f8f8a", procedure: "#9b6bd1", test: "#5b7fd6", vac
 const heHead = (icon, title, tip, right = "") => `<div class="card-head"><h3 class="chart-title" data-tip="${esc(tip)}">${icon}<span>${title}</span></h3>${right ? `<span class="spacer"></span>${right}` : ""}</div>`;
 
 function heOverview(box, data, cat, params) {
-  box.innerHTML = `<div class="card he-card-wide">${heHead(heIcon("visit", 18), "Timeline", "Every entry on a time line. A wide timeline scrolls sideways.")}<div class="he-timeline" data-he-timeline></div></div>`;
+  box.innerHTML = `<div class="card he-card-wide">${heHead(heIcon("visit", 18), "Timeline", "Every entry on a time line. Drag across it to zoom in. A wide timeline scrolls sideways.")}<div class="he-timeline" data-he-timeline></div></div>`;
   const holder = box.querySelector("[data-he-timeline]");
   if (!data.entries.length) { holder.innerHTML = hint("No entries yet. Use Add to enter a visit, a test, a vaccination or an illness."); return; }
   box.insertAdjacentHTML("beforeend", `<div class="card" data-he-count>${heHead(heIcon("other", 18), "Entries per period", "How many visits, tests, vaccinations and illnesses fall into each day, week, month or year of the range.")}<div class="chart-row" style="--side-w:88px"><div class="chart-plot-box"></div><div class="chart-stats"></div></div></div>`);
@@ -250,8 +259,8 @@ function heOverview(box, data, cat, params) {
     for (const k of ["ill", "vis"]) box.querySelector(`[data-he-${k}]`).innerHTML = ""; // the row is as high as the first tile
     heSpecialtyChart(box.querySelector("[data-he-spec]"), data.entries, cat);
     const rowH = box.querySelector("[data-he-spec]").offsetHeight;
-    heYearChart(box.querySelector("[data-he-ill]"), data.entries, params, "illness", "Illnesses and injuries per year", "How many infections, illnesses and injuries began in each year (a line).", rowH);
-    heYearChart(box.querySelector("[data-he-vis]"), data.entries, params, "visit", "Doctor visits per year", "How many doctor visits fall into each year (planned ones included).", rowH);
+    heYearChart(box.querySelector("[data-he-ill]"), data.entries, params, "illness", "Illnesses and injuries per year", "How many infections, illnesses and injuries began in each year: orthopedics (mostly injuries), general practice (mostly everyday illnesses) and the rest, one on another.", rowH, cat);
+    heYearChart(box.querySelector("[data-he-vis]"), data.entries, params, "visit", "Doctor visits per year", "How many doctor visits fall into each year (planned ones included).", rowH, cat);
     const rc = box.querySelector("[data-he-res]");
     if (rc) heResultChart(rc, eligible);
   };
@@ -330,7 +339,10 @@ function heSpecialtyChart(card, entries, cat) {
     + (list.length ? `<div class="he-rank">${list.map((r) => `<div class="he-rank-row" data-ids="${r.ids}" data-tip-html="${esc(heTip(esc(r.name), [[HE_COLORS.visit, "Visits", num(r.v)]]))}"><span class="he-rank-name">${r.code ? heName(heAreaIcon(r.code), r.name, 16) : esc(r.name)}</span><span class="he-rank-bar"><i style="width:${(r.v / list[0].v) * 100}%"></i></span><b>${num(r.v)}</b></div>`).join("")}</div>` : hint("No doctor visits yet."));
 }
 
-function heYearChart(card, entries, params, type, title, tip, rowH = 0) {
+// the layers of the illness chart, bottom to top
+const HE_ILL_LAYERS = [["", "#d9803f"], ["general", "#d4aa2f"], ["orthopedics", "#c4586c"]];
+
+function heYearChart(card, entries, params, type, title, tip, rowH, cat) {
   card.innerHTML = `${heHead(heIcon(type, 18, heGroup({ type })), title, tip)}<div class="chart-plot-box"></div>`;
   const plot = card.querySelector(".chart-plot-box");
   const { lo, hi } = heRange(entries, params);
@@ -345,12 +357,29 @@ function heYearChart(card, entries, params, type, title, tip, rowH = 0) {
   const Y = (v) => T + ph - (v / max) * ph, cw = pw / years.length, color = HE_COLORS[type];
   let body = "";
   for (let v = 0; v <= max; v += step) body += `<line class="wb-row-line" x1="${L}" x2="${L + pw}" y1="${Y(v)}" y2="${Y(v)}"/><text class="wb-tick" x="${L - 5}" y="${Y(v)}" text-anchor="end" dominant-baseline="central">${num(v)}</text>`;
-  const line = type === "illness"; // illnesses and injuries as a line, visits as columns
-  if (line) body += `<path d="${n.map((v, i) => `${i ? "L" : "M"}${(L + i * cw + cw / 2).toFixed(1)} ${Y(v).toFixed(1)}`).join("")}" fill="none" stroke="${muteDark(color)}" stroke-width="2" stroke-linejoin="round"/>`;
+  const line = type === "illness"; // illnesses and injuries as stacked areas, visits as columns
+  const X = (i) => L + i * cw + cw / 2;
+  // the areas that have entries, each with its counts per year
+  const layers = !line ? [] : HE_ILL_LAYERS.map(([area, c]) => ({
+    name: area ? heCatName(cat, "areas", area) : "Other specialisations", color: c,
+    v: inYear.map((l) => l.filter((e) => (HE_ILL_OWN.includes(e.area) ? e.area : "") === area).length),
+  })).filter((l) => l.v.some(Boolean));
+  const base = years.map(() => 0);
+  for (const l of layers) {
+    const low = [...base];
+    l.v.forEach((v, i) => { base[i] += v; });
+    // one year only: a short stretch, so that the area can be seen
+    const xs = years.length > 1 ? years.map((_, i) => X(i)) : [X(0) - 20, X(0) + 20], at = (a, k) => a[years.length > 1 ? k : 0];
+    const upper = xs.map((x, k) => `${x.toFixed(1)} ${Y(at(base, k)).toFixed(1)}`);
+    const lower = xs.map((x, k) => `${x.toFixed(1)} ${Y(at(low, k)).toFixed(1)}`).reverse();
+    body += `<path d="M${upper.join("L")}L${lower.join("L")}Z" fill="${muteDark(l.color)}" fill-opacity=".35" pointer-events="none"/><path d="M${upper.join("L")}" fill="none" stroke="${muteDark(l.color)}" stroke-width="2" stroke-linejoin="round" pointer-events="none"/>`;
+  }
   years.forEach((y, i) => {
-    const mid = L + i * cw + cw / 2, bw = Math.max(4, Math.min(40, cw * 0.6));
-    body += `<g class="tr-col" data-from="${y}-01-01" data-to="${y}-12-31" data-ids="${ids[i]}"><rect class="sl-hit" x="${(L + i * cw).toFixed(2)}" y="${T}" width="${cw.toFixed(2)}" height="${ph}" data-tip-at="pointer" data-tip-html="${esc(heTip(String(y), [[color, type === "illness" ? "Illnesses & injuries" : "Doctor visits", num(n[i])]]))}"/>`
-      + (line ? (n[i] ? `<circle cx="${mid.toFixed(1)}" cy="${Y(n[i]).toFixed(1)}" r="3.6" fill="${muteDark(color)}" pointer-events="none"/>` : "") : n[i] ? `<rect x="${(mid - bw / 2).toFixed(2)}" y="${Y(n[i]).toFixed(1)}" width="${bw.toFixed(2)}" height="${(Y(0) - Y(n[i])).toFixed(1)}" rx="2" fill="${muteDark(color)}"/>` : "") + `</g>`;
+    const mid = X(i), bw = Math.max(4, Math.min(40, cw * 0.6));
+    const rows = line ? [...layers].reverse().filter((l) => l.v[i]).map((l) => [l.color, esc(l.name), num(l.v[i])]) : [[color, "Doctor visits", num(n[i])]];
+    if (line && rows.length !== 1) rows.push([null, "Total", num(n[i])]);
+    body += `<g class="tr-col" data-from="${y}-01-01" data-to="${y}-12-31" data-ids="${ids[i]}"><rect class="sl-hit" x="${(L + i * cw).toFixed(2)}" y="${T}" width="${cw.toFixed(2)}" height="${ph}" data-tip-at="pointer" data-tip-html="${esc(heTip(String(y), rows))}"/>`
+      + (line ? (n[i] ? `<circle cx="${mid.toFixed(1)}" cy="${Y(n[i]).toFixed(1)}" r="3" fill="${muteDark(layers.findLast((l) => l.v[i]).color)}" pointer-events="none"/>` : "") : n[i] ? `<rect x="${(mid - bw / 2).toFixed(2)}" y="${Y(n[i]).toFixed(1)}" width="${bw.toFixed(2)}" height="${(Y(0) - Y(n[i])).toFixed(1)}" rx="2" fill="${muteDark(color)}"/>` : "") + `</g>`;
     if (years.length <= 12 || i % Math.ceil(years.length / 12) === 0) body += `<text class="wb-tick" x="${mid.toFixed(1)}" y="${T + ph + 15}" text-anchor="middle">${y}</text>`;
   });
   plot.innerHTML = `<svg class="wb-svg sl-svg tr-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${body}<rect class="wb-frame" x="${L}" y="${T}" width="${pw}" height="${ph}" pointer-events="none"/></svg>`;
@@ -366,7 +395,7 @@ function heCouple(box) {
   };
   // thin right-angle lines from what belongs to an illness to that illness, on the timeline
   const links = (src) => {
-    // what belongs to the entry hovered, else what it belongs to (an illness or a visit)
+    // what belongs to the entry hovered, else what it belongs to (an illness, a visit or a procedure)
     const svg = src.ownerSVGElement, own = svg?.querySelector(`.he-item[data-ep="${src.dataset.entry}"]`), group = own ? src.dataset.entry : src.dataset.ep;
     if (!svg || !group) return;
     const ill = svg.querySelector(`.he-item[data-entry="${group}"]`);
@@ -518,12 +547,12 @@ function heRange(entries, params) {
   return { lo, hi, today };
 }
 
-function heTimelineAt(entries, cat, lo, hi, today, W) {
+function heTimelineAt(entries, cat, lo, hi, today, W, kinds) {
   const left = 16, right = 18, top = 8, S = 26, GAP = 4, LW = 140;
   const span = toDay(hi) - toDay(lo);
   const x = (d) => left + ((toDay(d) - toDay(lo)) / span) * (W - left - right);
   // lanes: items of one row that would touch go one under another
-  const rows = HE_ROWS.map(([type, label]) => {
+  const rows = HE_TL_ORDER.map((t) => HE_ROWS.find(([k]) => k === t)).map(([type, label]) => {
     const items = entries.filter((e) => e.type === type).map((e) => {
       const a = x(e.date < lo ? lo : e.date);
       // an illness that lasted: the icon at its start, a faint capsule to its end
@@ -531,7 +560,7 @@ function heTimelineAt(entries, cat, lo, hi, today, W) {
       return { e, end, a: a - S / 2, b: Math.max(a + S / 2, end) };
     }).sort((p, q) => p.a - q.a);
     // Items go side by side when they fit, else one row under another, up to a limit per kind;
-    // past it they overlap, spread over all the rows (each circle stays at least 2/5 visible).
+    // past it they overlap, spread over all the rows, nudged so that none hides another.
     const lanes = [], M = HE_LANES[type] || 2;
     for (const it of items) {
       let lane = lanes.findIndex((l) => l.b + GAP <= it.a);
@@ -539,14 +568,24 @@ function heTimelineAt(entries, cat, lo, hi, today, W) {
       if (lane < 0) {
         let best = -Infinity;
         lanes.forEach((l, i) => { if (it.a - l.a > best) { best = it.a - l.a; lane = i; } });
+        it.a = Math.max(it.a, lanes[lane].a + HE_STEP);
       }
       lanes[lane] = { a: it.a, b: it.b };
       it.lane = lane;
     }
+    // what the nudging pushed past the right edge moves back, together with its neighbours
+    lanes.forEach((_, lane) => {
+      let max = W - S - 2;
+      for (let i = items.length - 1; i >= 0; i--) {
+        if (items[i].lane !== lane) continue;
+        items[i].a = Math.min(items[i].a, max);
+        max = items[i].a - HE_STEP;
+      }
+    });
     const n = Math.max(1, lanes.length);
     const pitch = S + 4;
     return { type, label, items, n, pitch, h: n * pitch + 10 };
-  }).filter((r) => r.items.length);
+  }).filter((r) => r.items.length || kinds.has(r.type));
   let y = top;
   const body = [], labels = [];
   // vertical lines: a fine line every month (while they are at least 12 px apart), the labelled
@@ -554,7 +593,15 @@ function heTimelineAt(entries, cat, lo, hi, today, W) {
   const ticks = [];
   const perMonth = ((W - left - right) * 30.4 * DAY) / span;
   const every = [1, 2, 3, 6, 12, 24, 60].find((n) => n * perMonth >= 64) || 120;
-  for (let [yr, m] = [+lo.slice(0, 4), +lo.slice(5, 7)]; `${yr}-${String(m).padStart(2, "0")}` <= hi.slice(0, 7); m += 1) {
+  // zoomed far in: lines of days instead of months
+  const perDay = perMonth / 30.4;
+  if (perMonth >= 200) {
+    const step = [1, 2, 7, 14].find((n) => n * perDay >= 56) || 28;
+    for (let t = toDay(lo), i = 0; t <= toDay(hi); t += DAY, i++) {
+      const d = fromDay(t), major = i % step === 0;
+      if (major || perDay >= 12) ticks.push([d, major ? `${+d.slice(8)} ${HE_MONTHS[+d.slice(5, 7) - 1]}${i === step ? ` ${d.slice(0, 4)}` : ""}` : "", major]);
+    }
+  } else for (let [yr, m] = [+lo.slice(0, 4), +lo.slice(5, 7)]; `${yr}-${String(m).padStart(2, "0")}` <= hi.slice(0, 7); m += 1) {
     if (m > 12) { yr += 1; m = 1; }
     const d = `${yr}-${String(m).padStart(2, "0")}-01`;
     if (d < lo || d > hi) continue;
@@ -569,7 +616,7 @@ function heTimelineAt(entries, cat, lo, hi, today, W) {
       const tip = heTip(esc(e.title), [[null, HE_TYPE_NAME[e.type] || e.type, esc(heWhen(e))], ...(e.planned ? [[null, "Status", "planned"]] : [])]);
       const cx = a + S / 2, cy = y + 5 + lane * r.pitch + S / 2;
       const lasted = end > cx + S / 2 ? `<rect class="he-span" x="${cx}" y="${cy - 8}" width="${(end - cx).toFixed(1)}" height="16" rx="8"/>` : "";
-      body.push(`<g class="he-item he-g-${heGroup(e)} ${e.planned ? "planned" : ""}" data-entry="${e.id}" data-from="${e.date}" data-to="${e.end_date || e.date}" data-ids="${e.id}" data-type="${e.type}" data-ep="${e.episode_id || ""}" data-cx="${cx}" data-cy="${cy}" data-tip-html="${esc(tip)}">${lasted}<circle cx="${cx}" cy="${cy}" r="${S / 2}"/><svg x="${cx - 9}" y="${cy - 9}" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="none">${HE_ICON[e.type === "visit" ? heAreaIcon(e.area) : heIconOf(e)]}</svg></g>`);
+      body.push(`<g class="he-item he-g-${heGroup(e)} ${e.planned ? "planned" : ""}" data-entry="${e.id}" data-from="${e.date}" data-to="${e.end_date || e.date}" data-ids="${e.id}" data-type="${e.type}" data-ep="${e.episode_id || ""}" data-cx="${cx}" data-cy="${cy}" data-tip-html="${esc(tip)}">${lasted}<circle cx="${cx}" cy="${cy}" r="${S / 2}"/><svg x="${cx - 9}" y="${cy - 9}" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="none">${HE_ICON[heTlIcon(e)]}</svg></g>`);
     }
     y += r.h;
   });
@@ -581,14 +628,21 @@ function heTimelineAt(entries, cat, lo, hi, today, W) {
 }
 
 
-// The timeline is as wide as the screen; when the entries of a row would crowd one another it
-// grows (up to 12 times) and is scrolled sideways, with the row names kept on the left.
+// The timeline is as wide as the screen, or 260 px a year and scrolled sideways, with the row
+// names kept on the left. A drag across it zooms into those days (`holder.zoom`, until Reset).
 function heTimeline(holder, entries, cat, params) {
+  const all = entries;
   let { lo, hi, today } = heRange(entries, params);
   if (hi <= lo) hi = fromDay(toDay(lo) + 30 * DAY);
+  const zoom = holder.zoom;
+  const kinds = new Set(entries.map((e) => e.type)); // the rows stay while zoomed
+  if (zoom) {
+    [lo, hi] = zoom;
+    entries = entries.filter((e) => e.date <= hi && (e.end_date || e.date) >= lo);
+  }
   const view = Math.max(260, (holder.clientWidth || 800) - 148);
   const years = (toDay(hi) - toDay(lo)) / (365 * DAY);
-  const t = heTimelineAt(entries, cat, lo, hi, today, Math.round(Math.max(view, years * 260)));
+  const t = heTimelineAt(entries, cat, lo, hi, today, Math.round(zoom ? view : Math.max(view, years * 260)), kinds);
   holder.innerHTML = `<div class="he-tl"><div class="he-tl-labels">${t.labels}</div><div class="he-tl-scroll">${t.svg}</div></div>`;
   const sc = holder.querySelector(".he-tl-scroll");
   sc.scrollLeft = sc.scrollWidth;
@@ -616,6 +670,53 @@ function heTimeline(holder, entries, cat, params) {
     const r = cross.querySelector("rect"); r.setAttribute("x", x - 36); r.setAttribute("width", 72);
   });
   svg.addEventListener("mouseleave", () => cross.setAttribute("hidden", ""));
+  const redraw = (next) => { holder.zoom = next; heTimeline(holder, all, cat, params); };
+  heDragZoom(svg, x0, w, yTop, yAxis, (a, b) => {
+    const day = (x) => Math.round((t0 + ((x - x0) / w) * (t1 - t0)) / DAY) * DAY;
+    let from = day(a), to = day(b);
+    const short = 14 * DAY - (to - from); // never closer than two weeks
+    if (short > 0) { from -= Math.floor(short / DAY / 2) * DAY; to = from + 14 * DAY; }
+    redraw([fromDay(from), fromDay(to)]);
+  });
+  if (!zoom) return;
+  holder.querySelector(".he-tl").insertAdjacentHTML("beforeend", `<button type="button" class="chart-reset" title="Reset zoom">${REFRESH_SVG}</button>`);
+  holder.querySelector(".chart-reset").onclick = () => redraw(null);
+}
+
+// A drag with the mouse over the plot (not from an icon): the stretch is marked and, on release,
+// handed to `done` (x of both ends). Touch keeps scrolling.
+function heDragZoom(svg, x0, w, yTop, yAxis, done) {
+  const at = (ev) => Math.max(x0, Math.min(x0 + w, ev.clientX - svg.getBoundingClientRect().left));
+  let from = null, box = null, dragged = false;
+  const end = () => { box?.remove(); box = null; from = null; };
+  svg.addEventListener("pointerdown", (ev) => {
+    dragged = false;
+    if (ev.pointerType !== "mouse" || ev.button !== 0) return;
+    if (ev.target.closest(".he-item") && !ev.target.classList.contains("he-span")) return;
+    ev.preventDefault(); // no text selection
+    from = at(ev);
+  });
+  svg.addEventListener("pointermove", (ev) => {
+    if (from == null) return;
+    const to = at(ev);
+    if (!box && Math.abs(to - from) < 5) return;
+    if (!box) {
+      dragged = true;
+      svg.setPointerCapture(ev.pointerId);
+      svg.insertAdjacentHTML("beforeend", `<rect class="he-select" pointer-events="none" y="${yTop}" height="${yAxis - yTop}"/>`);
+      box = svg.lastElementChild;
+    }
+    box.setAttribute("x", Math.min(from, to));
+    box.setAttribute("width", Math.abs(to - from));
+  });
+  svg.addEventListener("pointerup", (ev) => {
+    const a = from, b = at(ev), marked = box != null;
+    end();
+    if (marked && Math.abs(b - a) >= 5) done(Math.min(a, b), Math.max(a, b));
+  });
+  svg.addEventListener("pointercancel", end);
+  // the click that ends a drag opens nothing
+  svg.addEventListener("click", (ev) => { if (dragged) { ev.stopPropagation(); dragged = false; } }, true);
 }
 
 // ---- List: the same table as Activities › List ---------------------------------------------
@@ -724,12 +825,15 @@ function heResultsHtml(e) {
     const link = (url, text) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
     const search = `${link(heMedlineSearch(name), "Search MedlinePlus ↗")}`;
     // null: not looked up yet (done when the page opens); "": looked up, no sure match
-    const info = !r.code ? "" : r.info_text
+    // the person's own comment takes the place of the description and its link
+    const info = !r.code ? "" : r.param_comment
+      ? heWhat(r.param_comment, "")
+      : r.info_text
       ? heWhat(r.info_text, link(r.info_url, "MedlinePlus ↗"))
       : r.info_text === ""
         ? search
         : `<span class="hint" data-he-info="${esc(r.code)}" data-name="${esc(name)}" data-tip="Looks the name up at MedlinePlus (U.S. National Library of Medicine). Only the parameter's name is sent.">Looking up…</span>`;
-    return `<tr><td>${esc(name)}${open}${r.test_code ? `<small class="he-tcode" data-tip="The code of the test as printed on the document">${esc(r.test_code)}</small>` : ""}</td><td class="num">${flag}<b>${value}</b>${canon}${unitNote}</td><td class="num"><span class="he-cut" data-tip="${esc(range)}">${esc(range) || `<span class="hint">–</span>`}</span></td><td class="he-rb">${heRangeBar(r)}</td><td class="he-info">${info}</td></tr>`;
+    return `<tr${r.code ? ` data-he-code="${esc(r.code)}"` : ""}><td>${esc(name)}${open}${r.test_code ? `<small class="he-tcode" data-tip="The code of the test as printed on the document">${esc(r.test_code)}</small>` : ""}</td><td class="num">${flag}<b>${value}</b>${canon}${unitNote}</td><td class="num"><span class="he-cut" data-tip="${esc(range)}">${esc(range) || `<span class="hint">–</span>`}</span></td><td class="he-rb">${heRangeBar(r)}</td><td class="he-info">${info}</td></tr>`;
   }).join("");
   return `<table class="data he-res he-res-r"><thead><tr><th>Parameter</th><th class="num">Result</th><th class="num">Range</th><th>Against the range</th><th>What it is</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
@@ -793,10 +897,10 @@ function heEntryCards(e, cat, hist = {}) {
   to.setUTCMonth(to.getUTCMonth() + 1);
   const near = (d) => d >= fromDay(+from) && d <= fromDay(+to);
   const links = [
-    e.episode_id && near(e.episode_date || e.date) ? row(e.episode_id, e.episode_type || "illness", e.episode_title, e.episode_type === "visit" ? "The visit this belongs to" : "The illness this belongs to") : "",
+    e.episode_id && near(e.episode_date || e.date) ? row(e.episode_id, e.episode_type || "illness", e.episode_title, `The ${e.episode_type || "illness"} this belongs to`) : "",
     ...e.pinned.filter((p) => near(p.date)).map((p) => row(p.id, p.type, p.title, `${HE_TYPE_NAME[p.type] || p.type} · ${p.date}`)),
   ].join("");
-  const related = () => heCard("text", "Related", "The illness or visit this belongs to, and what belongs to this one.", heIcon("illness", 18), links ? `<div class="tr-activities he-rows">${links}</div>` : hint("Nothing is linked yet."));
+  const related = () => heCard("text", "Related", "The illness, visit or procedure this belongs to, and what belongs to this one.", heIcon("illness", 18), links ? `<div class="tr-activities he-rows">${links}</div>` : hint("Nothing is linked yet."));
   // An illness has its symptoms and what belongs to it instead of the doctor and the attachments.
   if (illness) top.push(heCard("text", "Symptoms", "What the illness showed.", heIcon("illness", 18), heText(e.title)), related());
   else top.push(heCard("who", "Doctor and place", "Who did it and where.", heIcon("visit", 18), who), related());
@@ -1111,9 +1215,9 @@ function heFitHist(box) {
 }
 
 function heHistoryTiles(e, hist) {
-  const items = Object.values(hist);
+  const items = Object.entries(hist).sort(([, a], [, b]) => (a.param?.name || "").localeCompare(b.param?.name || "")); // by the heading
   if (!items.length) return "";
-  const tile = ({ param, points }) => {
+  const tile = ([code, { param, points }]) => {
     const at = Math.max(0, points.findIndex((p) => p.entry_id === e.id)), me = points[at];
     // 15 readings with this one in the middle; when there are fewer after it, more before (and the other way round)
     const size = Math.min(15, points.length), from = Math.min(Math.max(0, at - 7), points.length - size), around = points.slice(from, from + size);
@@ -1121,22 +1225,33 @@ function heHistoryTiles(e, hist) {
     const off = me.flag === "high" || me.flag === "low";
     const icon = heIcon("blood", 18);
     const go = (p, label, cls = "") => `<button class="he-go ${cls}" data-he-goto="${p.entry_id}" data-tip="Open this entry (${esc(p.date)})">${label}</button>`;
-    const val = (p) => (p.value != null ? `${heNum(+p.value.toFixed(4))}${unit ? ` ${esc(unit)}` : ""}` : esc(p.text || "?"));
+    // a number in a unit with no conversion is shown as printed
+    const val = (p) => (p.value != null ? `${heNum(+p.value.toFixed(4))}${unit ? ` ${esc(unit)}` : ""}` : p.num != null ? `${heNum(p.num)}${p.unit ? ` ${esc(p.unit)}` : ""}` : esc(p.text || "?"));
     let body;
-    if (me.value != null) {
+    if (me.value != null || (me.num != null && around.some((p) => p.value != null))) {
       // Values over time (spaced by date), each reading with the range printed on its own
       // document: the grey band steps where the range changed.
-      const pts = around.filter((p) => p.value != null);
+      // A reading in a unit with no conversion keeps its date, as a question mark.
+      const shown = around.filter((p) => p.value != null || p.num != null);
+      const pts = shown.filter((p) => p.value != null);
       const vs = pts.flatMap((p) => [p.value, p.ref_low, p.ref_high]).filter((v) => v != null);
       const vlo = Math.min(...vs), vhi = Math.max(...vs), pad = (vhi - vlo || Math.abs(vhi) * 0.2 || 1) * 0.12;
       const dlo = vlo - pad, dhi = vhi + pad;
       const W = 220, H = 150, L = 36, R = 8, T = 8, B = 20, PW = W - L - R, PH = H - T - B;
-      const d0 = toDay(pts[0].date), d1 = toDay(pts[pts.length - 1].date);
+      const d0 = toDay(shown[0].date), d1 = toDay(shown[shown.length - 1].date);
       const X = (p) => L + (d1 > d0 ? ((toDay(p.date) - d0) / (d1 - d0)) * (PW - 12) + 6 : PW / 2);
       const Y = (v) => T + (1 - (v - dlo) / (dhi - dlo)) * PH;
       const tick = (v) => heNum(+v.toPrecision(3));
       const grid = [dlo + pad, (dlo + dhi) / 2, dhi - pad].map((v) => `<line class="he-sgrid" x1="${L}" x2="${L + PW}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"/><text class="he-stick" x="${L - 4}" y="${Y(v).toFixed(1)}" text-anchor="end" dominant-baseline="central">${tick(v)}</text>`).join("");
-      const mids = pts.map((p, i) => [i ? (X(pts[i - 1]) + X(p)) / 2 : L, i < pts.length - 1 ? (X(p) + X(pts[i + 1])) / 2 : L + PW]);
+      const midsOf = (list) => list.map((p, i) => [i ? (X(list[i - 1]) + X(p)) / 2 : L, i < list.length - 1 ? (X(p) + X(list[i + 1])) / 2 : L + PW]);
+      const mids = midsOf(pts), cols = midsOf(shown);
+      // the question mark sits where the line passes that date
+      const lineY = (p) => {
+        const i = pts.findIndex((q) => X(q) >= X(p));
+        const a = pts[i < 0 ? pts.length - 1 : Math.max(0, i - 1)], b = pts[i < 0 ? pts.length - 1 : i];
+        const k = X(b) > X(a) ? (X(p) - X(a)) / (X(b) - X(a)) : 0;
+        return Y(a.value + (b.value - a.value) * k);
+      };
       const band = pts.map((p, i) => {
         if (p.ref_low == null && p.ref_high == null) return "";
         const yt = p.ref_high != null ? Y(p.ref_high) : T, yb = p.ref_low != null ? Y(p.ref_low) : T + PH;
@@ -1144,19 +1259,21 @@ function heHistoryTiles(e, hist) {
       }).join("");
       const line = pts.map((p, i) => `${i ? "L" : "M"}${X(p).toFixed(1)} ${Y(p.value).toFixed(1)}`).join("");
       const rangeText = (p) => (p.ref_low != null && p.ref_high != null ? `${heNum(p.ref_low)}–${heNum(p.ref_high)}` : p.ref_high != null ? `≤ ${heNum(p.ref_high)}` : p.ref_low != null ? `≥ ${heNum(p.ref_low)}` : "not printed");
-      const dots = pts.map((p, i) => {
-        const tip = heTip(esc(p.date), [[null, "Result", `${val(p)}${p.flag === "high" ? " ↑" : p.flag === "low" ? " ↓" : ""}`], [null, "Range", esc(rangeText(p))]]);
-        return `<g class="he-pt${p.entry_id === e.id ? " me" : ""}" data-he-goto="${p.entry_id}"><rect class="he-hit" x="${mids[i][0].toFixed(1)}" y="${T}" width="${(mids[i][1] - mids[i][0]).toFixed(1)}" height="${PH}" data-tip-at="pointer" data-tip-html="${esc(tip)}"/>${p.entry_id === e.id ? `<line class="he-drop" x1="${X(p).toFixed(1)}" x2="${X(p).toFixed(1)}" y1="${Y(p.value).toFixed(1)}" y2="${T + PH}"/><circle class="he-halo" cx="${X(p).toFixed(1)}" cy="${Y(p.value).toFixed(1)}" r="9"/>` : ""}<circle class="he-dot" cx="${X(p).toFixed(1)}" cy="${Y(p.value).toFixed(1)}" r="${p.entry_id === e.id ? 5.2 : 2.6}"/></g>`;
+      const dots = shown.map((p, i) => {
+        const known = p.value != null, mine = p.entry_id === e.id, x = X(p).toFixed(1), y = (known ? Y(p.value) : lineY(p)).toFixed(1);
+        const tip = heTip(esc(p.date), [[null, "Result", `${val(p)}${p.flag === "high" ? " ↑" : p.flag === "low" ? " ↓" : ""}`], [null, "Range", known ? esc(rangeText(p)) : "no unit conversion"]]);
+        const mark = known ? `<circle class="he-dot" cx="${x}" cy="${y}" r="${mine ? 5.2 : 2.6}"/>` : `<text class="he-unknown" x="${x}" y="${y}" text-anchor="middle" dominant-baseline="central">?</text>`;
+        return `<g class="he-pt${mine ? " me" : ""}" data-he-goto="${p.entry_id}"><rect class="he-hit" x="${cols[i][0].toFixed(1)}" y="${T}" width="${(cols[i][1] - cols[i][0]).toFixed(1)}" height="${PH}" data-tip-at="pointer" data-tip-html="${esc(tip)}"/>${mine ? `<line class="he-drop" x1="${x}" x2="${x}" y1="${y}" y2="${T + PH}"/><circle class="he-halo" cx="${x}" cy="${y}" r="9"/>` : ""}${mark}</g>`;
       }).join("");
-      const axis = `<line class="he-saxis" x1="${L}" x2="${L + PW}" y1="${T + PH}" y2="${T + PH}"/><text class="he-stick" x="${L}" y="${H - 5}" text-anchor="start">${esc(pts[0].date)}</text>${pts.length > 1 ? `<text class="he-stick" x="${L + PW}" y="${H - 5}" text-anchor="end">${esc(pts[pts.length - 1].date)}</text>` : ""}`;
-      body = `<div class="he-big">${heNum(+me.value.toFixed(4))}<small>${esc(unit)}</small>${off ? `<span class="he-flag">${me.flag === "high" ? "↑" : "↓"}</span>` : ""}</div>
+      const axis = `<line class="he-saxis" x1="${L}" x2="${L + PW}" y1="${T + PH}" y2="${T + PH}"/><text class="he-stick" x="${L}" y="${H - 5}" text-anchor="start">${esc(shown[0].date)}</text>${shown.length > 1 ? `<text class="he-stick" x="${L + PW}" y="${H - 5}" text-anchor="end">${esc(shown[shown.length - 1].date)}</text>` : ""}`;
+      body = `<div class="he-big">${me.value != null ? heNum(+me.value.toFixed(4)) : heNum(me.num)}<small>${esc(me.value != null ? unit : me.unit || "")}</small>${off ? `<span class="he-flag">${me.flag === "high" ? "↑" : "↓"}</span>` : ""}</div>
         <svg class="he-spark" viewBox="0 0 ${W} ${H}" width="100%">${band}${grid}<path class="he-sline" d="${line}" fill="none"/>${axis}${dots}</svg>`;
     } else {
       const chips = around.map((p) => `<button class="he-chip${p.entry_id === e.id ? " me" : ""}" data-he-goto="${p.entry_id}" data-tip="${esc(`${p.date}\n${p.text || "?"}`)}"><i></i><span>${esc(p.date.slice(2))}</span></button>`).join("");
       body = `<div class="he-big txt${off ? " off" : ""}">${esc(me.text || "?")}</div><div class="he-chips">${chips}</div>
         <div class="he-nb"><span>${num(at)} before</span><span>${num(points.length - 1 - at)} after</span></div>`;
     }
-    return `<div class="card night-tile he-tile he-hist-tile"><h3 class="tile-title" data-tip="${esc(`Every reading of ${param?.name || "this parameter"}. Click a point to open that entry.`)}">${icon}<span>${esc(param?.name || "Parameter")}</span></h3>${body}</div>`;
+    return `<div class="card night-tile he-tile he-hist-tile" data-he-code="${esc(code)}"><h3 class="tile-title" data-tip="${esc(`Every reading of ${param?.name || "this parameter"}. Click a point to open that entry.`)}">${icon}<span>${esc(param?.name || "Parameter")}</span></h3>${body}</div>`;
   };
   return `<div class="he-hist">${items.map(tile).join("")}</div>`;
 }
@@ -1215,13 +1332,17 @@ async function renderHealthEntry(id) {
     heViewer(f);
   });
   heBindReview(view, cat);
-  // records and teeth point at each other
+  // records and teeth point at each other, and so do results and their charts
   const clear = () => { view.querySelectorAll(".hl").forEach((x) => x.classList.remove("hl")); view.querySelector(".he-teeth")?.classList.remove("marking"); };
   page.addEventListener("mouseover", (ev) => {
+    const result = ev.target.closest("tr[data-he-code], .he-hist-tile");
     const row = ev.target.closest("[data-he-row]"), tooth = ev.target.closest(".he-tooth");
     clear();
     const svg = view.querySelector(".he-teeth");
-    if (row && svg) {
+    if (result) {
+      const both = [...view.querySelectorAll(`[data-he-code="${CSS.escape(result.dataset.heCode)}"]`)];
+      if (both.some((x) => x.matches(".he-hist-tile"))) both.forEach((x) => x.classList.add("hl")); // read once: no chart
+    } else if (row && svg) {
       const g = svg.querySelector(`.he-tooth[data-tooth="${row.dataset.tooth}"]`);
       if (!g) return;
       svg.classList.add("marking");
@@ -1238,6 +1359,65 @@ async function renderHealthEntry(id) {
   const teethCard = q(".he-teeth-card");
   if (teethCard) heTeethCard(teethCard, `dental?upto=${encodeURIComponent(e.date)}`, new Set(e.dental.map((d) => d.tooth)));
   view.querySelectorAll("[data-he-goto]").forEach((b) => b.onclick = () => { location.hash = `#/health/entry/${b.dataset.heGoto}`; });
+}
+
+// ---- Test names: one table to tidy up the names -----------------------------------------------
+
+// Every name with how often and where it was measured. Name and comment are saved on leaving the
+// field; a name another test already has joins the two. A result opens its entry (to fix a unit).
+async function heNamesDialog() {
+  let rows = await heApi("names");
+  let changed = false;
+  const dlg = heDialog("he-names", `<div class="wo-head"><h3>Test names</h3></div>
+    <div class="hint">A new name applies to every entry, values stay as they are; two tests with the same name are merged.</div>
+    <div class="he-names-scroll" data-body></div>
+    <div class="wo-foot"><span class="spacer"></span><button type="button" class="badge" data-close>Close</button></div>`);
+  const body = dlg.querySelector("[data-body]");
+  const val = (u) => `${u.value_num != null ? heNum(u.value_num) : u.value_text ?? "?"}${u.unit ? ` ${u.unit}` : ""}`;
+  const paint = () => {
+    if (!rows.length) { body.innerHTML = hint("No test results yet."); return; }
+    rows.sort((a, b) => a.name.localeCompare(b.name));
+    body.innerHTML = `<table class="data he-names-table"><thead><tr><th>Name</th><th class="num">Count</th><th>Results</th><th>Comment</th></tr></thead><tbody>${rows.map((r, i) => `<tr data-i="${i}">
+      <td><input data-k="name" value="${esc(r.name)}" aria-label="Name" maxlength="200"></td><td class="num">${num(r.count)}</td>
+      <td><div class="he-uses">${r.uses.map((u) => `<a class="chart-ribbon" style="--c:#8d99ae" href="#/health/entry/${u.entry_id}" data-go="${u.entry_id}" data-tip="Open the entry"><span class="chart-ribbon-label">${esc(u.date)}</span>${esc(val(u))}</a>`).join("")}</div></td>
+      <td><input data-k="comment" value="${esc(r.comment ?? "")}" placeholder="Add a comment" aria-label="Comment"></td></tr>`).join("")}</tbody></table>`;
+  };
+  paint();
+  let saving = Promise.resolve();
+  body.addEventListener("change", (ev) => {
+    const input = ev.target.closest("input[data-k]");
+    if (!input) return;
+    const r = rows[+input.closest("tr").dataset.i], key = input.dataset.k, value = input.value.trim();
+    if (key === "name" && !value) { input.value = r.name; return; }
+    if (value === (r[key] ?? "")) return;
+    const send = { code: r.code, old: r.name, [key]: value };
+    saving = saving.then(async () => {
+      try {
+        const next = await heApi("names", { method: "PUT", body: JSON.stringify(send) });
+        changed = true;
+        r[key] = value;
+        // a comment changes nothing else: the table stays, with the field being typed in
+        if (key === "comment" && r.code) return;
+        const at = body.scrollTop;
+        rows = next;
+        paint();
+        body.scrollTop = at;
+      } catch (e) { heAlert(e.message); }
+    });
+  });
+  body.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.matches("input")) { ev.preventDefault(); ev.target.blur(); } });
+  let to = 0;
+  body.addEventListener("click", (ev) => {
+    const go = ev.target.closest("[data-go]");
+    if (go) { ev.preventDefault(); to = +go.dataset.go; dlg.close(); }
+  });
+  dlg.querySelector("[data-close]").onclick = () => dlg.close();
+  dlg.addEventListener("close", async () => {
+    await saving;
+    if (to) location.hash = `#/health/entry/${to}`;
+    else if (changed) route();
+  });
+  dlg.showModal();
 }
 
 // ---- files ----------------------------------------------------------------------------------
@@ -1434,18 +1614,18 @@ function heFormEntry(f, cat) {
 function heForm(entry, cat) {
   const f = heFormState(entry);
   const editing = Boolean(entry);
-  heApi("entries?types=illness,visit").then((r) => { f.illnesses = r.entries; paint(); }).catch(() => {});
+  heApi("entries?types=illness,visit,procedure").then((r) => { f.illnesses = r.entries; paint(); }).catch(() => {});
   const dlg = heDialog("he-form", `<div class="wo-head"><h3>${editing ? "Edit entry" : "Add an entry"}</h3></div><div data-body></div>
     <div class="he-msg" data-msg></div>
-    <div class="wo-foot"><span class="spacer"></span><button class="badge" data-cancel>Cancel</button><button class="badge on" data-save>${editing ? "Save" : "Add"}</button></div>`);
+    <div class="wo-foot">${editing ? `<button class="badge danger" data-delete>Delete</button>` : ""}<span class="spacer"></span><button class="badge" data-cancel>Cancel</button><button class="badge on" data-save>${editing ? "Save" : "Add"}</button></div>`);
   const body = dlg.querySelector("[data-body]");
   const msg = dlg.querySelector("[data-msg]");
   const kinds = cat.kinds.map((k) => [k.code, k.name]);
   const areas = [["", "None"], ...cat.areas.map((a) => [a.code, a.name])];
   function paint() {
     const t = f.type;
-    // an illness, or a doctor visit (not for an illness: that only goes under another illness)
-    const episodes = [[0, "None"], ...(f.illnesses || []).filter((i) => (!entry || (i.id !== entry.id && i.episode_id !== entry.id)) && (i.type === "illness" || t !== "illness")).map((i) => [String(i.id), `${i.title} (${i.date})${i.type === "visit" ? " · visit" : ""}`])];
+    // an illness, a visit or a procedure (an illness only goes under another illness)
+    const episodes = [[0, "None"], ...(f.illnesses || []).filter((i) => (!entry || (i.id !== entry.id && i.episode_id !== entry.id)) && (i.type === "illness" || t !== "illness")).map((i) => [String(i.id), `${i.title} (${i.date})${i.type === "illness" ? "" : ` · ${i.type}`}`])];
     const dateBadge = (key, label) => `<label class="badge he-date"><span>${label}</span><input type="date" data-f="${key}" value="${esc(f[key])}"></label>`;
     const cell = (k, r, ph, cls = "") => `<td><input class="${cls}" placeholder="${ph}" data-k="${k}" value="${esc(r[k])}"></td>`;
     const resultRows = f.results.map((r, i) => `<tr data-row="results" data-i="${i}">
@@ -1509,6 +1689,16 @@ function heForm(entry, cat) {
     if (zone) { heDropZone(zone, f.files, staged); staged(); }
   }
   dlg.querySelector("[data-cancel]").onclick = () => dlg.close();
+  const del = dlg.querySelector("[data-delete]");
+  if (del) del.onclick = async () => {
+    if (!(await heConfirm(`Delete this ${heKindName(entry, cat).toLowerCase()} from ${entry.date}?${entry.files.length ? " Its files go too." : ""}`, "Delete"))) return;
+    try {
+      await heApi(`entries/${entry.id}`, { method: "DELETE" });
+      dlg.close();
+      // the entry's page is gone: back to where it was opened from
+      location.hash = view.querySelector("a.back")?.getAttribute("href") || "#/health/list";
+    } catch (err) { msg.textContent = err.message; }
+  };
   dlg.querySelector("[data-save]").onclick = async (ev) => {
     const btn = ev.currentTarget;
     btn.disabled = true;

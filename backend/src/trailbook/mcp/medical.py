@@ -40,8 +40,9 @@ ENTRY_HELP = (
     'ref_text, flag, comment, test_code (as printed, with its system, e.g. "LOINC 718-7")}] '
     "or exam {modality, region, side, findings}; visit: dental "
     "[{tooth (FDI), surfaces (letters MDOBL), code, material, note, baseline}]; vaccination: "
-    "vaccine, disease, dose, batch, next_due; episode {title, date} to pin it to an illness or "
-    "to a doctor visit (e.g. a preventive test to the visit that ordered it); an illness only "
+    "vaccine, disease, dose, batch, next_due; episode {title, date} to pin it to an illness, "
+    "a doctor visit or a procedure (e.g. a preventive test to the visit that ordered it); "
+    "an illness only "
     "to an illness. "
     "An eye exam is a test of kind eye with codes per eye (sphere_od / sphere_os, cylinder_*, "
     "axis_*, visual_acuity_*, iop_*; OD right, OS left). "
@@ -263,12 +264,38 @@ def _entry_out(e: dict) -> dict:
 
 
 @tool(
+    "list_health_tests",
+    "Every test a person has results of (the names list of the app), in the order of the names: "
+    "code, name, how many results, first and last day, the units they are written in, the "
+    "person's comment. A test without a code is not matched to a parameter yet. For all results "
+    "of one test over time call get_health_entries with `parameter` = its code.",
+    {"person_id": PERSON},
+    group="health",
+)
+def list_health_tests(ctx: Ctx, args: dict) -> dict:
+    pid = person(ctx, args)["id"]
+    tests = []
+    for t in health.names(ctx.conn, pid):
+        row = {
+            "code": t["code"],
+            "name": t["name"],
+            "results": t["count"],
+            "first": t["uses"][-1]["date"],
+            "last": t["uses"][0]["date"],
+            "units": sorted({u["unit"] for u in t["uses"] if u["unit"]}),
+            "comment": t["comment"],
+        }
+        tests.append({k: v for k, v in row.items() if v not in (None, "", [])})
+    return {"person_id": pid, "count": len(tests), "tests": tests}
+
+
+@tool(
     "get_health_entries",
     "A person's medical log: visits, tests (results with units and reference ranges), "
     "vaccinations, illnesses, procedures, eye exams, dental records (episode_id / episode_title / "
-    "episode_type: the illness or visit an entry belongs to). "
+    "episode_type: the illness, visit or procedure an entry belongs to). "
     "Filter by period, type, kind or area; or give "
-    "`parameter` (a code from get_health_catalog) for one measurement over time, in its "
+    "`parameter` (a code from list_health_tests) for one measurement over time, in its "
     "canonical unit with the reference range of each reading. Entries are newest first.",
     {
         "person_id": PERSON,
@@ -479,13 +506,33 @@ def _result_key(c, r: dict) -> str:
     )
 
 
+# what `clear` cannot empty: an entry always has these
+KEPT = ("type", "date", "title", "planned")
+
+
+def _clear(out: dict, fields) -> None:
+    """Empty the fields named; `episode` unpins the entry from what it belongs to."""
+    can = sorted({"episode", *(k for k in FIELDS if k not in KEPT)})
+    wrong = [str(k) for k in fields if k not in can]
+    if wrong:
+        raise ToolError(f"clear: cannot clear {', '.join(wrong)}; one of {', '.join(can)}")
+    for key in fields:
+        out.pop(key, None)
+        if key == "episode":
+            out.pop("episode_id", None)
+        elif key == "findings" and out.get("exam"):
+            out["exam"]["findings"] = None
+
+
 def _merge(
-    c, raw: dict, changes: dict, append: str | None, drop_results=(), drop_dental=()
+    c, raw: dict, changes: dict, append: str | None, drop_results=(), drop_dental=(), clear=()
 ) -> dict:
     """The entry with the changes laid over it: a given value replaces, an empty one changes
     nothing, results and dental records are matched and the unmatched ones are added. Only a
-    result or dental record named in `drop_*` is removed."""
+    result or dental record named in `drop_*` is removed, only a field named in `clear` emptied
+    (before the changes are laid over)."""
     out = json.loads(json.dumps(raw))
+    _clear(out, clear)
     for key, value in changes.items():
         if key in ("results", "dental", "exam", "episode", "files"):
             continue
@@ -564,7 +611,7 @@ RESULT_FIELDS = (
 DENTAL_FIELDS = ("surfaces", "material", "note", "baseline")
 
 
-def _diff(c, old: dict, new: dict) -> tuple[list[str], list[dict]]:
+def _diff(c, old: dict, new: dict, pinned: str | None = None) -> tuple[list[str], list[dict]]:
     """(readable lines, changes as data) between two normalized entries."""
     lines, data = [], []
 
@@ -580,7 +627,10 @@ def _diff(c, old: dict, new: dict) -> tuple[list[str], list[dict]]:
         if ox.get(k) != nx.get(k):
             note(f"exam {k}", ox.get(k), nx.get(k))
     if new["episode"] and new["episode"] != old.get("episode"):
-        note("pinned to", old.get("episode"), new["episode"]["title"])
+        if new["episode"]["title"] != pinned:
+            note("pinned to", pinned, new["episode"]["title"])
+    elif old.get("episode_id") and not new.get("episode_id"):
+        note("pinned to", pinned, None)
     old_res = {_result_key(c, x): x for x in old["results"]}
     new_res = {_result_key(c, x): x for x in new["results"]}
     for key, res in new_res.items():
@@ -625,13 +675,21 @@ def _diff(c, old: dict, new: dict) -> tuple[list[str], list[dict]]:
     "empty stays as it is; results and dental records are matched (by parameter, by tooth and "
     "code) and the new ones are added. A wrong result or dental record (a wrong tooth) is removed "
     "with remove_results / remove_dental, then add the right one in the same call. An entry or "
-    "a file is never deleted. `notes` replaces the notes, `append_notes` adds to them. The type "
+    "a file is never deleted. To empty a field, or to unpin the entry from its illness, visit or "
+    "procedure, "
+    "name it in `clear` (an empty value in `changes` does not). To move an entry to another "
+    "illness just give the new `episode`. `notes` replaces the notes, `append_notes` adds to "
+    "them. The type "
     "can change only between visit and procedure. Fields: " + ENTRY_HELP,
     {
         "person_id": PERSON,
         "entry_id": integer("The entry (get_health_entries).", 1),
         "changes": {"type": "object", "description": "Only the fields to change."},
         "append_notes": text("Text added to the end of the notes."),
+        "clear": listing(
+            text(),
+            "Fields to empty: e.g. end_date, doctor, notes; `episode` unpins the entry.",
+        ),
         "remove_results": listing(
             {"type": "object"}, "Wrong results to remove: [{code} or {name}]."
         ),
@@ -659,19 +717,24 @@ def update_health_entry(ctx: Ctx, args: dict) -> dict:
     old_raw = _raw_of(found[0])
     old, _ = health.normalize(old_raw)
     drop_results, drop_dental = args.get("remove_results") or [], args.get("remove_dental") or []
+    clear = args.get("clear") or []
     new_raw = _merge(
-        ctx.conn, old_raw, changes, args.get("append_notes"), drop_results, drop_dental
+        ctx.conn, old_raw, changes, args.get("append_notes"), drop_results, drop_dental, clear
     )
     new, errors = health.normalize(new_raw)
     if errors:
         raise ToolError("the change is not valid: " + "; ".join(errors))
     if new["type"] != old["type"] and not {new["type"], old["type"]} <= set(health.SWAPPABLE):
         raise ToolError("the type can change only between visit and procedure")
-    lines, data = _diff(ctx.conn, old, new)
+    try:  # a target that cannot be stored is refused at the preview, not after the person's OK
+        health.find_episode(ctx.conn, pid, new, {}, eid)
+    except health.HealthError as exc:
+        raise _problem(exc) from exc
+    lines, data = _diff(ctx.conn, old, new, found[0].get("episode_title"))
     title = f"{found[0]['type']} {found[0]['date']}: {found[0]['title']}"
     # bound to the stored version: once applied (or edited meanwhile) the token is dead
     payload = (
-        eid, changes, args.get("append_notes") or "", drop_results, drop_dental,
+        eid, changes, args.get("append_notes") or "", drop_results, drop_dental, clear,
         found[0]["updated_at"],
     )  # fmt: skip
     if not args.get("confirm"):

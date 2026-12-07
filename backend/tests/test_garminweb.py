@@ -4,6 +4,8 @@ what is kept, the state shown. The sign-in library is replaced by a fake: nothin
 from __future__ import annotations
 
 import asyncio
+import json
+import zlib
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
@@ -626,3 +628,50 @@ def test_days_closed_with_something_missing_are_opened_once(conn, person):
     script.urls.clear()
     run(8)
     assert not any(f"dailyStress/{day}" in u for u in script.urls)
+
+
+# what Garmin answers for a day without a watch
+EMPTY_SLEEP = {
+    "dailySleepDTO": {"id": None, "calendarDate": "2019-02-03", "sleepTimeSeconds": None},
+    "sleepMovement": None,
+    "remSleepData": False,
+}
+EMPTY_STRESS = {
+    "calendarDate": "2019-02-03",
+    "maxStressLevel": None,
+    "stressValuesArray": [[1, -1]],
+    "bodyBatteryValuesArray": [],
+}
+EMPTY_STEPS = {"list": [{"startGMT": "2019-02-03T00:00:00.0", "steps": 0}]}
+
+
+def test_empty_answers_are_not_data(conn, person):
+    empty = (("sleep", EMPTY_SLEEP), ("stress", EMPTY_STRESS), ("steps", EMPTY_STEPS))
+    for kind, answer in empty:
+        assert not garminweb._store(conn, "alice", "2019-02-03", kind, answer)
+    assert conn.execute("SELECT COUNT(*) FROM garmin_web_data").fetchone()[0] == 0
+    stress = {"stressValuesArray": [], "bodyBatteryValuesArray": [[1, "MEASURED", 40, 2.0]]}
+    assert garminweb._store(conn, "alice", "2021-04-17", "stress", stress)
+    assert garminweb._store(conn, "alice", "2021-04-17", "sleep", {"somethingNew": 1})
+
+
+def test_nothing_is_asked_before_the_watch(conn, person):
+    conn.execute(
+        """INSERT INTO garmin_accounts
+           (person_id, api_key, key_hint, history_from, status, created_at, days_done)
+           VALUES ('alice', 'k', 'k', '2015-01-01', 'ok', 'x', 0)"""
+    )
+    conn.execute("INSERT INTO garmin_days VALUES ('alice', '2021-05-04', '{}', 'x')")
+    for day in ("2019-02-03", "2021-05-08"):
+        conn.execute(
+            "INSERT INTO garmin_web_data VALUES ('alice', ?, 'sleep', ?, 'x')",
+            (day, zlib.compress(json.dumps(EMPTY_SLEEP).encode())),
+        )
+    # the daily summaries are still going back: the first day of the watch is not known yet
+    assert garminweb._floor(conn, "alice", TODAY) == date(2015, 1, 1)
+    garminweb._clear_empty(conn, "alice")
+    assert conn.execute("SELECT COUNT(*) FROM garmin_web_data").fetchone()[0] == 2
+    conn.execute("UPDATE garmin_accounts SET days_done = 1")
+    assert garminweb._floor(conn, "alice", TODAY) == date(2021, 5, 4)
+    garminweb._clear_empty(conn, "alice")
+    assert [r[0] for r in conn.execute("SELECT day FROM garmin_web_data")] == ["2021-05-08"]

@@ -55,16 +55,18 @@ get_travel gives trips and stays from Google Maps Timeline: towns and countries,
 coordinates.
 
 Health (medical log: visits, procedures, tests incl. eye exams, vaccinations, illnesses,
-dental): get_health_catalog gives the codes, get_health_entries the entries and, with
-`parameter`, one measurement over time. Only when the person shares health_write you have
-add_health_entries and update_health_entry. They
+dental): get_health_catalog gives the codes, list_health_tests the tests the person has results
+of, get_health_entries the entries and, with `parameter`, one measurement over time. Only when
+the person shares health_write you have add_health_entries and update_health_entry. They
 work in two steps and you must follow both: the first call stores nothing and returns a preview
 and a token; SHOW THAT PREVIEW to the person in the chat (what is added, or what changes from
 what to what) and wait for their clear OK; only then repeat the call with the token as confirm.
-Never confirm on your own. An entry may belong to an illness or a visit (`episode`; an
-illness only to an illness). Copy values exactly as printed on the document; do not guess or
-fill gaps. An entry or a file is never deleted; a wrong result or dental record is removed with
-remove_results / remove_dental of update_health_entry (shown in the preview too). After
+Never confirm on your own. An entry may belong to an illness, a visit or a procedure
+(`episode`; an illness only to an illness). Copy values exactly as printed on the document;
+do not guess or fill gaps. An entry or a file is
+never deleted; a wrong result or dental record is removed with
+remove_results / remove_dental of update_health_entry, a field is emptied or an entry unpinned
+with its `clear` (all shown in the preview too). After
 storing, give the person the upload link of each entry so they can attach the original file.
 Health values are the person's own record, not
 a diagnosis: do not give medical orders, do not tell the person what a result means for their
@@ -91,7 +93,8 @@ ORDER = (
     "get_records", "get_equipment_usage", "get_training_calendar", "suggest_training",
     "get_plan_adherence", "evaluate_goals", "correlate_metrics", "analyze_event_response",
     "compare_people", "list_source_files", "inspect_fit", "download_activity",
-    "get_health_catalog", "get_health_entries", "add_health_entries", "update_health_entry",
+    "get_health_catalog", "list_health_tests", "get_health_entries",
+    "add_health_entries", "update_health_entry",
 )  # fmt: skip
 
 

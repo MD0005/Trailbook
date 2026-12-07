@@ -874,6 +874,44 @@ def test_a_test_can_be_pinned_to_a_visit_without_an_illness(client):
     assert other.status_code == 400
 
 
+def test_an_entry_can_be_pinned_to_a_procedure(client):
+    call = _mcp(client, ["health_write"])
+    surgery = {"type": "procedure", "date": "2026-04-01", "title": "Surgery"}
+    sample = lipid(date="2026-04-01", episode={"title": "Surgery", "date": "2026-04-01"})
+    entries = [sample, surgery]  # in one go: the procedure is stored first
+    first, _ = call("add_health_entries", person_id="anna", entries=entries)
+    call("add_health_entries", person_id="anna", entries=entries, confirm=first["confirm"])
+    got = client.get("/api/health/entries?person=anna").json()["entries"]
+    test = next(e for e in got if e["type"] == "test")
+    assert test["episode_type"] == "procedure"
+    # editing it keeps the pin
+    args = {"person_id": "anna", "entry_id": test["id"], "append_notes": "seen"}
+    preview, failed = call("update_health_entry", **args)
+    assert not failed, preview
+    done, failed = call("update_health_entry", **args, confirm=preview["confirm"])
+    assert not failed and done["stored"], done
+    # an illness cannot hang under a procedure
+    flu = {
+        "type": "illness",
+        "date": "2026-04-05",
+        "title": "Flu",
+        "episode_id": test["episode_id"],
+    }
+    assert client.post("/api/health/entries?person=anna", json=flu).status_code == 400
+
+
+def test_mcp_refuses_a_missing_target_at_the_preview(client):
+    call = _mcp(client, ["health_write"])
+    entry = client.post("/api/health/entries?person=anna", json=lipid()).json()
+    text, failed = call(
+        "update_health_entry",
+        person_id="anna",
+        entry_id=entry["id"],
+        changes={"episode": {"title": "Nothing", "date": "2026-01-01"}},
+    )
+    assert failed and "episode not found" in str(text), text
+
+
 def test_brief_lists_what_happened_in_a_period(client):
     client.post("/api/health/entries?person=anna", json=lipid())
     client.post(
@@ -887,3 +925,81 @@ def test_brief_lists_what_happened_in_a_period(client):
     assert client.get("/api/health/brief?person=anna&from=2026-04-01&to=2026-04-02").json() == {
         "entries": []
     }
+
+
+def test_names_can_be_renamed_joined_and_commented(client):
+    def add(day, name, value, unit, code=None):
+        e = {"type": "test", "date": day, "title": "Blood", "kind": "blood",
+             "results": [{"name": name, "code": code, "value": value, "unit": unit}]}  # fmt: skip
+        assert client.post("/api/health/entries?person=anna", json=e).status_code < 300
+
+    def names():
+        return {n["name"]: n for n in client.get("/api/health/names?person=anna").json()}
+
+    def put(**body):
+        r = client.put("/api/health/names?person=anna", json=body)
+        assert r.status_code == 200, r.text
+
+    add("2026-01-01", "Red blood cells", 4.8, "10^12/L", "rbc")
+    add("2026-02-01", "Krwinki moje", 4.9, "mln/ul", "krwinki_moje")  # a parameter of its own
+    add("2026-03-01", "Odd thing", 1, "x")  # no parameter
+    assert {"Red blood cells", "Krwinki moje", "Odd thing"} <= set(names())
+
+    # the same name joins the two; the code the app knows stays
+    put(code="rbc", name="Krwinki moje")
+    joined = names()["Krwinki moje"]
+    assert (joined["code"], joined["count"]) == ("rbc", 2)
+    assert [u["unit"] for u in joined["uses"]] == ["mln/ul", "10^12/L"]
+    assert "Red blood cells" not in names()
+
+    put(code="rbc", comment="My note")
+    assert names()["Krwinki moje"]["comment"] == "My note"
+    entry = client.get("/api/health/entries?person=anna").json()["entries"][0]
+    assert any(
+        r["param_comment"] == "My note"
+        for e in client.get("/api/health/entries?person=anna").json()["entries"]
+        for r in e["results"]
+    ), entry
+
+    # a result without a parameter gets one; then it is renamed and joined like the others
+    put(code=None, old="Odd thing", comment="seen once")
+    odd = names()["Odd thing"]
+    assert odd["code"] and odd["comment"] == "seen once"
+    put(code=odd["code"], name="krwinki MOJE")
+    assert names()["krwinki MOJE"]["count"] == 3
+    r = client.put("/api/health/names?person=anna", json={"code": "rbc", "name": " "})
+    assert r.status_code >= 400
+
+
+def test_mcp_update_unpins_moves_and_clears(client):
+    call = _mcp(client, ["health_write"])
+    ill = {"type": "illness", "date": "2026-01-05", "end_date": "2026-01-20", "title": "Cold"}
+    other = {"type": "illness", "date": "2026-02-01", "title": "Flu"}
+    visit = {**VISIT, "episode": {"title": "Cold", "date": "2026-01-05"}}
+    entries = [ill, other, visit]
+    first, _ = call("add_health_entries", person_id="anna", entries=entries)
+    call("add_health_entries", person_id="anna", entries=entries, confirm=first["confirm"])
+    ids = {r["title"]: r["id"] for r in _rows(client, "SELECT id, title FROM health_entries")}
+
+    def update(entry_id, **what):
+        args = {"person_id": "anna", "entry_id": entry_id, **what}
+        preview, failed = call("update_health_entry", **args)
+        assert not failed, preview
+        done, failed = call("update_health_entry", **args, confirm=preview["confirm"])
+        assert not failed and done["stored"], done
+        return "\n".join(preview["changes"])
+
+    def pinned():
+        q = f"SELECT episode_id FROM health_entries WHERE id = {ids[VISIT['title']]}"
+        return _rows(client, q)[0]["episode_id"]
+
+    moved = update(ids[VISIT["title"]], changes={"episode": {"title": "Flu", "date": "2026-02-01"}})
+    assert "pinned to: Cold → Flu" in moved and pinned() == ids["Flu"]
+    assert "pinned to: Flu → None" in update(ids[VISIT["title"]], clear=["episode"])
+    assert pinned() is None
+    update(ids["Cold"], clear=["end_date"])
+    q = f"SELECT end_date FROM health_entries WHERE id = {ids['Cold']}"
+    assert _rows(client, q)[0]["end_date"] is None
+    text, failed = call("update_health_entry", person_id="anna", entry_id=ids["Cold"],
+                        clear=["title"])  # fmt: skip
+    assert failed and "cannot clear title" in text

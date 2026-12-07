@@ -199,6 +199,17 @@ def routes(db_path: str) -> list[Route]:
                 )
             )
 
+    async def names_get(request: Request):
+        with closing(conn()) as c:
+            return JSONResponse(health.names(c, person_of(c, request)))
+
+    async def names_put(request: Request):
+        body = await body_json(request)
+        with closing(conn()) as c:
+            pid = person_of(c, request)
+            health.edit_name(c, pid, body)
+            return JSONResponse(health.names(c, pid))
+
     async def series_get(request: Request):
         with closing(conn()) as c:
             return JSONResponse(
@@ -317,6 +328,8 @@ def routes(db_path: str) -> list[Route]:
         Route("/api/health/files/{id:int}", wrap(file_get)),
         Route("/api/health/files/{id:int}", wrap(file_delete), methods=["DELETE"]),
         Route("/api/health/catalog", wrap(catalog_get)),
+        Route("/api/health/names", wrap(names_get)),
+        Route("/api/health/names", wrap(names_put), methods=["PUT"]),
         Route("/api/health/catalog/params", wrap(param_create), methods=["POST"]),
         Route("/api/health/catalog/params/{code}", wrap(param_update), methods=["PUT"]),
         Route("/api/health/catalog/params/{code}/accept", wrap(param_accept), methods=["POST"]),

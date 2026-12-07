@@ -23,6 +23,8 @@ FILES_DIR = "health-files"
 MAX_FILE = 50 * 1024 * 1024
 TYPES = ("visit", "procedure", "test", "vaccination", "illness")
 SWAPPABLE = ("visit", "procedure")  # the same fields: one can become the other
+# what an entry can be pinned to; the order decides between two of the same title
+PARENTS = ("illness", "visit", "procedure")
 SIDES = ("L", "R", "both")
 FLAGS = ("low", "high", "normal")
 VALUE_TYPES = ("numeric", "text", "qualitative")
@@ -737,6 +739,128 @@ def merge(c: sqlite3.Connection, code: str, into: str) -> dict:
     return param(c, into)
 
 
+# ---- the names of the tests: one list to tidy them up -----------------------------------------
+
+
+def names(c: sqlite3.Connection, person: str) -> list[dict]:
+    """Every measured name of a person with all its results: {code, name, comment, count,
+    uses: [{entry_id, date, value_num, value_text, unit}] (newest first)}, in the order of the
+    names. A result without a parameter is listed under its own name (`code` None)."""
+    out: dict[str, dict] = {}
+    for r in c.execute(
+        """SELECT r.code, r.std_name, r.raw_name, r.value_num, r.value_text, r.unit,
+                  p.name AS param_name, p.comment AS param_comment, e.id AS entry_id, e.date
+           FROM health_results r
+           JOIN health_entries e ON e.id = r.entry_id
+           LEFT JOIN health_params p ON p.code = r.code
+           WHERE e.person_id = ? ORDER BY e.date DESC, e.id DESC, r.id""",
+        (person,),
+    ):
+        name = r["param_name"] or r["std_name"] or r["raw_name"] or r["code"] or "?"
+        key = r["code"] or " " + fold(name)  # a code has no space: the two never meet
+        row = out.setdefault(
+            key,
+            {"code": r["code"], "name": name, "comment": r["param_comment"], "uses": []},
+        )
+        row["uses"].append(
+            {k: r[k] for k in ("entry_id", "date", "value_num", "value_text", "unit")}
+        )
+    for row in out.values():
+        row["count"] = len(row["uses"])
+    return sorted(out.values(), key=lambda x: (fold(x["name"]), x["code"] or ""))
+
+
+def _named(c: sqlite3.Connection, name: str, but: str | None) -> str | None:
+    """The parameter other than `but` that goes by this name."""
+    found = alias_code(c, name)
+    if found and found != but:
+        return found
+    return next(
+        (
+            r["code"]
+            for r in c.execute("SELECT code, name FROM health_params ORDER BY created_at")
+            if r["code"] != but and fold(r["name"]) == fold(name)
+        ),
+        None,
+    )
+
+
+def edit_name(c: sqlite3.Connection, person: str, body: object) -> None:
+    """Change the name or the comment of a test: {code} or {code: None, old: its name}, then
+    `name` and / or `comment`. A new name changes every result of the parameter; a name another
+    parameter already goes by puts the two together. The catalog is shared by everyone."""
+    if not isinstance(body, dict):
+        raise HealthError("send an object")
+    errors: list[str] = []
+    new = _text(body.get("name"), "name", errors, 200)
+    comment = _text(body.get("comment"), "comment", errors)
+    if errors:
+        raise HealthError("; ".join(errors))
+    if "name" in body and not new:
+        raise HealthError("name is required")
+    code = body.get("code")
+    if code:
+        if param(c, code) is None:
+            raise HealthError("parameter not found", 404)
+    else:
+        code, new = _classify(c, person, str(body.get("old") or ""), new), None
+    if new and new != param(c, code)["name"]:
+        code = _rename(c, code, new)
+    if "comment" in body:
+        c.execute("UPDATE health_params SET comment = ? WHERE code = ?", (comment, code))
+
+
+def _classify(c: sqlite3.Connection, person: str, old: str, new: str | None) -> str:
+    """Give the person's results without a parameter that are called `old` one: the parameter
+    going by `new` (or `old`), else a new one."""
+    ids = [
+        r["id"]
+        for r in c.execute(
+            """SELECT r.id, r.std_name, r.raw_name FROM health_results r
+               JOIN health_entries e ON e.id = r.entry_id
+               WHERE e.person_id = ? AND r.code IS NULL ORDER BY r.id""",
+            (person,),
+        )
+        if fold(r["std_name"] or r["raw_name"] or "?") == fold(old)
+    ]
+    if not ids:
+        raise HealthError("result not found", 404)
+    code = _named(c, new or old, None)
+    if code is None:
+        code = new_param_for_result(c, person, ids[0], new or old)["code"]
+    for result_id in ids:
+        assign_result(c, result_id, code, person)
+    return code
+
+
+def _rename(c: sqlite3.Connection, code: str, new: str) -> str:
+    """The parameter's new name; returns its code (another one when two were put together)."""
+    old, other = param(c, code), _named(c, new, code)
+    if other:
+        # the code the app itself knows stays (the Eyes card and the conversions use it)
+        known = {p[0] for p in PARAMS}
+        keep, drop = (code, other) if code in known and other not in known else (other, code)
+        gone = param(c, drop)
+        merge(c, drop, keep)
+        c.execute(
+            "UPDATE health_params SET comment = COALESCE(comment, ?),"
+            " unit = CASE WHEN COALESCE(unit, '') = '' THEN ? ELSE unit END WHERE code = ?",
+            (gone["comment"], gone["unit"], keep),
+        )
+        _reconvert(c, keep)
+        code = keep
+    elif fold(new) != fold(old["name"]):
+        # another name: the description is looked up again
+        c.execute(
+            "UPDATE health_params SET info_title = NULL, info_text = NULL, info_url = NULL"
+            " WHERE code = ?",
+            (code,),
+        )
+    c.execute("UPDATE health_params SET name = ?, status = 'accepted' WHERE code = ?", (new, code))
+    c.execute("INSERT OR IGNORE INTO health_param_aliases VALUES (?, ?)", (fold(new), code))
+    return code
+
+
 def _resolved(c: sqlite3.Connection, entry_id: int) -> None:
     """An entry that waited only for unclassified results is reviewed once none is left."""
     if not c.execute(
@@ -856,15 +980,15 @@ def resolve_result(c: sqlite3.Connection, r: dict, entry: dict) -> dict:
     return {"state": "unclassified", "code": None, "note": note}
 
 
-def _find_episode(
+def find_episode(
     c: sqlite3.Connection, person: str, e: dict, made: dict, entry_id: int | None = None
 ) -> int | None:
-    """The entry this one is pinned to: an illness or a doctor visit (an illness only to
-    another illness). Pinning to itself, or round in a circle, is refused."""
+    """The entry this one is pinned to: an illness, a doctor visit or a procedure (an illness
+    only to another illness). Pinning to itself, or round in a circle, is refused."""
     if e.get("episode_id"):
         r = c.execute(
             "SELECT id, type FROM health_entries WHERE id = ? AND person_id = ?"
-            " AND type IN ('illness', 'visit')",
+            f" AND type IN {PARENTS}",
             (e["episode_id"], person),
         ).fetchone()
         if r is None:
@@ -876,9 +1000,9 @@ def _find_episode(
     if (ep["title"], ep["date"]) in made:
         return made[(ep["title"], ep["date"])]
     r = c.execute(
-        "SELECT id, type FROM health_entries WHERE person_id = ? AND type IN ('illness', 'visit')"
+        f"SELECT id, type FROM health_entries WHERE person_id = ? AND type IN {PARENTS}"
         " AND title = ? AND (? IS NULL OR date = ?)"
-        " ORDER BY type = 'illness' DESC, date DESC",
+        " ORDER BY type = 'illness' DESC, type = 'visit' DESC, date DESC",
         (person, ep["title"], ep["date"], ep["date"]),
     ).fetchone()
     if r is None:
@@ -887,7 +1011,7 @@ def _find_episode(
 
 
 def _checked_parent(c: sqlite3.Connection, e: dict, parent, entry_id: int | None) -> int:
-    if parent["type"] == "visit" and e.get("type") == "illness":
+    if parent["type"] != "illness" and e.get("type") == "illness":
         raise HealthError("an illness can be pinned to an illness only")
     here, seen = parent["id"], 0
     while entry_id and here and seen < 20:  # up the chain: never back to this entry
@@ -987,15 +1111,12 @@ def preview(c: sqlite3.Connection, person: str, doc: object) -> dict:
                         item["status"] = "invalid"
                         item["errors"].append(f"unknown dental code: {d['code']}")
                 if e["episode"] and not any(
-                    (
-                        x.get("type") in ("illness", "visit")
-                        and x.get("title") == e["episode"]["title"]
-                    )
+                    (x.get("type") in PARENTS and x.get("title") == e["episode"]["title"])
                     for x in entries
                     if isinstance(x, dict)
                 ):
                     try:
-                        _find_episode(c, person, e, {})
+                        find_episode(c, person, e, {})
                     except HealthError as exc:
                         item["status"] = "invalid"
                         item["errors"].append(str(exc))
@@ -1086,7 +1207,7 @@ def store(
 ) -> int:
     """Store one normalized entry (in its own transaction) and return its id."""
     made = made if made is not None else {}
-    episode = _find_episode(c, person, e, made)
+    episode = find_episode(c, person, e, made)
     cols = _columns(e)
     review = None
     c.execute("BEGIN")
@@ -1133,9 +1254,7 @@ def import_doc(
     ]  # fmt: skip
     chosen.sort(
         key=lambda it: (
-            ("illness", "visit").index(it["entry"]["type"])
-            if it["entry"]["type"] in ("illness", "visit")
-            else 2
+            PARENTS.index(it["entry"]["type"]) if it["entry"]["type"] in PARENTS else len(PARENTS)
         )
     )
     done = []
@@ -1182,7 +1301,7 @@ def update(c: sqlite3.Connection, person: str, entry_id: int, e: dict) -> None:
     old = get_row(c, person, entry_id)
     if old["type"] != e["type"] and not {old["type"], e["type"]} <= set(SWAPPABLE):
         raise HealthError("only a visit and a procedure can change into each other")
-    episode = _find_episode(c, person, e, {}, entry_id)
+    episode = find_episode(c, person, e, {}, entry_id)
     cols = _columns(e)
     c.execute("BEGIN")
     try:
@@ -1374,7 +1493,7 @@ def entries(
     by: dict[str, dict[int, list]] = {"results": {}, "dental": {}, "files": {}}
     for r in c.execute(
         f"""SELECT r.*, p.name AS param_name, p.unit AS canon_unit, p.status AS param_status,
-                   p.info_title, p.info_text, p.info_url
+                   p.info_title, p.info_text, p.info_url, p.comment AS param_comment
             FROM health_results r
             LEFT JOIN health_params p ON p.code = r.code
             WHERE r.entry_id IN ({marks}) ORDER BY r.id""",
@@ -1507,8 +1626,8 @@ def series(c: sqlite3.Connection, person: str, code: str) -> dict:
 
 def history(c: sqlite3.Connection, person: str, entry_id: int) -> dict:
     """Every reading of the parameters measured in an entry (repeated-parameter tiles):
-    {code: {param, points: [{entry_id, date, value (canonical), text, unit, ref_low, ref_high,
-    flag}]}}. Only parameters read at least twice; ranges in the canonical unit."""
+    {code: {param, points: [{entry_id, date, value (canonical), num, text, unit, ref_low,
+    ref_high, flag}]}}. Only parameters read at least twice; ranges in the canonical unit."""
     get_row(c, person, entry_id)
     codes = [
         r[0]
@@ -1533,6 +1652,7 @@ def history(c: sqlite3.Connection, person: str, entry_id: int) -> dict:
                 {
                     "entry_id": d["entry_id"], "date": d["date"],
                     "value": d["value_canon"],  # never the source value under the canonical unit
+                    "num": d["value_num"],  # as printed, in `unit`
                     "text": d["value_text"]
                     or (f"{d['value_num']:g} {d['unit'] or ''}".strip()
                         if d["value_canon"] is None and d["value_num"] is not None else None),

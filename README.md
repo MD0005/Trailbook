@@ -365,7 +365,7 @@ The assistant gets 24 tools, and 4 more for Health when you share it:
 | Plan | `get_training_calendar`, `suggest_training`, `get_plan_adherence` |
 | Analysis | `evaluate_goals`, `correlate_metrics`, `analyze_event_response`, `compare_people` |
 | Files | `list_source_files`, `inspect_fit`, `download_activity` |
-| Health (own switch: Read, Write) | `get_health_catalog`, `get_health_entries`; `add_health_entries`, `update_health_entry` (preview first, stored only after your OK) |
+| Health (own switch: Read, Write) | `get_health_catalog`, `list_health_tests`, `get_health_entries`; `add_health_entries`, `update_health_entry` (preview first, stored only after your OK) |
 
 Sleep, HRV and Body Battery of the night come from Garmin Connect; training readiness, the
 sleep stages in time, stress through the day, Garmin's training status, endurance score, FTP,

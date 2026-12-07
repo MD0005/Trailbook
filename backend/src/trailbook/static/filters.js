@@ -23,12 +23,13 @@ function timeBounds() {
 // range of your own (the slider or typed dates).
 const LAST_PERIODS = [["1m", "1 month", "Last month"], ["3m", "3 months", "Last 3 months"], ["6m", "6 months", "Last 6 months"],
   ["ytd", "YTD", "Year to date"], ["1y", "1 year", "Last 12 months"], ["2y", "2 years", "Last 2 years"], ["3y", "3 years", "Last 3 years"]];
+const LONG_PERIODS = [["6y", "6 years", "Last 6 years"]]; // offered by Health only
 const timeActive = (params) => Boolean(params.from || params.to || params.last || params.years);
 const yearList = (params) => [...new Set((params.years || "").split(",").filter((y) => /^\d{4}$/.test(y)))].sort();
 // First day of a `last` period (as the server counts it): months back from today, ytd from 1 January.
 function lastSince(key, today = todayDay()) {
   if (key === "ytd") return `${today.slice(0, 4)}-01-01`;
-  const n = { "1m": 1, "3m": 3, "6m": 6, "1y": 12, "2y": 24, "3y": 36 }[key];
+  const n = { "1m": 1, "3m": 3, "6m": 6, "1y": 12, "2y": 24, "3y": 36, "6y": 72 }[key];
   if (!n) return null;
   const [y, m, d] = today.split("-").map(Number);
   const t = y * 12 + (m - 1) - n, ny = Math.floor(t / 12), nm = (t % 12) + 1;
@@ -44,7 +45,7 @@ function yearsLabel(ys) {
 }
 
 function timeLabel(params) {
-  const last = LAST_PERIODS.find(([k]) => k === params.last);
+  const last = [...LAST_PERIODS, ...LONG_PERIODS].find(([k]) => k === params.last);
   if (last) return last[2];
   const ys = yearList(params);
   if (ys.length) return yearsLabel(ys);
@@ -88,18 +89,20 @@ const filterActions = (kind, active) => `<div class="panel-actions">
 const TREND_PAGES = /^#\/(fitness|stats|sleep|wellbeing|compare)/;
 
 // `available`: the periods count back from the last day that has data (Travels).
-function timeBadge(params, { available = false } = {}) {
+// `long`: also the long periods (Health).
+function timeBadge(params, { available = false, long = false } = {}) {
+  const periods = long ? [...LAST_PERIODS, ...LONG_PERIODS] : LAST_PERIODS;
   const { first, n } = timeBounds();
   const lo = params.from ? Math.max(0, Math.min(n, Math.round((toDay(params.from) - toDay(first)) / DAY))) : 0;
   const hi = params.to ? Math.max(lo, Math.min(n, Math.round((toDay(params.to) - toDay(first)) / DAY))) : n;
   const years = [...TIME_RANGE.years].sort();
-  const mode = LAST_PERIODS.some(([k]) => k === params.last) ? "last" : yearList(params).length ? "years" : params.from || params.to ? "custom" : "all";
+  const mode = periods.some(([k]) => k === params.last) ? "last" : yearList(params).length ? "years" : params.from || params.to ? "custom" : "all";
   const panel = `<div class="tf" data-tf data-first="${first}" data-n="${n}" data-mode="${mode}" data-last="${esc(params.last || "")}" data-years="${esc(yearList(params).join(","))}">
       <div class="tf-slider" ${n ? "" : "hidden"}><div class="tf-track"><div class="tf-fill" data-tf-fill></div></div>
         <input type="range" class="tf-thumb" min="0" max="${n}" value="${lo}" data-tf-end="lo" aria-label="From">
         <input type="range" class="tf-thumb" min="0" max="${n}" value="${hi}" data-tf-end="hi" aria-label="To"></div>
       <div class="tf-values"><span data-tf-date="lo"></span><span data-tf-date="hi"></span></div>
-      <div class="chips tf-last"><button class="chip" data-tf-last="">All time</button>${LAST_PERIODS.map(([k, l]) => `<button class="chip" data-tf-last="${k}">${l}</button>`).join("")}</div>
+      <div class="chips tf-last"><button class="chip" data-tf-last="">All time</button>${periods.map(([k, l]) => `<button class="chip" data-tf-last="${k}">${l}</button>`).join("")}</div>
       <div class="chips tf-years">${years.map((y) => `<button class="chip" data-tf-year="${y}">${y}</button>`).join("")}</div>
       <div class="hint tf-short" data-tf-short hidden>One day only: trends and averages need a longer period.</div>
       ${filterActions("time", timeActive(params) && params.last !== "all")}</div>`;

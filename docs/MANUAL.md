@@ -793,6 +793,10 @@ local days.
   the strip shows the average of the days of the period that have them. The quarter data is
   downloaded from the first sign-in on, 90 days a day, so older days fill in over the next days; until
   then the strip counts fewer days than the Steps a day chart does.
+- **How far back the sign-in goes:** to *Download from*, else the first activity, else a year - but
+  never before the first day of your watch, once the API key has downloaded the daily summaries all
+  the way back. For a day without a watch Garmin still sends an answer with nothing in it; it is
+  not stored and not listed under Imported.
 - **Training load** (Additional series): Fitness's daily load, the average over the days of the
   column (rest days count as 0). The load of a day is felt in the nights after it, so it may show
   one column before an HRV dip - a coincidence in time, not proof of a cause.
@@ -1125,6 +1129,9 @@ underscores (`Michał Nowak` → `michal_nowak`); renaming the person changes on
   and shift of the unit set for that parameter (mg/dL → mmol/L for glucose is × 0,0555; HbA1c
   in mmol/mol → % is × 0,09148 + 2,152). A unit without a conversion keeps no converted value
   and is marked *unit?* until a conversion is added; the results are converted again then.
+  On the small charts of an entry such a reading is a question mark at its date, left out of
+  the line; its value is shown as printed. The charts are in the alphabetical order of their
+  headings; pointing at a result lights its chart and the other way round.
 - **Flag:** the one printed on the document (low, high, normal); without one, a number against
   the range printed with that result (below the lower limit = low, above the upper = high).
   Without a printed range there is no flag. Trailbook does not judge a value on its own.
@@ -1140,6 +1147,13 @@ underscores (`Michał Nowak` → `michal_nowak`); renaming the person changes on
   replaces the caries under it); a record without surfaces covers the whole tooth; a missing or
   implanted tooth, or one under a crown, bridge pontic or denture, drops what was recorded on
   it before. A tooth marked *to extract* keeps its fillings (it is only a plan).
+- **Test names:** the name of a result is its parameter's; without a parameter, the name on the
+  document. Count and the list of results cover all time and ignore the page filters. Renaming
+  changes every result of the parameter; when another parameter has that name (or an alias of it),
+  the two become one and the results are converted to its unit again (no conversion known: *unit?*).
+  Joining cannot be undone from the window. Your comment replaces the description beside a result.
+- **Illnesses and injuries per year:** by the area of the entry: orthopedics, general practice, all
+  the others (and entries without an area) together as *Other specialisations*.
 
 ## MCP (answers to an AI assistant)
 

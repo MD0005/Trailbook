@@ -1095,6 +1095,10 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE health_results ADD COLUMN test_code TEXT;
     """,
+    # v65 — the person's own note on a measured parameter (shown instead of the description)
+    """
+    ALTER TABLE health_params ADD COLUMN comment TEXT;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

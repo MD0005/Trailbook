@@ -48,6 +48,8 @@ FAILED_SETTING = "garmin_web_failed:"
 ASKED_SETTING = "garmin_web_asked:"
 # ... and, per person, that the days closed with something missing were opened again (once)
 REOPENED_SETTING = "garmin_web_reopened:"
+# ... and per person: the empty answers kept for days before the watch have been removed
+CLEARED_SETTING = "garmin_web_cleared:"
 NOTIFIED_SETTING = "garmin_web_notified"  # person ids with an open Home Assistant notification
 # Garmin Connect's data API, as the library routes it (it swaps the host for the right one).
 API_BASE = "https://connect.garmin.com/gc-api"
@@ -290,11 +292,59 @@ def steps_quarters(
     return {"days": n, "quarters": [round(v / n, 1) for v in sums]}
 
 
+# For a day without a watch Garmin still answers: the date, the profile, empty or null fields.
+# What each daily answer has to hold to be data (other kinds: anything at all).
+_SERIES = {
+    "sleep": ("sleepLevels", "sleepMovement", "sleepRestlessMoments", "sleepStress",
+              "sleepHeartRate", "sleepBodyBattery", "hrvData", "wellnessEpochSPO2DataDTOList",
+              "wellnessEpochRespirationDataDTOList"),
+    "stress": ("stressValuesArray", "bodyBatteryValuesArray"),
+}  # fmt: skip
+_VALUES = {
+    "sleep": ("id", "sleepTimeSeconds", "sleepStartTimestampLocal", "napTimeSeconds"),
+    "stress": ("maxStressLevel", "avgStressLevel"),
+}
+
+
+def _holds(kind: str, data: dict) -> bool:
+    """Does an answer hold a measurement? An answer of a shape not known here counts as one, so
+    nothing real is ever thrown away."""
+
+    def positive(v) -> bool:
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+
+    if kind == "steps":
+        return "list" not in data or any(
+            positive(x.get("steps")) for x in data["list"] if isinstance(x, dict)
+        )
+    if kind not in _SERIES:
+        return True
+    own = data.get("dailySleepDTO") if kind == "sleep" else data
+    keys = _SERIES[kind]
+    known = ("dailySleepDTO",) if kind == "sleep" else _VALUES[kind]
+    if not any(k in data for k in (*keys, *known)):
+        return True
+    if any(positive((own or {}).get(k)) for k in _VALUES[kind]):
+        return True
+    if _num(data.get("avgSkinTempDeviationC")):
+        return True
+    if kind == "sleep":
+        return any(data.get(k) for k in keys)
+    # a point of a series: [time, …]; a reading is a number of 0 or more after the time
+    return any(
+        _num(v) and v >= 0
+        for k in keys
+        for point in data.get(k) or []
+        if isinstance(point, list)
+        for v in point[1 : 2 if k == "stressValuesArray" else 3]
+    )
+
+
 def _store(conn: sqlite3.Connection, person_id: str, day: str, kind: str, data) -> bool:
     """Merge one answer into what is stored; False when the answer holds nothing."""
     if isinstance(data, list):
         data = {"list": data} if data else None
-    if not isinstance(data, dict) or not data:
+    if not isinstance(data, dict) or not data or not _holds(kind, data):
         return False
     row = conn.execute(
         "SELECT data FROM garmin_web_data WHERE person_id = ? AND day = ? AND kind = ?",
@@ -314,18 +364,63 @@ def _store(conn: sqlite3.Connection, person_id: str, day: str, kind: str, data) 
     return True
 
 
+def _watch_from(conn: sqlite3.Connection, person_id: str) -> date | None:
+    """The first day the watch recorded, when that is known for sure: the API key has downloaded
+    the daily summaries all the way back (it keeps only days with wellness data)."""
+    row = conn.execute(
+        "SELECT days_done FROM garmin_accounts WHERE person_id = ?", (person_id,)
+    ).fetchone()
+    if not row or not row[0]:
+        return None
+    first = conn.execute(
+        "SELECT MIN(day) FROM garmin_days WHERE person_id = ?", (person_id,)
+    ).fetchone()[0]
+    return date.fromisoformat(first) if first else None
+
+
 def _floor(conn: sqlite3.Connection, person_id: str, today: date) -> date:
     """The oldest day to ask for: *Download from* of the API key, else the first activity, else
-    a year back."""
+    a year back; never before the first day of the watch, when that is known (activities may be
+    years older than the watch)."""
     row = conn.execute(
         "SELECT history_from FROM garmin_accounts WHERE person_id = ?", (person_id,)
     ).fetchone()
     if row and row[0]:
-        return date.fromisoformat(row[0])
-    first = conn.execute(
-        f"SELECT MIN({analysis.LOCAL_DAY_SQL}) FROM activities WHERE person_id = ?", (person_id,)
-    ).fetchone()[0]
-    return date.fromisoformat(first) if first else today - timedelta(days=365)
+        start = date.fromisoformat(row[0])
+    else:
+        first = conn.execute(
+            f"SELECT MIN({analysis.LOCAL_DAY_SQL}) FROM activities WHERE person_id = ?",
+            (person_id,),
+        ).fetchone()[0]
+        start = date.fromisoformat(first) if first else today - timedelta(days=365)
+    watch = _watch_from(conn, person_id)
+    return max(start, watch) if watch else start
+
+
+def _clear_empty(conn: sqlite3.Connection, person_id: str) -> None:
+    """Once per person: older versions asked for days before the watch and kept Garmin's empty
+    answers, which then showed as imported. Only answers before the watch that hold no
+    measurement are removed."""
+    key = CLEARED_SETTING + person_id
+    watch = _watch_from(conn, person_id)
+    if watch is None or db.get_setting(conn, key):
+        return
+    empty = [
+        (person_id, day, kind)
+        for day, kind, blob in conn.execute(
+            """SELECT day, kind, data FROM garmin_web_data
+               WHERE person_id = ? AND day < ? AND kind IN ('sleep', 'stress', 'steps')""",
+            (person_id, watch.isoformat()),
+        )
+        if not _holds(kind, decode(blob))
+    ]
+    conn.executemany(
+        "DELETE FROM garmin_web_data WHERE person_id = ? AND day = ? AND kind = ?", empty
+    )
+    db.set_setting(conn, key, _now())
+    if empty:
+        log.info("Extra data of %s: removed %s empty answers from before the watch (%s)",
+                 person_id, len(empty), watch)  # fmt: skip
 
 
 def _reopen(conn: sqlite3.Connection, person_id: str) -> None:
@@ -811,6 +906,7 @@ async def _run_person(conn, row, lib, today, progress, gap, now) -> int:
         (now.strftime("%Y-%m-%dT%H:%M:%SZ"), pid),
     )
     floor = _floor(conn, pid, today)
+    _clear_empty(conn, pid)
     _reopen(conn, pid)
     days = _todo(conn, pid, floor, today)
     got = 0

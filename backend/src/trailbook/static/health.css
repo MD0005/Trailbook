@@ -33,7 +33,6 @@
 .he-area .tb-activity-icon { color: var(--muted); } /* the area is always grey */
 .he-clipn { display: inline-flex; align-items: center; gap: 4px; }
 .he-clipn .tb-activity-icon { color: var(--muted); }
-.he-flag { font-weight: 700; color: var(--warn); }
 
 /* an entry's window */
 .he-dialog { width: min(874px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; }
@@ -145,7 +144,10 @@
 .he-tile .he-text { font-size: 13px; font-weight: 400; line-height: 1.45; color: color-mix(in srgb, var(--fg) 80%, transparent); }
 
 /* overview: scrolling timeline, fine grids, result chart */
-.he-tl { display: flex; align-items: flex-start; }
+.he-tl { display: flex; align-items: flex-start; position: relative; }
+.he-tl .chart-reset { right: 4px; top: 4px; }
+.he-tl-scroll svg { user-select: none; }
+.he-select { fill: color-mix(in srgb, var(--accent) 14%, transparent); }
 .he-tl-labels { flex: none; width: 140px; }
 .he-tl-scroll { flex: 1; min-width: 0; overflow-x: auto; padding-bottom: 4px; }
 .he-fine { stroke: color-mix(in srgb, var(--fg) 12%, transparent); stroke-width: 1; }
@@ -213,7 +215,8 @@
 .he-tooth.hl .hl-s { stroke: var(--accent); stroke-width: 2.2; }
 .he-teeth .he-tooth { transition: opacity .12s; }
 table.he-res tr[data-he-row] { cursor: default; }
-table.he-res tr[data-he-row].hl td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+table.he-res tr[data-he-row].hl td, table.he-res tr[data-he-code].hl td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.he-hist-tile.hl { outline: 2px solid var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
 
 /* overview: visits by specialty */
 .he-rank { display: grid; grid-template-columns: max-content 1fr auto; align-items: center; gap: 2px 10px; padding: 2px 0 6px; }
@@ -277,7 +280,6 @@ table.he-res tr[data-he-row].hl td { background: color-mix(in srgb, var(--accent
 .he-tt-sec { margin-top: 5px; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; opacity: .6; }
 
 /* the tile of a repeated parameter: one neutral colour, a scale on both axes */
-.he-hist-tile .he-flag { color: inherit; }
 .he-spark { margin: 6px 0 8px; overflow: visible; }
 .he-sgrid { stroke: color-mix(in srgb, var(--fg) 14%, transparent); stroke-dasharray: 2 3; }
 .he-saxis { stroke: color-mix(in srgb, var(--fg) 30%, transparent); }
@@ -293,7 +295,12 @@ table.he-res tr[data-he-row].hl td { background: color-mix(in srgb, var(--accent
 .he-spark .he-pt.me .he-dot { fill: var(--fg); stroke: var(--surface); stroke-width: 2; }
 .he-halo { fill: color-mix(in srgb, var(--fg) 14%, transparent); pointer-events: none; }
 .he-drop { stroke: var(--fg); stroke-width: 1; stroke-dasharray: 2 2; opacity: .5; pointer-events: none; }
-.he-flag { font-size: 1.3em; font-weight: 800; line-height: 1; }
+/* above or below the printed range: red with a rim of the background, so it is never missed */
+.he-flag { font-size: 1.3em; font-weight: 900; line-height: 1; color: #d71920; -webkit-text-stroke: .6px currentColor; text-shadow: 0 0 2px var(--surface), 0 1px 2px rgb(0 0 0 / .3); }
+:root[data-theme="dark"] .he-flag { color: #ff5c52; text-shadow: 0 0 2px #000, 0 1px 2px #000; }
+/* a reading in a unit with no conversion: a question mark where it would be */
+.he-unknown { fill: var(--fg); font-size: 14px; font-weight: 700; pointer-events: none; }
+.he-pt.me .he-unknown { fill: var(--fg); font-size: 16px; }
 .he-big .he-flag { font-size: 24px; margin-left: 4px; vertical-align: -1px; }
 .he-res-r th.num, .he-res-r td.num { text-align: left; }
 .he-rdot { fill: var(--he-steel-light); pointer-events: none; }
@@ -329,7 +336,7 @@ table.he-res tr[data-he-row].hl td { background: color-mix(in srgb, var(--accent
 .he-eyes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; max-width: 420px; margin: 10px auto 0; }
 .he-eye-panel { min-width: 0; font-variant-numeric: tabular-nums; }
 .he-eye-side { margin: 0 0 5px; text-align: center; font-size: 12px; font-weight: 650; }
-.he-eye-dial { position: relative; max-width: 166px; padding-bottom: 12px; margin: 0 auto; }
+.he-eye-dial { position: relative; max-width: 166px; padding-bottom: 17px; margin: 0 auto; }
 .he-eye-diagram { display: block; width: 100%; overflow: visible; }
 .he-eye-reticle, .he-eye-ticks { fill: none; stroke: color-mix(in srgb, var(--muted) 65%, transparent); stroke-width: .8; }
 .he-eye-reticle { stroke-dasharray: 1 3; }
@@ -351,7 +358,7 @@ table.he-res tr[data-he-row].hl td { background: color-mix(in srgb, var(--accent
   display: flex;
   flex-direction: column;
   gap: 2px;
-  align-items: flex-start;
+  align-items: center;
   min-width: 0;
   padding: 5px;
   border: 1px solid transparent;
@@ -359,11 +366,9 @@ table.he-res tr[data-he-row].hl td { background: color-mix(in srgb, var(--accent
   color: var(--fg);
   text-decoration: none;
 }
-.he-eye-metrics .he-eye-reading { background: color-mix(in srgb, var(--surface-2) 68%, var(--surface)); }
 .he-eye-label { display: inline-flex; align-items: center; gap: 3px; line-height: 1.1; color: var(--he-steel); font-size: 11px; font-weight: 650; }
 .he-eye-label svg { flex: none; }
 .he-eye-reading b { font-size: 15px; font-weight: 650; line-height: 1.15; }
-.he-eye-metrics .he-eye-reading b { align-self: stretch; text-align: center; }
 .he-eye-reading small { margin-left: 2px; font-size: 9px; font-weight: 500; white-space: nowrap; color: var(--muted); }
 .he-eye-axis {
   position: absolute;
@@ -378,8 +383,7 @@ table.he-res tr[data-he-row].hl td { background: color-mix(in srgb, var(--accent
 }
 .he-eye-axis b { font-size: 12px; }
 .he-eye-reading.missing :is(.he-eye-label, b) { color: var(--muted); }
-.he-eye-metrics a.he-eye-reading:hover { border-color: var(--accent); }
-a.he-eye-axis:hover b { color: var(--accent); }
+a.he-eye-reading:hover b { color: var(--accent); }
 .he-eye-reading:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* Timeline: how long an illness lasted, barely there */
@@ -391,3 +395,23 @@ a.he-eye-axis:hover b { color: var(--accent); }
 /* a dimmed icon stays opaque inside, so a line behind it does not show through */
 .he-item.he-dim { opacity: 1; }
 .he-item.he-dim circle { stroke-opacity: .2; } .he-item.he-dim svg, .he-item.he-dim .he-span { opacity: .2; }
+/* Test names: the table of every measured name */
+.he-dialog.he-names { width: min(1080px, calc(100vw - 32px)); overflow: hidden; }
+.he-dialog.he-names[open] { display: flex; flex-direction: column; }
+.he-names .wo-foot { position: static; margin: 10px 0 0; padding: 0; }
+.he-names-scroll { overflow-y: auto; min-height: 0; }
+.he-names-table { width: 100%; table-layout: fixed; font-size: 13px; }
+.he-names-table thead th { position: sticky; top: 0; z-index: 1; border-bottom: 1px solid var(--line); }
+.he-names-table th:nth-child(1) { width: 24%; } .he-names-table th:nth-child(2) { width: 70px; } .he-names-table th:nth-child(4) { width: 24%; }
+.he-names-table td { vertical-align: top; padding-top: 5px; padding-bottom: 5px; }
+.he-names-table td.num { line-height: 28px; color: var(--muted); }
+/* name and comment read as text of the table; the field shows when pointed at or typed in */
+.he-dialog .he-names-table input[data-k] { width: calc(100% + 18px); margin: 0 -9px; font-size: 13px; background: transparent; border: 1px solid transparent; }
+.he-dialog .he-names-table input[data-k]:hover { border-color: var(--line); background: var(--surface); }
+.he-dialog .he-names-table input[data-k]:focus { border-color: var(--accent); background: var(--surface); }
+.he-dialog .he-names-table input[data-k="name"] { font-weight: 600; }
+.he-names-table input::placeholder { color: transparent; }
+.he-names-table tr:hover input::placeholder, .he-names-table input:focus::placeholder { color: var(--muted); }
+/* the results as the value pills of the charts */
+.he-uses { display: flex; flex-wrap: wrap; gap: 8px 6px; max-height: 112px; overflow-y: auto; padding: 4px 4px 4px 0; }
+.he-uses a.chart-ribbon:hover { color: #fff; text-decoration: none; transform: translateY(-1px); }

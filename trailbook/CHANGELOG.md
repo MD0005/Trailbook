@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.2.6
+
+### Added
+- Health: Test names window: every test with its results, names you can correct or merge, and your
+  own comment shown beside a result.
+- Health: an entry can belong to a procedure (for example a histopathology result to the surgery).
+- Health: Delete in the Edit window of an entry.
+- Health: drag across the timeline to zoom in; a 6 years period.
+- MCP: `list_health_tests`; `update_health_entry` can unpin an entry and clear fields.
+
+### Changed
+- Health opens on the last 6 years, on Overview and List.
+- Health timeline: orthopedics and general practice illnesses have their own icons; procedures
+  sit under tests; overlapping icons stay apart.
+- Health: Illnesses and injuries per year is a filled chart in layers: general practice,
+  orthopedics, other.
+- Health: the small history charts of an entry are alphabetical and light up with their result; a
+  reading in an unknown unit shows as a question mark.
+
+### Fixed
+- Garmin sign-in data is no longer asked for or listed as imported for days before your watch.
+- MCP: a change that points at a missing illness or visit is refused already in the preview.
+
 ## 0.2.5
 
 ### Added
