@@ -27,7 +27,7 @@ import time
 import zlib
 from datetime import UTC, date, datetime, timedelta
 
-from . import analysis, db, homeassistant, importer, merge
+from . import analysis, db, garminecg, homeassistant, importer, merge
 
 log = logging.getLogger("trailbook.garmin-extended")
 
@@ -893,7 +893,7 @@ def _save_tokens(conn: sqlite3.Connection, person_id: str, auth) -> None:
         )
 
 
-async def _run_person(conn, row, lib, today, progress, gap, now) -> int:
+async def _run_person(conn, row, lib, today, progress, gap, now, force=False) -> int:
     pid, is_cn = row["person_id"], bool(row["is_cn"])
     auth = lib.GarminAuth(is_cn=is_cn)
     auth.di_token, auth.di_refresh_token, auth.di_client_id = (
@@ -936,6 +936,15 @@ async def _run_person(conn, row, lib, today, progress, gap, now) -> int:
                 _save_tokens(conn, pid, auth)
                 client = lib.GarminClient(auth, is_cn=is_cn)
         _set_status(conn, pid, "ok", None)
+        try:  # last and on its own: a failure here leaves the rest as it is
+            await garminecg.fetch(
+                conn, client, pid, is_cn, today, gap,
+                _base(lib) + "/userprofile-service/socialProfile",
+                _base(lib) + "/userprofile-service/userprofile/user-settings/",
+                force=force,
+            )  # fmt: skip
+        except Exception as exc:  # noqa: BLE001
+            log.warning("ECG of %s not fetched: %s", pid, _text(exc))
         left = _remaining(conn, pid, today)
         log.info(
             "Extra data of %s: done, %s of %s days had data; %s",
@@ -1040,7 +1049,9 @@ def run_due(
             continue
         try:
             total += asyncio.run(
-                _run_person(conn, row, lib or _lib(), today or date.today(), progress, gap, now)
+                _run_person(
+                    conn, row, lib or _lib(), today or date.today(), progress, gap, now, force
+                )
             )
         except WebError as exc:
             _set_status(conn, row["person_id"], "error", str(exc))

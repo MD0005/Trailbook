@@ -797,6 +797,9 @@ local days.
   never before the first day of your watch, once the API key has downloaded the daily summaries all
   the way back. For a day without a watch Garmin still sends an answer with nothing in it; it is
   not stored and not listed under Imported.
+- **ECG:** with the sign-in, once a week (or on *Download now*) new recordings of the watch's ECG
+  app are added to Health as tests with Garmin's PDF report. Recordings made before the first check
+  are not fetched; a deleted one does not come back. The result is Garmin's, not a diagnosis.
 - **Training load** (Additional series): Fitness's daily load, the average over the days of the
   column (rest days count as 0). The load of a day is felt in the nights after it, so it may show
   one column before an HRV dip - a coincidence in time, not proof of a cause.

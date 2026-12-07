@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.7
+
+### Added
+- With the Garmin sign-in: new ECG recordings of the watch are added to Health once a week (or on
+  Download now), with Garmin's PDF report. Older recordings are not fetched.
+
 ## 0.2.6
 
 ### Added
