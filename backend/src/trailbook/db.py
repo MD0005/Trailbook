@@ -1099,6 +1099,10 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE health_params ADD COLUMN comment TEXT;
     """,
+    # v66 — where files too big for the app are kept: a folder path or a note, as text
+    """
+    ALTER TABLE health_entries ADD COLUMN files_note TEXT;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

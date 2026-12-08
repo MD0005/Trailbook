@@ -318,6 +318,18 @@ def test_prompt_comes_from_the_live_catalog(client):
     assert "my_marker" in client.get("/api/health/prompt").text
 
 
+def test_dicom_is_known_by_its_content(client, tmp_path):
+    eid = client.post("/api/health/entries?person=anna", json=lipid()).json()["id"]
+    body = bytes(128) + b"DICM" + bytes(16)
+    url = f"/api/health/entries/{eid}/files?person=anna&name=IM0001"
+    got = client.post(url, content=body).json()
+    assert (got["mime"], got["ext"]) == ("application/dicom", "dcm")
+    with db.connect(client.path) as c:  # stored before it was recognised
+        c.execute("UPDATE health_files SET mime = 'application/octet-stream'")
+    entry = client.get(f"/api/health/entries/{eid}?person=anna").json()
+    assert entry["files"][0]["mime"] == "application/dicom"
+
+
 def test_health_files_are_in_the_backup():
     assert "health-files" in backup.EXTRA_DIRS
 
@@ -1073,3 +1085,115 @@ def test_mcp_update_unpins_moves_and_clears(client):
     text, failed = call("update_health_entry", person_id="anna", entry_id=ids["Cold"],
                         clear=["title"])  # fmt: skip
     assert failed and "cannot clear title" in text
+
+
+def test_a_file_has_a_limit_and_the_entry_keeps_where_larger_ones_are(client, monkeypatch):
+    monkeypatch.setattr(health, "MAX_FILE", 100)
+    eid = client.post("/api/health/entries?person=anna", json=lipid()).json()["id"]
+    url = f"/api/health/entries/{eid}/files?person=anna&name="
+    assert client.post(url + "a.bin", content=b"0" * 60).status_code == 201
+    assert client.post(url + "b.bin", content=b"0" * 60).status_code == 201  # each on its own
+    over = client.post(url + "c.bin", content=b"0" * 101)
+    assert over.status_code == 413 and "folder path" in over.text
+    note = f"/api/health/entries/{eid}/files-note?person=anna"
+    path = r"\\server\share\scans\ct.zip"
+    assert client.put(note, json={"text": f'"{path}"'}).status_code == 204
+    entry = f"/api/health/entries/{eid}?person=anna"
+    assert client.get(entry).json()["files_note"] == path
+    # an edit that does not send it keeps it
+    assert client.put(entry, json=lipid(notes="again")).status_code == 200
+    assert client.get(entry).json()["files_note"] == path
+    assert client.put(note, json={"text": ""}).status_code == 204
+    assert client.get(entry).json()["files_note"] is None
+
+
+def test_mcp_saves_where_the_files_are(client):
+    call = _mcp(client, ["health", "health_write"])
+    first, _ = call("add_health_entries", person_id="anna", entries=[VISIT])
+    done, _ = call(
+        "add_health_entries", person_id="anna", entries=[VISIT], confirm=first["confirm"]
+    )
+    eid = done["added"][0]["entry_id"]
+
+    def change(**kw):
+        seen, failed = call("update_health_entry", person_id="anna", entry_id=eid, **kw)
+        assert not failed, seen
+        call("update_health_entry", person_id="anna", entry_id=eid, confirm=seen["confirm"], **kw)
+        got, _ = call("get_health_entries", person_id="anna", entry_id=eid)
+        return seen, got["entries"][0]
+
+    path = r"\\server\share\scans"
+    seen, entry = change(changes={"files_note": path})
+    assert any(path in line for line in seen["changes"]) and entry["files_note"] == path
+    _, entry = change(changes={"notes": "x"})
+    assert entry["files_note"] == path
+    _, entry = change(clear=["files_note"])
+    assert "files_note" not in entry
+
+
+def test_a_test_can_be_given_the_eye_card_field_and_taken_off(client):
+    def exam(day, name, value):
+        e = {"type": "test", "date": day, "title": "Eyes", "kind": "eye"}
+        e["results"] = [{"name": name, "value": value}]
+        assert client.post("/api/health/entries?person=anna", json=e).status_code == 201
+
+    def put(**body):
+        return client.put("/api/health/names?person=anna", json=body)
+
+    def row(name):
+        got = client.get("/api/health/names?person=anna").json()
+        return next(r for r in got if r["name"] == name)
+
+    def card():
+        return client.get("/api/health/eyes?person=anna").json()
+
+    exam("2026-01-01", "Left acuity", 1.0)
+    exam("2026-01-02", "VA right", 0.8)
+    assert "visual_acuity_os" not in card()
+    code = row("Left acuity")["code"]
+    with db.connect(client.path) as c:  # another person's reading does not hold the field
+        c.execute("INSERT INTO persons (id, label) VALUES ('ben', 'Ben')")
+    theirs = {"type": "test", "date": "2026-01-01", "title": "Eyes", "kind": "eye"}
+    theirs["results"] = [{"name": "va left", "value": 0.5}]
+    assert client.post("/api/health/entries?person=ben", json=theirs).status_code == 201
+    assert put(code=code, old="Left acuity", tag="va os").status_code == 200
+    assert card()["visual_acuity_os"]["value"] == 1.0
+    # someone else uses the field too, so its shared name stays
+    assert row("Visual acuity, left eye")["tag"] == "va os"
+    # a field another test holds is not taken over, and two known tests are never joined
+    other = row("Visual acuity, right eye")
+    assert put(code=other["code"], tag="va os").status_code == 400
+    assert put(code=other["code"], name="Visual acuity, left eye").status_code == 400
+    assert client.post("/api/health/entries?person=anna", json=lipid()).status_code == 201
+    got = client.get("/api/health/names?person=anna").json()
+    blood = next(r for r in got if r["code"] == "ldl_cholesterol")
+    assert not blood["eye"] and put(code="ldl_cholesterol", tag="iop os").status_code == 400
+    assert put(code="visual_acuity_os", remove_tag="va os").status_code == 200
+    ben = client.get("/api/health/eyes?person=ben").json()
+    assert ben["visual_acuity_os"]["value"] == 0.5  # the other person's reading stays
+    assert "visual_acuity_os" not in card()
+    assert row("Visual acuity, left eye (not on the card)")["count"] == 1
+    # new results under the built-in names go to the card's field again
+    exam("2026-01-03", "va left", 0.9)
+    assert card()["visual_acuity_os"]["value"] == 0.9
+
+
+def test_synonyms_of_joined_known_tests_come_back(client):
+    with db.connect(client.path) as c:
+        c.execute("UPDATE health_param_aliases SET code = 'sphere_os' WHERE alias = 'va left'")
+        health.seed(c)
+        assert health.alias_code(c, "VA left") == "visual_acuity_os"
+
+
+def test_alone_an_eye_test_keeps_its_name_on_and_off_the_card(client):
+    e = {"type": "test", "date": "2026-01-01", "title": "Eyes", "kind": "eye"}
+    e["results"] = [{"name": "Left acuity", "value": 1.0}]
+    assert client.post("/api/health/entries?person=anna", json=e).status_code == 201
+
+    def put(**body):
+        return client.put("/api/health/names?person=anna", json=body).json()[0]
+
+    on = put(code=None, old="Left acuity", tag="va os")
+    assert (on["name"], on["code"], on["tag"]) == ("Left acuity", "visual_acuity_os", "va os")
+    off = put(code="visual_acuity_os", remove_tag="va os")
+    assert (off["name"], off["tag"], off["count"]) == ("Left acuity", None, 1)

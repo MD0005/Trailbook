@@ -150,8 +150,8 @@ Runs and rides only; needs temperature or CO₂. There is no wind indoors, so it
 | Temperature cap | 12 | 12 |
 
 - The heat cost is multiplied by `1 + (humidity − 50) / 100` above 50 % (the cap still holds).
-- CO₂ above 1 200 ppm: 1,5 points; above 1 400 ppm: 4; above 1 600 ppm: 10. With a comfortable
-  temperature each step is the next level. A sign of a room without fresh air more than a
+- CO₂ above 1 200 ppm: 1 point; then 1 more for every 100 ppm above 1 350 (above 1 350: 2,
+  above 1 450: 3 and so on), 10 at most. A sign of a room without fresh air more than a
   measured effect on performance.
 - PM and gases do not change the meter; they are in the AQI.
 
@@ -1127,6 +1127,8 @@ underscores (`Michał Nowak` → `michal_nowak`); renaming the person changes on
   chart only show how far a value is from that range, and nothing here is a diagnosis or a
   recommendation. An AI assistant that reads or writes it can be wrong. Talk about your health
   with a doctor, not with an AI. The software comes without any warranty (MIT license).
+- **Pictures and scans:** the viewer of attached images and DICOM files is not for diagnosis. It
+  is a simple preview, not a medical device.
 
 - **Units:** a numeric result keeps the value and unit as printed. For the series it is also
   stored in the parameter's own (canonical) unit: `value × factor + shift`, with the factor

@@ -3482,7 +3482,7 @@ async function newTilesCard(view, a, track) {
   box.innerHTML = `<div class="card-head"><h3 class="tile-title">${metricIcon("tiles", 18)}<span>New tiles</span></h3><span class="spacer"></span>
       <div class="badges">${badgeHtml("new-tiles", "Size", cur.label, { panel: `<div class="opt-panel">${pickList("new-tiles", sizes.map((x) => [x.z, `${x.label} · ${num(x.tiles.length)}`]), cur.z)}</div>`, right: true })}</div></div>
     <div class="route-wrap"><div id="new-tiles-map" class="map"></div>
-      <div class="route-overlays new-tiles-count"><div class="route-virtual" data-new-count>${countText(cur)}</div></div></div>`;
+      <div class="route-overlays"><div class="route-virtual" data-new-count>${countText(cur)}</div></div></div>`;
   bindBadges(box);
   const corners = cur.tiles.flatMap((t) => { const [w, so, e, n] = tileBounds(t.x, t.y, cur.z); return [[w, so], [e, n]]; });
   const map = await createMap("new-tiles-map", loadMapSettings().map, { bounds: boundsOf([coords, corners]), reset: true, extra: true });

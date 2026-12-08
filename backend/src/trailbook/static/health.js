@@ -38,6 +38,7 @@ const HE_ICON = {
   oncology: heG(`<path d="M12 3a4 4 0 0 0-4 4c0 3 4 6 4 6s4-3 4-6a4 4 0 0 0-4-4Z"/><path d="M12 13l-4 8M12 13l4 8"/>`),
   physiotherapy: heG(`<path d="M6 12l5-2 3 3-2 7M14 13l5 1.5"/>`) + heDot(15, 5, 2),
   dentistry: heG(`<path d="M8 3.5c-2.6 0-4 2-4 4.4 0 2 1 3.3 1.5 5.6.5 2.4.7 7 3 7 1.6 0 1.6-3.6 3.5-3.6s1.9 3.6 3.5 3.6c2.3 0 2.5-4.6 3-7 .5-2.3 1.5-3.6 1.5-5.6 0-2.4-1.4-4.4-4-4.4-1.4 0-2.4.8-4 .8S9.4 3.5 8 3.5Z"/>`),
+  folder: heG(`<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>`),
   clip: heG(`<path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7L9.2 17.2a1.7 1.7 0 0 1-2.4-2.4L14.5 7"/>`),
 };
 const heIcon = (k, size = 18, group = "") => `<svg class="tb-activity-icon${group ? ` he-g-${group}` : ""}" viewBox="0 0 24 24" fill="none" stroke="none" width="${size}" height="${size}" style="--tb-icon-size:${size}px" focusable="false" aria-hidden="true">${HE_ICON[k] || HE_ICON.other}</svg>`;
@@ -732,7 +733,7 @@ const heSummary = (e) => {
 };
 const HE_SORT = {
   date: (e) => e.date, type: (e, cat) => heKindName(e, cat), area: (e, cat) => heCatName(cat, "areas", e.area),
-  doctor: (e) => e.doctor || "", place: (e) => e.place || "", files: (e) => e.files.length,
+  doctor: (e) => e.doctor || "", place: (e) => e.place || "", files: (e) => heFileCount(e),
 };
 
 function heList(box, data, cat, params) {
@@ -764,7 +765,7 @@ function heList(box, data, cat, params) {
     { key: "area", label: "Area", sort: true, render: (e) => (e.area ? `<span class="he-area">${heName(heAreaIcon(e.area), heCatName(cat, "areas", e.area))}</span>` : dim("")) },
     { key: "doctor", label: "Doctor", sort: true, render: (e) => (e.type === "illness" ? "" : dim(e.doctor)) },
     { key: "summary", label: "Summary", render: (e) => dim(heSummary(e)) },
-    { key: "files", label: "Files", sort: true, num: true, render: (e) => (e.files.length ? `<span class="he-clipn">${heIcon("clip", 14)}${num(e.files.length)}</span>` : `<span class="hint">–</span>`) },
+    { key: "files", label: "Files", sort: true, num: true, render: (e) => (heFileCount(e) ? `<span class="he-clipn">${heIcon("clip", 14)}${num(heFileCount(e))}</span>` : `<span class="hint">–</span>`) },
     { key: "actions", label: "", cls: "actions", render: (e) => `<button class="icon delete" data-he-del="${e.id}" title="Delete entry" aria-label="Delete entry">${ICON.trash}</button>` },
   ];
   const body = data.entries.length ? tableHtml(columns, rows, { ...params, sort, dir }, rows.length) : hint("No entries for these filters. Use Add to enter a visit, a test, a vaccination or an illness.");
@@ -840,14 +841,55 @@ function heResultsHtml(e) {
 
 const heFileUrl = (f) => `api/health/files/${f.id}?${hePerson()}`;
 const heIsImage = (f) => f.mime.startsWith("image/") && f.ext !== "heic";
+// How the picture viewer takes a file; null: it is not one for it.
+const heViewKind = (f) => (f.mime === "application/dicom" ? "dicom" : heIsImage(f) ? "image" : f.ext === "zip" ? "zip" : null);
+// The pictures and DICOM files of the entry are one stack, by name; a ZIP is a stack of its own.
+function hePictures(e, f) {
+  const item = (x) => ({ id: x.id, name: x.name, url: heFileUrl(x), kind: heViewKind(x) });
+  const list = heViewKind(f) === "zip" ? [item(f)]
+    : e.files.filter((x) => ["dicom", "image"].includes(heViewKind(x))).map(item).sort(byName);
+  pictureViewer(list, list.findIndex((x) => x.id === f.id));
+}
 // The files as a list like the activities of a day (Travels): a picture or an icon, the name, what it is.
 function heFilesHtml(e) {
-  if (!e.files.length) return "";
-  const kind = (f) => (f.mime === "application/pdf" ? "PDF" : heIsImage(f) ? "Image" : f.ext.toUpperCase());
+  if (!heFileCount(e)) return "";
+  const kind = (f) => (f.mime === "application/pdf" ? "PDF" : f.mime === "application/dicom" ? "DICOM" : heIsImage(f) ? "Image" : f.ext.toUpperCase());
   return `<div class="tr-activities he-rows">${e.files.map((f) => `<a class="plain-link" href="${heFileUrl(f)}" data-he-view="${f.id}" title="${esc(f.name)}">
     ${heIsImage(f) ? `<img class="he-row-pic" src="${heFileUrl(f)}" alt="" loading="lazy">` : heIcon("other", 26)}
     <span><b>${esc(f.name)}</b><small>${[kind(f), fmtSize(f.size), String(f.created_at || "").slice(0, 10)].filter(Boolean).join(" · ")}</small></span>
-    <button type="button" class="icon delete" data-he-file-del="${f.id}" title="Delete file" aria-label="Delete file">${ICON.trash}</button></a>`).join("")}</div>`;
+    <button type="button" class="icon delete" data-he-file-del="${f.id}" title="Delete file" aria-label="Delete file">${ICON.trash}</button></a>`).join("")}${heNoteRow(e)}</div>`;
+}
+
+// Files kept outside the app: the folder path or note the person saved, a row like a file's.
+// A browser may not open a folder from a page, so the path is copied.
+const heFileCount = (e) => e.files.length + (e.files_note ? 1 : 0);
+const heIsPath = (t) => /^(\\\\|[a-z]:[\\/])/i.test(t);
+const HE_COPY_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>`;
+const HE_EYE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
+// Pick files on this computer and look at them in the viewer: a ZIP, or DICOM files and images.
+function heViewLocal() {
+  const input = Object.assign(document.createElement("input"), { type: "file", multiple: true });
+  input.onchange = async () => {
+    const items = (await Promise.all([...input.files].map(localItem))).filter(Boolean);
+    const zip = items.find((x) => x.kind === "zip");
+    const list = zip ? [zip] : items.sort(byName);
+    if (!list.length) return heAlert("Nothing to show: pick a ZIP, DICOM files or images.");
+    pictureViewer(list);
+  };
+  input.click();
+}
+function heNoteRow(e) {
+  const note = e.files_note;
+  if (!note) return "";
+  const path = heIsPath(note);
+  const view = "Eye: view a ZIP or pictures from your disk, nothing is uploaded.";
+  const tip = path ? `${view} To open the folder: Copy, then in File Explorer (Win+E) click the address bar (Ctrl+L), paste and press Enter.`
+    : `Where the files are kept, in your own words. ${view}`;
+  return `<div class="he-note-row" data-tip="${tip}">${heIcon("folder", 26)}
+    <span><b>${path ? esc(note).split(String.fromCharCode(92)).join(String.fromCharCode(92) + "<wbr>") : esc(note)}</b><small>${path ? "Folder path" : "Note"}</small></span>
+    <button type="button" class="icon" data-he-note-view title="View a file from there" aria-label="View a file from there">${HE_EYE_ICON}</button>
+    <button type="button" class="icon" data-he-note-copy title="Copy" aria-label="Copy">${HE_COPY_ICON}</button>
+    <button type="button" class="icon delete" data-he-note-del title="Remove" aria-label="Remove">${ICON.trash}</button></div>`;
 }
 
 // A tooltip in one look: a title, then rows of name and value (a small colour square optional).
@@ -904,8 +946,8 @@ function heEntryCards(e, cat, hist = {}) {
   // An illness has its symptoms and what belongs to it instead of the doctor and the attachments.
   if (illness) top.push(heCard("text", "Symptoms", "What the illness showed.", heIcon("illness", 18), heText(e.title)), related());
   else top.push(heCard("who", "Doctor and place", "Who did it and where.", heIcon("visit", 18), who), related());
-  if (!illness) top.push(heCard("files", `Attachments${e.files.length ? ` (${num(e.files.length)})` : ""}`, "Scans, photos and documents of this entry. Add a file with the button at the top, or drop it on the page.", heIcon("clip", 18),
-    e.files.length ? heFilesHtml(e) : hint("No files yet.")));
+  if (!illness) top.push(heCard("files", `Attachments${heFileCount(e) ? ` (${num(heFileCount(e))})` : ""}`, "Scans, photos and documents of this entry. Add a file with the button at the top, or drop it on the page.", heIcon("clip", 18),
+    heFileCount(e) ? heFilesHtml(e) : hint("No files yet.")));
   const text = [];
   const texts = [
     [e.reason, "Reason", "Why it was done.", "visit"], [e.findings, "Findings", "What was found.", "imaging"],
@@ -1297,7 +1339,20 @@ async function renderHealthEntry(id) {
   act("[data-done]", "done");
   act("[data-confirm]", "confirm");
   const add = async (files) => { await heUploadAll(+id, files); route(); };
-  q("[data-add-file]")?.addEventListener("click", () => heAddFileDialog(add));
+  q("[data-add-file]")?.addEventListener("click", () => heAddFileDialog(e));
+  const look = q("[data-he-note-view]");
+  if (look) look.onclick = heViewLocal;
+  const copy = q("[data-he-note-copy]");
+  if (copy) copy.onclick = async () => {
+    try { await heCopy(e.files_note); copy.closest(".he-note-row").classList.add("copied"); setTimeout(() => copy.closest(".he-note-row")?.classList.remove("copied"), 1500); }
+    catch (err) { heAlert("Not copied: select the text and copy it."); }
+  };
+  const drop = q("[data-he-note-del]");
+  if (drop) drop.onclick = async () => {
+    if (!(await heConfirm("Remove this location? The files themselves stay where they are.", "Remove"))) return;
+    await heSaveNote(+id, "");
+    route();
+  };
   // the description of each parameter from MedlinePlus (once; only the name is sent); without a
   // sure match a link to its search
   const pending = [...view.querySelectorAll("[data-he-info]")];
@@ -1318,7 +1373,11 @@ async function renderHealthEntry(id) {
   if (histBox) heFitHist(histBox);
   const page = q(".he-cards");
   page.addEventListener("dragover", (ev) => { if (ev.dataTransfer?.types?.includes("Files")) ev.preventDefault(); });
-  page.addEventListener("drop", (ev) => { ev.preventDefault(); if (e.type !== "illness") add([...ev.dataTransfer.files]); });
+  page.addEventListener("drop", (ev) => { ev.preventDefault(); if (e.type === "illness") return;
+    const files = [...ev.dataTransfer.files];
+    if (heTooBig(files)) return heAlert(HE_TOO_BIG);
+    add(files);
+  });
   view.querySelectorAll("[data-he-view]").forEach((b) => b.onclick = async (ev) => {
     const f = e.files.find((x) => x.id === +b.dataset.heView);
     if (ev.target.closest("[data-he-file-del]")) {
@@ -1327,9 +1386,11 @@ async function renderHealthEntry(id) {
       await heApi(`files/${f.id}`, { method: "DELETE" });
       return route();
     }
-    if (f.mime !== "application/pdf" && !heIsImage(f)) return; // any other file: the link downloads it
+    const pdf = f.mime === "application/pdf";
+    if (!pdf && !heViewKind(f)) return; // any other file: the link downloads it
     ev.preventDefault();
-    heViewer(f);
+    if (pdf) hePdfViewer(f);
+    else hePictures(e, f);
   });
   heBindReview(view, cat);
   // records and teeth point at each other, and so do results and their charts
@@ -1365,6 +1426,11 @@ async function renderHealthEntry(id) {
 
 const HE_CHART_MARK = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16h16"/><path d="m7 15 4-5 3 3 5-6"/></svg>`;
 
+const HE_TAGS = ["od", "os"].flatMap((side) => ["sph", "cyl", "ax", "va", "iop"].map((m) => `${m} ${side}`));
+const HE_TAG_MEASURE = { sph: "Sphere", cyl: "Cylinder", ax: "Axis", va: "Visual acuity", iop: "Intraocular pressure" };
+// "va os" → "Visual acuity, left eye"
+const heTagName = (t) => { const [m, side] = t.split(" "); return `${HE_TAG_MEASURE[m]}, ${side === "od" ? "right" : "left"} eye`; };
+
 // Every name with how often and where it was measured. Name and comment are saved on leaving the
 // field; a name another test already has joins the two. A result opens its entry (to fix a unit).
 async function heNamesDialog() {
@@ -1372,21 +1438,56 @@ async function heNamesDialog() {
   let changed = false;
   const dlg = heDialog("he-names", `<div class="wo-head"><h3>Test names</h3></div>
     <div class="hint">A new name applies to every entry, values stay as they are; two tests with the same name are merged. Synonyms are other names a new result is recognised by. The chart icon marks tests the Test results chart can draw (two or more numbers).</div>
+    <div class="he-tags" data-tags></div>
     <div class="he-names-scroll" data-body></div>
     <div class="wo-foot"><span class="spacer"></span><button type="button" class="badge" data-close>Close</button></div>`);
   const body = dlg.querySelector("[data-body]");
   const val = (u) => `${u.value_num != null ? heNum(u.value_num) : u.value_text ?? "?"}${u.unit ? ` ${u.unit}` : ""}`;
+  // The fields of the Eyes card: a tag lights up when a test has it (as its name or a synonym);
+  // a free one is given to a test from its list.
+  const tagBox = dlg.querySelector("[data-tags]");
+  const paintTags = () => {
+    // only eye measurements: a tag moves results, so a blood test must never be offered
+    const free = rows.filter((r) => !r.tag && r.eye && r.uses.some((u) => u.value_num != null));
+    tagBox.innerHTML = `<span class="hint" data-tip="Each tag is a field of the Eyes card (od right, os left). Lit: a test has it. To move one, remove it from its test below, then click it here and choose the test.">Eyes card tags</span>
+      <div class="badges">${HE_TAGS.map((t, i) => {
+        const held = rows.find((r) => r.tag === t);
+        return held ? `<span class="he-tag on" data-tip="${esc(held.name === heTagName(t) ? held.name : `${heTagName(t)}: ${held.name}`)}">${t}</span>`
+          : badgeHtml(`he-tag-${i}`, t, "", { panel: `<div class="opt-panel he-tag-panel">${free.length ? pickList(`he-tag-${i}`, free.map((r) => [rows.indexOf(r), r.name])) : hint("No eye test without a tag.")}</div>` });
+      }).join("")}</div>`;
+    bindBadges(tagBox);
+    HE_TAGS.forEach((t, i) => { const b = tagBox.querySelector(`[data-badge="he-tag-${i}"]`); if (b) b.dataset.tip = `${heTagName(t)}: no test yet`; });
+    HE_TAGS.forEach((t, i) => tagBox.querySelectorAll(`[data-pick="he-tag-${i}"]`).forEach((b) => b.onclick = () => {
+      const r = rows[+b.dataset.value];
+      document.onclick?.();
+      change({ code: r.code, old: r.name, tag: t });
+    }));
+  };
   const paint = () => {
-    if (!rows.length) { body.innerHTML = hint("No test results yet."); return; }
+    if (!rows.length) { body.innerHTML = hint("No test results yet."); paintTags(); return; }
     rows.sort((a, b) => a.name.localeCompare(b.name));
     body.innerHTML = `<table class="data he-names-table"><thead><tr><th>Name</th><th class="num">Count</th><th>Results</th><th>Comment</th></tr></thead><tbody>${rows.map((r, i) => `<tr data-i="${i}">
-      <td><div class="he-name-cell"><input data-k="name" value="${esc(r.name)}" aria-label="Name" maxlength="200">${r.chart ? `<span class="he-onchart" data-tip="Has a chart in Test results" aria-label="Has a chart">${HE_CHART_MARK}</span>` : `<span class="he-onchart"></span>`}</div>
-        ${r.synonyms.length ? `<div class="he-syn">${r.synonyms.map((s) => s.built_in ? `<span data-tip="Built-in synonym">${esc(s.name)}</span>` : `<span>${esc(s.name)}<button type="button" data-syn="${esc(s.name)}" data-tip="Remove this synonym" aria-label="Remove the synonym ${esc(s.name)}">×</button></span>`).join("")}</div>` : ""}</td><td class="num">${num(r.count)}</td>
+      <td><div class="he-name-cell"><input data-k="name" value="${esc(r.name)}" data-tip="${esc(r.name)}" aria-label="Name" maxlength="200">${r.chart ? `<span class="he-onchart" data-tip="Has a chart in Test results" aria-label="Has a chart">${HE_CHART_MARK}</span>` : `<span class="he-onchart"></span>`}</div>
+        ${r.tag || r.synonyms.length ? `<div class="he-syn">${r.tag ? `<span class="he-tag on" data-tip="Feeds the Eyes card">${r.tag}<button type="button" data-untag="${r.tag}" data-tip="Take this test off the Eyes card" aria-label="Remove the tag ${r.tag}">×</button></span>` : ""}${r.synonyms.map((s) => s.built_in ? `<span data-tip="Built-in synonym">${esc(s.name)}</span>` : `<span>${esc(s.name)}<button type="button" data-syn="${esc(s.name)}" data-tip="Remove this synonym" aria-label="Remove the synonym ${esc(s.name)}">×</button></span>`).join("")}</div>` : ""}</td><td class="num">${num(r.count)}</td>
       <td><div class="he-uses">${r.uses.map((u) => `<a class="chart-ribbon" style="--c:#8d99ae" href="#/health/entry/${u.entry_id}" data-go="${u.entry_id}" data-tip="Open the entry"><span class="chart-ribbon-label">${esc(u.date)}</span>${esc(val(u))}</a>`).join("")}</div></td>
       <td><input data-k="comment" value="${esc(r.comment ?? "")}" placeholder="Add a comment" aria-label="Comment"></td></tr>`).join("")}</tbody></table>`;
+    paintTags();
+  };
+  let saving = Promise.resolve();
+  // a change to a tag or a synonym: saved, then the table is painted where it was
+  const change = (send) => {
+    saving = saving.then(async () => {
+      try {
+        const next = await heApi("names", { method: "PUT", body: JSON.stringify(send) });
+        changed = true;
+        const at = body.scrollTop;
+        rows = next;
+        paint();
+        body.scrollTop = at;
+      } catch (e) { heAlert(e.message); }
+    });
   };
   paint();
-  let saving = Promise.resolve();
   body.addEventListener("change", (ev) => {
     const input = ev.target.closest("input[data-k]");
     if (!input) return;
@@ -1405,25 +1506,16 @@ async function heNamesDialog() {
         rows = next;
         paint();
         body.scrollTop = at;
-      } catch (e) { heAlert(e.message); }
+      } catch (e) { input.value = r[key] ?? ""; heAlert(e.message); }
     });
   });
   body.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.matches("input")) { ev.preventDefault(); ev.target.blur(); } });
   let to = 0;
   body.addEventListener("click", (ev) => {
-    const syn = ev.target.closest("[data-syn]");
+    const syn = ev.target.closest("[data-syn], [data-untag]");
     if (syn) {
-      const r = rows[+syn.closest("tr").dataset.i], send = { code: r.code, old: r.name, remove_synonym: syn.dataset.syn };
-      saving = saving.then(async () => {
-        try {
-          const next = await heApi("names", { method: "PUT", body: JSON.stringify(send) });
-          changed = true;
-          const at = body.scrollTop;
-          rows = next;
-          paint();
-          body.scrollTop = at;
-        } catch (e) { heAlert(e.message); }
-      });
+      const r = rows[+syn.closest("tr").dataset.i];
+      change({ code: r.code, old: r.name, ...(syn.dataset.untag ? { remove_tag: syn.dataset.untag } : { remove_synonym: syn.dataset.syn }) });
       return;
     }
     const go = ev.target.closest("[data-go]");
@@ -1440,8 +1532,12 @@ async function heNamesDialog() {
 
 // ---- files ----------------------------------------------------------------------------------
 
+// One file; larger ones stay on the person's disk, only their path is saved.
+const HE_TOO_BIG = "A file may be at most 50 MB. Keep larger ones on your own disk and save their folder path with Add files.";
+const heTooBig = (files) => files.some((f) => f.size > 50 * 1024 * 1024);
+const heSaveNote = (entryId, text) => heApi(`entries/${entryId}/files-note`, { method: "PUT", body: JSON.stringify({ text }) });
+
 async function heUpload(entryId, file) {
-  if (file.size > 50 * 1024 * 1024) throw new Error(`${file.name}: a file may be at most 50 MB`);
   const res = await fetch(`api/health/entries/${entryId}/files?${hePerson()}&name=${encodeURIComponent(file.name)}`, {
     method: "POST", body: file, headers: { "Content-Type": file.type || "application/octet-stream" },
   });
@@ -1466,7 +1562,7 @@ function heDialog(cls, html) {
 }
 
 function heAlert(text) {
-  const dlg = heDialog("", `<div class="wo-head"><h3>Something went wrong</h3></div><div class="hint he-pre">${esc(text)}</div>
+  const dlg = heDialog("he-ask", `<div class="wo-head"><h3>Something went wrong</h3></div><div class="hint he-pre">${esc(text)}</div>
     <div class="wo-foot"><span class="spacer"></span><button class="badge on" data-ok>OK</button></div>`);
   dlg.querySelector("[data-ok]").onclick = () => dlg.close();
   dlg.showModal();
@@ -1474,7 +1570,7 @@ function heAlert(text) {
 
 function heConfirm(text, ok) {
   return new Promise((resolve) => {
-    const dlg = heDialog("", `<div class="wo-head"><h3>${esc(text)}</h3></div>
+    const dlg = heDialog("he-ask", `<div class="wo-head"><h3>${esc(text)}</h3></div>
       <div class="wo-foot"><span class="spacer"></span><button class="badge" data-no>Cancel</button><button class="badge danger" data-yes>${esc(ok)}</button></div>`);
     let answer = false;
     dlg.querySelector("[data-no]").onclick = () => dlg.close();
@@ -1484,30 +1580,46 @@ function heConfirm(text, ok) {
   });
 }
 
-// A small window to drop files into or to browse for them; `add` uploads them.
-function heAddFileDialog(add) {
+// A small window to drop files into or to browse for them, and under it the place to say where
+// files that stay outside the app are kept.
+function heAddFileDialog(e) {
   const dlg = heDialog("he-addfile", `<div class="wo-head"><h3>Add files</h3></div>
     <div class="he-zone" data-he-zone><span>Drop files here</span><span class="hint">or</span><button type="button" class="badge" data-he-pick>Browse</button><input type="file" multiple hidden></div>
-    <div class="wo-foot"><span class="spacer"></span><button class="badge" data-close>Cancel</button></div>`);
+    <div class="he-toobig" data-he-big hidden></div>
+    <label class="he-note-field"><span>Or save the folder path, or a note on where you keep the files</span>
+      <input type="text" data-he-note maxlength="1000" value="${esc(e.files_note || "")}" placeholder="\\\\server\\share\\folder"></label>
+    <div class="wo-foot"><span class="spacer"></span><button class="badge" data-close>Cancel</button><button class="badge on" data-save>Save</button></div>`);
   const input = dlg.querySelector("input[type=file]"), zone = dlg.querySelector("[data-he-zone]");
-  const take = async (list) => { if (!list.length) return; dlg.close(); await add(list); };
+  const note = dlg.querySelector("[data-he-note]"), big = dlg.querySelector("[data-he-big]");
+  const fail = (text) => { big.textContent = text; big.hidden = false; };
+  const saveNote = async () => { if (note.value.trim() !== (e.files_note || "")) await heSaveNote(e.id, note.value); };
+  const take = async (list) => {
+    if (!list.length) return;
+    if (heTooBig(list)) { fail(HE_TOO_BIG); input.value = ""; note.focus(); return; }
+    try { await saveNote(); } catch (err) { return fail(err.message); }
+    dlg.close();
+    await heUploadAll(e.id, list);
+    route();
+  };
+  const save = async () => {
+    try { await saveNote(); } catch (err) { return fail(err.message); }
+    dlg.close();
+    route();
+  };
   dlg.querySelector("[data-close]").onclick = () => dlg.close();
+  dlg.querySelector("[data-save]").onclick = save;
+  note.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); save(); } });
   dlg.querySelector("[data-he-pick]").onclick = () => input.click();
   input.onchange = () => take([...input.files]);
   zone.addEventListener("dragover", (ev) => { ev.preventDefault(); zone.classList.add("dropping"); });
   zone.addEventListener("dragleave", () => zone.classList.remove("dropping"));
-  zone.addEventListener("drop", (ev) => { ev.preventDefault(); ev.stopPropagation(); take([...ev.dataTransfer.files]); });
+  zone.addEventListener("drop", (ev) => { ev.preventDefault(); ev.stopPropagation(); zone.classList.remove("dropping"); take([...ev.dataTransfer.files]); });
   dlg.showModal();
 }
 
-function heViewer(f) {
-  const pdf = f.mime === "application/pdf";
-  const dlg = heDialog(pdf ? "he-viewer he-pdf-view" : "he-viewer", `${pdf ? `<iframe src="${heFileUrl(f)}" title="${esc(f.name)}"></iframe>` : `<img src="${heFileUrl(f)}" alt="${esc(f.name)}">`}<div class="wo-foot"><span class="he-viewer-name">${esc(f.name)}</span><span class="spacer"></span>${pdf ? `<a class="badge" href="${heFileUrl(f)}" target="_blank" rel="noopener">Open in a tab</a>` : `<button class="badge" data-zoom>Zoom</button>`}<button class="badge" data-close>Close</button></div>`);
+function hePdfViewer(f) {
+  const dlg = heDialog("he-viewer he-pdf-view", `<iframe src="${heFileUrl(f)}" title="${esc(f.name)}"></iframe><div class="wo-foot"><span class="he-viewer-name">${esc(f.name)}</span><span class="spacer"></span><a class="badge" href="${heFileUrl(f)}" target="_blank" rel="noopener">Open in a tab</a><button class="badge" data-close>Close</button></div>`);
   dlg.querySelector("[data-close]").onclick = () => dlg.close();
-  if (!pdf) {
-    dlg.querySelector("[data-zoom]").onclick = () => dlg.classList.toggle("zoomed");
-    dlg.querySelector("img").onclick = () => dlg.classList.toggle("zoomed");
-  }
   dlg.addEventListener("click", (ev) => { if (ev.target === dlg) dlg.close(); });
   dlg.showModal();
 }
@@ -1731,7 +1843,8 @@ function heForm(entry, cat) {
       const e = heFormEntry(f, cat);
       const saved = await heApi(editing ? `entries/${entry.id}` : "entries", { method: editing ? "PUT" : "POST", body: JSON.stringify(e) });
       const errors = [];
-      for (const x of f.files) { try { await heUpload(saved.id, x.file); } catch (err) { errors.push(err.message); } }
+      if (heTooBig(f.files.map((x) => x.file))) errors.push(HE_TOO_BIG);
+      else for (const x of f.files) { try { await heUpload(saved.id, x.file); } catch (err) { errors.push(err.message); } }
       dlg.close();
       if (errors.length) heAlert(errors.join("\n"));
       route();

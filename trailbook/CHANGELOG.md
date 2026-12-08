@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.9
+
+### Added
+- Health: a viewer for attached images and DICOM scans: several files or a ZIP as one stack, move,
+  brightness and contrast, zoom, full screen. Not for diagnosis.
+- Health: view a ZIP or scans kept on your own disk, without uploading them.
+- Health: save the folder path or a note on where you keep files that stay outside the app
+  (also over MCP).
+- Health: Test names shows which test feeds each field of the Eyes card and lets you move it.
+
+### Changed
+- Health: the 50 MB limit is now per file.
+- Health: narrower question windows; a wider Test names window.
+- Indoor meter: the CO₂ rating drops more gradually, 1 point from 1 200 ppm, then 1 for every
+  100 ppm above 1 350.
+- Activity: the "new squares" label of the New tiles map is at the top left.
+
+### Fixed
+- Health: built-in synonyms lost by joining two tests come back.
+- Tooltips are visible inside windows.
+
 ## 0.2.8
 
 ### Added

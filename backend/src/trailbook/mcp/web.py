@@ -46,7 +46,8 @@ li{padding:.35rem 0;border-bottom:1px solid #ddd}
 <h1>Add a file to the entry</h1>
 <p>{{title}}</p>
 <label id="drop"><input id="file" type="file" multiple>
-Drop a file here or click to choose (PDF, photo or any file, up to 50 MB)</label>
+Drop a file here or click to choose (PDF, photo or any file, up to 50 MB each)</label>
+<p>Larger files: keep them on your own disk and give the assistant the folder path.</p>
 <ul id="log"></ul>
 </main>
 <script>
@@ -245,7 +246,7 @@ def routes(db_path: str, port: int | None = None) -> list[Route]:
     async def upload_file(request: Request):
         _, pid, eid, _ = await run_in_threadpool(upload_target, request)
         if int(request.headers.get("content-length") or 0) > health.MAX_FILE:
-            raise HTTPException(413, "a file may be at most 50 MB")
+            raise HTTPException(413, health.TOO_BIG)
         folder = data_dir / health.FILES_DIR
         folder.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(dir=folder, suffix=".part")
@@ -256,7 +257,7 @@ def routes(db_path: str, port: int | None = None) -> list[Route]:
                 async for chunk in request.stream():
                     size += len(chunk)
                     if size > health.MAX_FILE:
-                        raise HTTPException(413, "a file may be at most 50 MB")
+                        raise HTTPException(413, health.TOO_BIG)
                     out.write(chunk)
 
             def store():

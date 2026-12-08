@@ -72,6 +72,7 @@ def routes(db_path: str) -> list[Route]:
     async def entry_get(request: Request):
         with closing(conn()) as c:
             pid = person_of(c, request)
+            health.spot_dicom(c, base, pid, int(request.path_params["id"]))
             rows = health.entries(c, pid, entry_id=int(request.path_params["id"]))
             if not rows:
                 raise HTTPException(404, "entry not found")
@@ -265,7 +266,7 @@ def routes(db_path: str) -> list[Route]:
             health.get_row(c, pid, eid)
         declared = int(request.headers.get("content-length") or 0)
         if declared > health.MAX_FILE:
-            raise HTTPException(413, "a file may be at most 50 MB")
+            raise HTTPException(413, health.TOO_BIG)
         folder = base / health.FILES_DIR
         folder.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(dir=folder, suffix=".part")
@@ -276,7 +277,7 @@ def routes(db_path: str) -> list[Route]:
                 async for chunk in request.stream():
                     size += len(chunk)
                     if size > health.MAX_FILE:
-                        raise HTTPException(413, "a file may be at most 50 MB")
+                        raise HTTPException(413, health.TOO_BIG)
                     out.write(chunk)
             with closing(conn()) as c:
                 info = health.add_file(
@@ -285,6 +286,16 @@ def routes(db_path: str) -> list[Route]:
             return JSONResponse(info, status_code=201)
         finally:
             tmp.unlink(missing_ok=True)
+
+    async def files_note_put(request: Request):
+        body = await body_json(request)
+        if not isinstance(body, dict):
+            raise HTTPException(400, "send {text}")
+        with closing(conn()) as c:
+            health.set_files_note(
+                c, person_of(c, request), int(request.path_params["id"]), body.get("text")
+            )
+        return Response(status_code=204)
 
     async def file_get(request: Request):
         with closing(conn()) as c:
@@ -325,6 +336,7 @@ def routes(db_path: str) -> list[Route]:
         Route("/api/health/entries/{id:int}/done", wrap(entry_done), methods=["POST"]),
         Route("/api/health/entries/{id:int}/confirm", wrap(entry_confirm), methods=["POST"]),
         Route("/api/health/entries/{id:int}/files", wrap(file_upload), methods=["POST"]),
+        Route("/api/health/entries/{id:int}/files-note", wrap(files_note_put), methods=["PUT"]),
         Route("/api/health/files/{id:int}", wrap(file_get)),
         Route("/api/health/files/{id:int}", wrap(file_delete), methods=["DELETE"]),
         Route("/api/health/catalog", wrap(catalog_get)),

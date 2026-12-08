@@ -1531,6 +1531,9 @@ function chartSlopes(v, dir, th = 3) {
     if (!t || !(t.dataset.tip || t.dataset.tipHtml)) { tip.hidden = true; return; }
     // data-tip: plain text; data-tip-html: built by the app (bold parts), never user text
     if (t.dataset.tipHtml) tip.innerHTML = t.dataset.tipHtml; else tip.textContent = t.dataset.tip;
+    // a modal window lies above the whole page: the tooltip has to be inside it to be seen
+    const host = t.closest("dialog[open]") || document.body;
+    if (tip.parentNode !== host) host.appendChild(tip);
     tip.hidden = false;
     const r = t.getBoundingClientRect();
     tip.style.left = `${Math.min(innerWidth - 290, Math.max(8, r.left))}px`;

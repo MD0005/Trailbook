@@ -38,7 +38,9 @@ ENTRY_HELP = (
     "or other procedure; the same fields as a visit) | test | vaccination | illness; "
     "date YYYY-MM-DD; title; optional end_date (illness), planned, kind (tests) or area "
     "(visits) as catalog codes, doctor, place, place_address, reason, findings, recommendations, "
-    "notes, summary; test: results [{name, code?, printed?, value, unit, ref_low, ref_high, "
+    "notes, summary; files_note (not for an illness: where the person keeps files outside "
+    "Trailbook, a folder path or a short note, exactly as they gave it); "
+    "test: results [{name, code?, printed?, value, unit, ref_low, ref_high, "
     'ref_text, flag, comment, test_code (as printed, with its system, e.g. "LOINC 718-7")}] '
     "or exam {modality, region, side, findings}; visit: dental "
     "[{tooth (FDI), surfaces (letters MDOBL), code, material, note, baseline}]; vaccination: "
@@ -140,7 +142,7 @@ FIELDS = (
     "type", "date", "end_date", "planned", "title", "kind", "area", "doctor", "place",
     "place_address",
     "reason", "findings", "recommendations", "notes", "summary", "vaccine", "disease", "dose",
-    "batch", "next_due",
+    "batch", "next_due", "files_note",
 )  # fmt: skip
 
 
@@ -299,7 +301,7 @@ def _entry_out(e: dict) -> dict:
     keep = ("id", "type", "date", "date_tbd", "end_date", "planned", "title", "kind", "area",
             "doctor", "place", "place_address", "reason", "findings", "recommendations", "notes",
             "summary", "modality", "region", "side", "vaccine", "disease", "dose", "batch",
-            "next_due", "episode_id", "episode_title", "episode_type")  # fmt: skip
+            "next_due", "files_note", "episode_id", "episode_title", "episode_type")  # fmt: skip
     out = {k: e[k] for k in keep if e.get(k) not in (None, "", False)}
     out["review"] = e["review"] or None
     out["results"] = [{k: v for k, v in r.items() if v is not None} for r in results]
@@ -408,7 +410,9 @@ def _doc(entries: list) -> dict:
     "stored; you get a preview and a token. Show the preview to the person in the chat and wait "
     "for their OK; then call again with the same entries and confirm = the token. Entries "
     "already stored are skipped; nothing is deleted. After it is stored you get an upload link "
-    "for each entry: give it to the person to attach the original file (PDF, photo). " + ENTRY_HELP,
+    "for each entry: give it to the person to attach the original file (PDF, photo). A file "
+    "may be at most 50 MB; for larger ones (e.g. a CT scan) ask where they keep them "
+    "and save that path in files_note. " + ENTRY_HELP,
     {
         "person_id": PERSON,
         "entries": listing(ENTRY, f"1 to {MAX_ENTRIES} entries."),
@@ -471,7 +475,9 @@ def add_health_entries(ctx: Ctx, args: dict) -> dict:
         "added": made,
         "next_step": (
             "Tell the person what was added. For each entry give the upload link (valid about "
-            "30 minutes): they open it and drop the original file (PDF or photo) there."
+            "30 minutes): they open it and drop the original file (PDF or photo) there. Files "
+            "over 50 MB stay on their own disk: if they give you the folder path, save "
+            "it with update_health_entry as files_note."
         ),
     }
 
@@ -505,6 +511,7 @@ def _raw_of(row: dict) -> dict:
             "dose",
             "batch",
             "next_due",
+            "files_note",
         )  # fmt: skip
         if row.get(k) not in EMPTY
     }
@@ -569,6 +576,8 @@ def _clear(out: dict, fields) -> None:
         out.pop(key, None)
         if key == "episode":
             out.pop("episode_id", None)
+        elif key == "files_note":
+            out[key] = None  # sent empty: left out it would be kept (health.normalize)
         elif key == "findings" and out.get("exam"):
             out["exam"]["findings"] = None
 

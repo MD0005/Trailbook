@@ -1929,6 +1929,7 @@ Indexes: `health_entries(person_id, date)`, `health_results(code)`,
 | POST | `/health/entries/{id}/done`, `/confirm` | Mark a planned entry done / mark an entry flagged for review as reviewed |
 | POST | `/health/entries/{id}/files` | Upload: the file is the request body, `name` the file name (any file, ≤ 50 MB) |
 | GET / DELETE | `/health/files/{id}` | Serve inline / delete |
+| PUT | `/health/entries/{id}/files-note` | `{text}`: where files kept outside the app are; empty removes it |
 | GET | `/health/catalog` | Kinds, areas, parameters (aliases, units), dental codes, the review lists, counts per type and kind |
 | POST / PUT | `/health/catalog/params`, `/health/catalog/params/{code}` | Add / edit a parameter |
 | POST | `/health/catalog/params/{code}/accept`, `/merge` | Accept a proposed parameter (optionally edited) / `{into}`: it becomes an alias, its results move |
@@ -2007,16 +2008,58 @@ parameter with code, canonical unit and aliases, the unit and flag rules, the de
 `null` for what the document does not say, never invent a value". It carries `schema_version`;
 a changed catalog changes the prompt.
 
+### Eyes card tags
+Each field of the Eyes card reads one parameter (`sphere_od` … `iop_os`). Its **tag** is a
+built-in synonym (`sph|cyl|ax|va|iop` + `od|os`), listed at the top of *Test names*: lit when a
+test of the person has it, else a badge that gives it to a test chosen from a list. Only an eye
+measurement of their own can take a tag, and not while another of their tests holds the field.
+Giving a tag moves **that person's** results into the field's parameter; removing it (× on the
+test's row) moves them into a test of their own. The catalog is shared, so names, comments and
+synonyms move along only when nobody else uses the parameter (else the removed test is named
+"… (not on the card)"). Codes do not change, so the MCP and the AI prompt need nothing new. A
+rename cannot join two parameters the app knows; built-in synonyms left on another known
+parameter by such a join return at start (`health.seed`).
+
 ### Attachments
-Any file, at most 50 MB each; images and PDF are recognised by content and shown, everything else is only downloaded. Stored in
+Any file, at most 50 MB each (a choice with a larger one is not taken at all). Images, PDF and DICOM are recognised by content and shown, a ZIP is opened for the pictures in it (by its `.zip` name), everything else is only downloaded. Stored in
 `<data>/health-files/<person>/<entry id>/<file id>.<ext>` next to the database; the folder is
 in `backup.EXTRA_DIRS`, so Settings › Backup (export / restore) covers it. The original name
 is kept in `health_files.name` (never in the path); images and PDF are checked by signature, not by
 extension; files are served only through `/api/health/files/{id}` after the person check.
 Deleting an entry (or a file) deletes the files from disk; the Storage table in Settings › General
-gets a *Health files* line. UI: on the entry page's Attachments card image **thumbnails with zoom** (click: a
-viewer), **PDF tiles** opening in a new tab, a **drag-and-drop zone** on the card, the same
+gets a *Health files* line. UI: on the entry page's Attachments card image **thumbnails** (click: the
+picture viewer), **PDF** in a window with *Open in a tab*, a **drag-and-drop zone** on the card, the same
 zone in the manual form and in the JSON import preview.
+
+**Files kept outside the app** (e.g. a CT scan on a home server): `health_entries.files_note`, one
+text per entry (up to 1000 characters; quotes around a copied path are taken off), not for an
+illness. Only the text is stored: nothing at that place is read, copied, moved or deleted, no
+sign-in is kept, and a backup holds the text, not the files. A browser gives a page neither the
+path of a chosen file nor a link into Explorer, so the person pastes the path (Add files, the
+field under the drop zone) and copies it from the entry: a row on the Attachments card like a
+file's (tooltip: how to open it; View, see the picture viewer; Copy; Remove). It counts as one file for the paperclip of the
+list. An edit of the entry that does not send `files_note` keeps it.
+
+**Picture viewer** (`dicom.js`; everything is read and drawn in the browser, nothing is converted
+or unpacked on the server). DICOM is recognised by content (`DICM` at byte 128; files stored
+earlier when their entry is opened).
+- **Stack:** the images and DICOM files of an entry together, ordered by name; a slider, ‹ ›, arrow
+  keys and the wheel page through it. A file with many frames takes that many places.
+- **ZIP:** its own stack: DICOM by series number and instance number, then the other images; a
+  *Series* badge when there is more than one. Other files in it are skipped; encrypted entries
+  too; more than 4 GB unpacked or 5000 files is not opened; a file is unpacked only when shown. One ZIP of slices is the way to
+  keep a CT series within the 50 MB limit.
+- **Mouse:** left drag moves, right drag sets brightness and contrast (grey DICOM; kept while
+  paging pictures with the same defaults), the wheel pages (Ctrl: zoom; one picture: zoom),
+  Reset. Touch: drag moves, no brightness.
+- **Full screen:** fills the window, and the screen where the browser allows it.
+- **Files kept outside the app:** the eye button of the saved location opens the system's file
+  window; the chosen ZIP, or DICOM files and images, are read by the browser only (nothing is
+  uploaded or stored; no Download). A browser cannot open that window at the saved path.
+- Always shown under the picture: *Not for diagnosis. A simple preview, not a medical device.*
+- **DICOM shown:** uncompressed little endian, JPEG Lossless (own decoder), JPEG 2000 (OpenJPEG
+  as WebAssembly in `static/vendor/`, about 320 kB, fetched only for such a picture) and 8-bit
+  JPEG; JPEG-LS, RLE and big endian say so. No 3D, no reslicing.
 
 ### Overview
 Top to bottom, one card each, one left and right edge (CHARTS.md):
@@ -2161,7 +2204,8 @@ Health gets a **per-person permission** in Settings › MCP, a *Health* badge wi
   (`/mcp/upload/{ticket}`, about 30 minutes, bound to person and entry, no state kept;
   public path of the MCP port). `GET` is a small self-contained page with a drop zone (the
   person opens the link from the chat and drops the file), `POST …?name=` takes the file body
-  (any type, at most 50 MB). The link dies when the person stops sharing Health writing.
+  (any type, at most 50 MB each). For larger files the assistant saves the path or note the
+  person gives in the chat as `files_note` (add / update, with the usual preview). The link dies when the person stops sharing Health writing.
 - The write path is a **separate short-lived connection** whose SQLite authorizer allows
   writing only `health_*` tables; the connection of every other tool stays read-only.
 

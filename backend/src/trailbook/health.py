@@ -20,7 +20,12 @@ from pathlib import Path
 
 SCHEMA_VERSION = 1
 FILES_DIR = "health-files"
-MAX_FILE = 50 * 1024 * 1024
+MAX_FILE = 50 * 1024 * 1024  # of one file
+TOO_BIG = (
+    "A file may be at most 50 MB. Keep larger ones on your own disk and save their folder "
+    "path with Add files."
+)
+NOTE_MAX = 1000  # files_note
 TYPES = ("visit", "procedure", "test", "vaccination", "illness")
 SWAPPABLE = ("visit", "procedure")  # the same fields: one can become the other
 # what an entry can be pinned to; the order decides between two of the same title
@@ -38,6 +43,7 @@ ENTRY_KEYS = {
     "place_address", "reason", "findings", "recommendations", "notes", "summary", "episode",
     "episode_id",
     "results", "exam", "dental", "vaccine", "disease", "dose", "batch", "next_due", "files",
+    "files_note",
 }  # fmt: skip
 RESULT_KEYS = {
     "code", "name", "printed", "value", "unit", "ref_low", "ref_high", "ref_text",
@@ -164,6 +170,16 @@ for _m, _n, _u, _al in _EYE:
         ))  # fmt: skip
 
 QUALITATIVE = {"urine_protein", "urine_glucose"}
+
+NOT_ON_CARD = " (not on the card)"  # a default name once its test was taken off
+
+# The fields of the Eyes card. Each reads one parameter; its tag is a built-in synonym that the
+# person sees in Test names and can move to the test that should feed the field.
+EYE_TAGS = {
+    f"{short} {side}": f"{measure}_{side}"
+    for side in ("od", "os")
+    for measure, short in zip((m[0] for m in _EYE), ("sph", "cyl", "ax", "va", "iop"), strict=True)
+}
 
 # code, scope, group, name, colour (CSS token the UI maps; the owner's legend, SPEC §12g)
 DENTAL_CODES = [
@@ -297,10 +313,29 @@ def seed(c: sqlite3.Connection) -> None:
                     "INSERT OR IGNORE INTO health_param_units VALUES (?, ?, ?, ?)",
                     (code, ufold(u), factor, shift),
                 )
+        _return_synonyms(c)
         c.execute("COMMIT")
     except Exception:
         c.execute("ROLLBACK")
         raise
+
+
+def _return_synonyms(c: sqlite3.Connection) -> None:
+    """A built-in synonym held by another parameter the app knows goes back to its own. That
+    happens when two of them were joined: the one that comes back must not stay without names,
+    or a new "VA left" would be filed as a sphere."""
+    own: dict[str, set[str]] = {}
+    for code, name, _kind, _area, _unit, aliases, _conv in PARAMS:
+        for alias in {fold(name), fold(code.replace("_", " ")), *map(fold, aliases)}:
+            own.setdefault(alias, set()).add(code)
+    known = {p[0] for p in PARAMS}
+    for r in c.execute("SELECT alias, code FROM health_param_aliases").fetchall():
+        codes = own.get(r["alias"], set())
+        if len(codes) == 1 and r["code"] in known and r["code"] not in codes:
+            c.execute(
+                "UPDATE health_param_aliases SET code = ? WHERE alias = ?",
+                (next(iter(codes)), r["alias"]),
+            )
 
 
 # ---- validation of an entry (JSON schema v1) ---------------------------------------------
@@ -322,6 +357,15 @@ def tidy(v: str | None, *, title: bool = False) -> str | None:
     if not v or not v.isupper() or len(v) <= 5:
         return v
     return v.title() if title else v.capitalize()
+
+
+def _files_note(v, errors: list[str]) -> str | None:
+    """A folder path or a note on where files are kept; the quotes Windows puts around a
+    copied path are taken off."""
+    text = _text(v, "files_note", errors, NOTE_MAX)
+    if text and len(text) > 1 and text[0] == text[-1] == '"':
+        text = text[1:-1].strip() or None
+    return text
 
 
 def _day(v, field: str, errors: list[str]) -> str | None:
@@ -457,6 +501,11 @@ def normalize(raw: object) -> tuple[dict, list[str]]:
         errors.append("files must be a list of file names")
         files = []
     e["files"] = [f[:200] for f in files]
+    # left out is not the same as emptied: an edit that does not send it keeps the stored one
+    if "files_note" in raw:
+        e["files_note"] = _files_note(raw["files_note"], errors)
+        if e["files_note"] and e["type"] == "illness":
+            errors.append("an illness has no attachments: files_note belongs to another entry")
     if e["type"] == "vaccination" and not e["title"]:
         e["title"] = e["vaccine"]
     if not e["title"]:
@@ -750,6 +799,7 @@ def names(c: sqlite3.Connection, person: str) -> list[dict]:
     for r in c.execute(
         """SELECT r.code, r.std_name, r.raw_name, r.value_num, r.value_text, r.unit,
                   r.value_canon, p.name AS param_name, p.comment AS param_comment,
+                  p.kind AS param_kind, e.kind AS entry_kind,
                   e.id AS entry_id, e.date
            FROM health_results r
            JOIN health_entries e ON e.id = r.entry_id
@@ -764,6 +814,7 @@ def names(c: sqlite3.Connection, person: str) -> list[dict]:
             {"code": r["code"], "name": name, "comment": r["param_comment"], "uses": [],
              "points": 0},
         )  # fmt: skip
+        row["eye"] = row.get("eye", False) or "eye" in (r["param_kind"], r["entry_kind"])
         row["points"] += r["code"] is not None and r["value_canon"] is not None
         row["uses"].append(
             {k: r[k] for k in ("entry_id", "date", "value_num", "value_text", "unit")}
@@ -775,10 +826,11 @@ def names(c: sqlite3.Connection, person: str) -> list[dict]:
         row["count"] = len(row["uses"])
         row["chart"] = row.pop("points") > 1  # the Test results chart needs two numbers
         own = _built_in(row["code"])
+        row["tag"] = next((t for t, code in EYE_TAGS.items() if code == row["code"]), None)
         row["synonyms"] = [
             {"name": a, "built_in": a in own}
             for a in aliases.get(row["code"], [])
-            if a != fold(row["name"])
+            if a not in (fold(row["name"]), row["tag"])
         ]
     return sorted(out.values(), key=lambda x: (fold(x["name"]), x["code"] or ""))
 
@@ -797,6 +849,119 @@ def remove_synonym(c: sqlite3.Connection, code: str, alias: str) -> None:
         raise HealthError("a built-in synonym of this test stays")
     c.execute("DELETE FROM health_param_aliases WHERE alias = ? AND code = ?", (fold(alias), code))
     seed(c)
+
+
+def _used_by(c: sqlite3.Connection, code: str, person: str, *, others: bool = False) -> bool:
+    """Whether the person (`others`: anyone else) has results of the parameter."""
+    return bool(
+        c.execute(
+            "SELECT 1 FROM health_results r JOIN health_entries e ON e.id = r.entry_id"
+            f" WHERE r.code = ? AND e.person_id {'<>' if others else '='} ?",
+            (code, person),
+        ).fetchone()
+    )
+
+
+def _move_results(c: sqlite3.Connection, person: str, code: str, into: str) -> None:
+    c.execute(
+        "UPDATE health_results SET code = ? WHERE code = ?"
+        " AND entry_id IN (SELECT id FROM health_entries WHERE person_id = ?)",
+        (into, code, person),
+    )
+
+
+def set_tag(c: sqlite3.Connection, person: str, code: str, tag: str) -> str:
+    """Let a test feed a field of the Eyes card: the person's results move to the field's
+    parameter. Refused while another test of theirs holds the field, so two are never mixed.
+    The catalog is shared: a name changes only when nobody else uses what it belongs to."""
+    slot = EYE_TAGS.get(tag)
+    if slot is None:
+        raise HealthError("unknown tag")
+    if code == slot:
+        return code
+    if (
+        code in {p[0] for p in PARAMS}
+        or not c.execute(
+            "SELECT 1 FROM health_results r JOIN health_entries e ON e.id = r.entry_id"
+            " LEFT JOIN health_params p ON p.code = r.code"
+            " WHERE r.code = ? AND e.person_id = ? AND (e.kind = 'eye' OR p.kind = 'eye')",
+            (code, person),
+        ).fetchone()
+    ):
+        raise HealthError("only an eye measurement of your own can take a tag")
+    if _used_by(c, slot, person):
+        raise HealthError(f"{tag} is used by {param(c, slot)['name']}: remove it there first")
+    moved = param(c, code)
+    if _used_by(c, code, person, others=True):  # their test stays as it is
+        _move_results(c, person, code, slot)
+        _reconvert(c, slot)
+        return slot
+    free = not _used_by(c, slot, person, others=True)
+    merge(c, code, slot)
+    if free:
+        name = moved["name"].removesuffix(NOT_ON_CARD)
+        c.execute(
+            "UPDATE health_params SET name = ?, comment = ?, info_title = NULL, info_text = NULL,"
+            " info_url = NULL WHERE code = ?",
+            (name, moved["comment"], slot),
+        )
+        c.execute("INSERT OR REPLACE INTO health_param_aliases VALUES (?, ?)", (fold(name), slot))
+    return slot
+
+
+def remove_tag(c: sqlite3.Connection, person: str, code: str, tag: str) -> str:
+    """Take a test off its field of the Eyes card: the person's results become a test of their
+    own. When nobody else uses the field, its name, comment and own synonyms go with them and
+    the field's parameter is again as the app knows it."""
+    if EYE_TAGS.get(tag) != code:
+        raise HealthError("this test does not have that tag")
+    old = param(c, code)
+    default = next(p[1] for p in PARAMS if p[0] == code)
+    shared = _used_by(c, code, person, others=True)
+    name = old["name"]
+    if shared or fold(name) == fold(default):
+        name += NOT_ON_CARD
+    base = re.sub(r"[^a-z0-9]+", "_", fold(name)).strip("_")[:44] or "parameter"
+    new, n = base, 1
+    while param(c, new):
+        n += 1
+        new = f"{base}_{n}"
+    built_in = _built_in(code)
+    c.execute("BEGIN")
+    try:
+        c.execute(
+            "INSERT INTO health_params (code, name, kind, area, unit, value_type, status,"
+            " created_at, comment) VALUES (?, ?, ?, ?, ?, ?, 'accepted', ?, ?)",
+            (new, name, old["kind"], old["area"], old["unit"], old["value_type"], now_iso(),
+             old["comment"]),
+        )  # fmt: skip
+        c.execute("INSERT OR IGNORE INTO health_param_aliases VALUES (?, ?)", (fold(name), new))
+        c.execute(
+            "INSERT OR IGNORE INTO health_param_units SELECT ?, unit, factor, shift"
+            " FROM health_param_units WHERE code = ?",
+            (new, code),
+        )
+        _move_results(c, person, code, new)
+        if not shared:
+            for r in c.execute(
+                "SELECT alias FROM health_param_aliases WHERE code = ?", (code,)
+            ).fetchall():
+                if r["alias"] not in built_in:
+                    c.execute(
+                        "UPDATE health_param_aliases SET code = ? WHERE alias = ?",
+                        (new, r["alias"]),
+                    )
+            c.execute(
+                "UPDATE health_params SET name = ?, comment = NULL, info_title = NULL,"
+                " info_text = NULL, info_url = NULL WHERE code = ?",
+                (default, code),
+            )
+        c.execute("COMMIT")
+    except Exception:
+        c.execute("ROLLBACK")
+        raise
+    _reconvert(c, new)
+    return new
 
 
 def _named(c: sqlite3.Connection, name: str, but: str | None) -> str | None:
@@ -831,6 +996,10 @@ def edit_name(c: sqlite3.Connection, person: str, body: object) -> None:
             raise HealthError("parameter not found", 404)
     else:
         code, new = _classify(c, person, str(body.get("old") or ""), new), None
+    if body.get("tag"):
+        code = set_tag(c, person, code, str(body["tag"]))
+    if body.get("remove_tag"):
+        code = remove_tag(c, person, code, str(body["remove_tag"]))
     if body.get("remove_synonym"):
         remove_synonym(c, code, str(body["remove_synonym"]))
     if new and new != param(c, code)["name"]:
@@ -865,9 +1034,12 @@ def _classify(c: sqlite3.Connection, person: str, old: str, new: str | None) -> 
 def _rename(c: sqlite3.Connection, code: str, new: str) -> str:
     """The parameter's new name; returns its code (another one when two were put together)."""
     old, other = param(c, code), _named(c, new, code)
+    known = {p[0] for p in PARAMS}
+    if other and code in known and other in known:
+        # joining two of them cannot be undone and leaves one without its results
+        raise HealthError(f"{new} is another test the app knows: the two cannot be joined")
     if other:
         # the code the app itself knows stays (the Eyes card and the conversions use it)
-        known = {p[0] for p in PARAMS}
         keep, drop = (code, other) if code in known and other not in known else (other, code)
         gone = param(c, drop)
         merge(c, drop, keep)
@@ -1229,6 +1401,7 @@ def _columns(e: dict) -> dict:
         "region": x.get("region"),
         "side": x.get("side"), "vaccine": e["vaccine"], "disease": e["disease"], "dose": e["dose"],
         "batch": e["batch"],
+        **({"files_note": e["files_note"]} if "files_note" in e else {}),
     }  # fmt: skip
 
 
@@ -1354,6 +1527,22 @@ def update(c: sqlite3.Connection, person: str, entry_id: int, e: dict) -> None:
     except Exception:
         c.execute("ROLLBACK")
         raise
+
+
+def set_files_note(c: sqlite3.Connection, person: str, entry_id: int, value: object) -> None:
+    """Save (or, empty, remove) where the entry's files are kept. Only the text: nothing on
+    any disk is read, moved or deleted."""
+    row = get_row(c, person, entry_id)
+    errors: list[str] = []
+    note = _files_note(value, errors)
+    if note and row["type"] == "illness":
+        errors.append("an illness has no attachments")
+    if errors:
+        raise HealthError("; ".join(errors))
+    c.execute(
+        "UPDATE health_entries SET files_note = ?, updated_at = ? WHERE id = ?",
+        (note, now_iso(), entry_id),
+    )
 
 
 def get_row(c: sqlite3.Connection, person: str, entry_id: int) -> sqlite3.Row:
@@ -1793,7 +1982,7 @@ def entry_dir(base: Path, person: str, entry_id: int) -> Path:
 
 
 def sniff(head: bytes) -> tuple[str, str] | None:
-    """(extension, content type) from the first bytes of an image or PDF; None otherwise
+    """(extension, content type) from the first bytes of an image, PDF or DICOM; None otherwise
     (any other file is kept too, but only ever downloaded)."""
     if head.startswith(b"\xff\xd8\xff"):
         return "jpg", "image/jpeg"
@@ -1812,6 +2001,8 @@ def sniff(head: bytes) -> tuple[str, str] | None:
         b"heis",
     ):
         return "heic", "image/heic"
+    if head[128:132] == b"DICM":  # often a name without an extension: only the content tells
+        return "dcm", "application/dicom"
     return None
 
 
@@ -1821,10 +2012,10 @@ def add_file(
     """Take an uploaded file (already written to `tmp`, at most MAX_FILE) into the entry."""
     get_row(c, person, entry_id)
     with tmp.open("rb") as f:
-        kind = sniff(f.read(16))
+        kind = sniff(f.read(132))
     size = tmp.stat().st_size
     if size > MAX_FILE:
-        raise HealthError("a file may be at most 50 MB", 413)
+        raise HealthError(TOO_BIG, 413)
     name = (Path(name.replace("\\", "/")).name or "file")[:200]
     if kind is None:  # not an image or PDF: kept as it is, always downloaded, never shown
         ext = re.sub(r"[^a-z0-9]", "", Path(name).suffix.lower())[:8] or "bin"
@@ -1857,6 +2048,24 @@ def file_path(c: sqlite3.Connection, base: Path, person: str, file_id: int) -> t
     if not path.is_file():
         raise HealthError("file not found", 404)
     return path, dict(r)
+
+
+def spot_dicom(c: sqlite3.Connection, base: Path, person: str, entry_id: int) -> None:
+    """Files stored before DICOM was recognised get their content type, once looked at."""
+    rows = c.execute(
+        "SELECT f.id, f.ext FROM health_files f JOIN health_entries e ON e.id = f.entry_id"
+        " WHERE e.id = ? AND e.person_id = ? AND f.mime = 'application/octet-stream'",
+        (entry_id, person),
+    ).fetchall()
+    for r in rows:
+        path = entry_dir(base, person, entry_id) / f"{r['id']}.{r['ext']}"
+        if not path.is_file():
+            continue
+        with path.open("rb") as f:
+            if f.read(132)[128:] == b"DICM":
+                c.execute(
+                    "UPDATE health_files SET mime = 'application/dicom' WHERE id = ?", (r["id"],)
+                )
 
 
 def delete_file(c: sqlite3.Connection, base: Path, person: str, file_id: int) -> None:

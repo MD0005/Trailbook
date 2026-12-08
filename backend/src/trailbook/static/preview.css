@@ -1224,8 +1224,6 @@ tr.th-row > td { padding: 4px 8px 16px; }
 /* top left of the route map: the weather widget, the colour legend under it */
 .route-overlays { position: absolute; top: 10px; left: 10px; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
 .route-overlays > * { pointer-events: auto; }
-/* New tiles: the count top right, left of the fullscreen button */
-.route-overlays.new-tiles-count { left: auto; right: 50px; align-items: flex-end; }
 .route-weather[hidden] { display: none; }
 /* Virtual rides and runs: a smaller frame like the weather one, in its place. */
 .route-virtual { padding: 3px 8px; border-radius: 7px; background: color-mix(in srgb, var(--surface) 78%, transparent);
