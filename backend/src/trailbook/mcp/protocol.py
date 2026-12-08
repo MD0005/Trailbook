@@ -64,8 +64,10 @@ and a token; SHOW THAT PREVIEW to the person in the chat (what is added, or what
 what to what) and wait for their clear OK; only then repeat the call with the token as confirm.
 Never confirm on your own. An entry may belong to an illness, a visit or a procedure
 (`episode`; an illness only to an illness). Copy values exactly as printed on the document;
-do not guess or fill gaps. An entry or a file is
-never deleted; a wrong result or dental record is removed with
+do not guess or fill gaps. An entry is never
+deleted. update_health_entry can rename an attached file (rename_files) or delete it for good
+(remove_files): only when the person asks for it, and name the file in the preview you show.
+A wrong result or dental record is removed with
 remove_results / remove_dental of update_health_entry, a field is emptied or an entry unpinned
 with its `clear` (all shown in the preview too). After
 storing, give the person the upload link of each entry so they can attach the original file. A file
@@ -117,7 +119,7 @@ def tool_list(ctx: Ctx) -> list[dict]:
             "inputSchema": TOOLS[name]["schema"],
             "annotations": {
                 "readOnlyHint": TOOLS[name]["group"] != "health_write",
-                "destructiveHint": False,
+                "destructiveHint": name == "update_health_entry",  # may delete a file
                 "openWorldHint": False,
             },
         }

@@ -2193,8 +2193,11 @@ Health gets a **per-person permission** in Settings › MCP, a *Health* badge wi
      not match the request (or has expired, 15 min), so nothing is stored without a preview of
      exactly that request.
 - *Update* replaces a given value and adds what is missing (results matched by parameter,
-  dental records by tooth and code); a field left out or sent empty changes nothing; **an entry or a
-  file is never deleted**, but a wrong result or dental record is removed with `remove_results`
+  dental records by tooth and code); a field left out or sent empty changes nothing; **an entry is
+  never deleted**. A file can be renamed (`rename_files`; an extension in the new name replaces the old one,
+  without one the old stays; for a file not recognised by content the extension on disk follows,
+  so a ZIP that came without one opens) or **deleted for
+  good** (`remove_files`), both shown in the preview; the tool is marked destructive. A wrong result or dental record is removed with `remove_results`
   / `remove_dental` (shown in the preview as *removed*, and a right one can be added in the
   same call); `notes` replaces, `append_notes` appends; the type cannot change.
 - **No review of what an assistant stores** (the entry's source is `mcp`, only bookkeeping).

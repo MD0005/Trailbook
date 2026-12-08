@@ -2068,6 +2068,37 @@ def spot_dicom(c: sqlite3.Connection, base: Path, person: str, entry_id: int) ->
                 )
 
 
+def name_ext(name: str) -> str:
+    """The extension a name ends with (".zip"), or "": a few letters and digits, not only
+    digits, so a date like "scan 2024.05" has none."""
+    ext = Path(name).suffix
+    return ext if re.fullmatch(r"\.(?=\d*[A-Za-z])[A-Za-z0-9]{1,5}", ext) else ""
+
+
+def file_name(old: str, new: str) -> str:
+    """The name a file gets when renamed: no folders; a new name without an extension keeps
+    the one it had."""
+    name = Path(str(new).replace("\\", "/")).name.strip()
+    if not name:
+        raise HealthError("a file needs a name")
+    ext = name_ext(name) or name_ext(old)
+    stem = name[: len(name) - len(name_ext(name))]
+    return stem[: 200 - len(ext)] + ext
+
+
+def rename_file(c: sqlite3.Connection, base: Path, person: str, file_id: int, new: str) -> None:
+    """The new name; for a file kept only to be downloaded its extension on disk follows, so a
+    ZIP that came without one is opened. What was recognised by content keeps its own."""
+    path, row = file_path(c, base, person, file_id)
+    name = file_name(row["name"], new)
+    ext = row["ext"]
+    if row["mime"] == "application/octet-stream" and name_ext(name) != name_ext(row["name"]):
+        ext = name_ext(name)[1:].lower() or "bin"
+    if ext != row["ext"]:
+        path.rename(path.with_name(f"{file_id}.{ext}"))
+    c.execute("UPDATE health_files SET name = ?, ext = ? WHERE id = ?", (name, ext, file_id))
+
+
 def delete_file(c: sqlite3.Connection, base: Path, person: str, file_id: int) -> None:
     path, _ = file_path(c, base, person, file_id)
     c.execute("DELETE FROM health_files WHERE id = ?", (file_id,))

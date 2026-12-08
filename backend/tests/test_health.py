@@ -638,6 +638,58 @@ def test_mcp_update_replaces_adds_and_never_deletes(client):
     assert failed
 
 
+def test_mcp_renames_and_deletes_a_file(client):
+    call = _mcp(client, ["health", "health_write"])
+    first, _ = call("add_health_entries", person_id="anna", entries=[VISIT])
+    call("add_health_entries", person_id="anna", entries=[VISIT], confirm=first["confirm"])
+    eid = _rows(client, "SELECT id FROM health_entries")[0]["id"]
+    for name in ("scan.pdf", "wrong.pdf"):
+        url = f"/api/health/entries/{eid}/files?person=anna&name={name}"
+        assert client.post(url, content=b"%PDF-1.4 x").status_code == 201
+    ids = {r["name"]: r["id"] for r in _rows(client, "SELECT id, name FROM health_files")}
+    args = {"person_id": "anna", "entry_id": eid,
+            "rename_files": [{"file_id": ids["scan.pdf"], "name": "../Knee report"}],
+            "remove_files": [ids["wrong.pdf"]]}  # fmt: skip
+    preview, failed = call("update_health_entry", **args)
+    assert not failed and preview["stored"] is False
+    assert preview["changes"] == [
+        "file deleted for good: wrong.pdf (10 bytes)",
+        "file renamed: scan.pdf → Knee report.pdf",
+    ]
+    assert len(_rows(client, "SELECT id FROM health_files")) == 2
+    done, failed = call("update_health_entry", **args, confirm=preview["confirm"])
+    assert not failed and done["stored"] is True
+    assert _rows(client, "SELECT name FROM health_files") == [{"name": "Knee report.pdf"}]
+    assert client.get(f"/api/health/files/{ids['wrong.pdf']}?person=anna").status_code == 404
+    assert client.get(f"/api/health/files/{ids['scan.pdf']}?person=anna").status_code == 200
+    # a file that is not the entry's, a file named twice and an empty name are refused
+    for bad in (
+        {"remove_files": [ids["wrong.pdf"]]},
+        {"rename_files": [{"file_id": ids["scan.pdf"], "name": " "}]},
+        {"remove_files": [ids["scan.pdf"]],
+         "rename_files": [{"file_id": ids["scan.pdf"], "name": "a"}]},
+    ):  # fmt: skip
+        _, failed = call("update_health_entry", person_id="anna", entry_id=eid, **bad)
+        assert failed, bad
+
+
+def test_renaming_a_file_can_correct_its_extension(client, tmp_path):
+    assert health.file_name("scan.jpg", "scan.pdf") == "scan.pdf"
+    assert health.file_name("scan.pdf", "Knee 2024.05") == "Knee 2024.05.pdf"
+    assert health.file_name("slices", "slices.zip") == "slices.zip"
+    eid = client.post("/api/health/entries?person=anna", json=VISIT).json()["id"]
+    url = f"/api/health/entries/{eid}/files?person=anna&name="
+    zipped = client.post(url + "slices", content=b"PK\x03\x04 x").json()["id"]
+    pdf = client.post(url + "report.jpg", content=b"%PDF-1.4 x").json()["id"]
+    with closing(db.connect(client.path, apply_migrations=False)) as c:
+        base = client.path.parent
+        health.rename_file(c, base, "anna", zipped, "slices.ZIP")
+        health.rename_file(c, base, "anna", pdf, "report.pdf")
+        for file_id, name, ext in ((zipped, "slices.ZIP", "zip"), (pdf, "report.pdf", "pdf")):
+            path, row = health.file_path(c, base, "anna", file_id)
+            assert (row["name"], row["ext"], path.name) == (name, ext, f"{file_id}.{ext}")
+
+
 def test_mcp_update_result_value_shows_was_and_will_be(client):
     call = _mcp(client, ["health_write"])
     first, _ = call("add_health_entries", person_id="anna", entries=[lipid()])

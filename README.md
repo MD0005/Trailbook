@@ -116,7 +116,7 @@ export, FIT/GPX/TCX files) are there to bring in older history or a second devic
 - A dental chart of the teeth, built from the records of each visit.
 - Add entries by hand, paste JSON (the app writes the prompt for your assistant) or let an
   [AI assistant](#ai-assistant-mcp) add them: it shows you what it will store and waits for
-  your OK. It never deletes an entry or a file; it can only remove a wrong result or tooth record, shown in the same preview.
+  your OK. It never deletes an entry; it can remove a wrong result or tooth record, and rename or delete an attached file, all shown in the same preview.
 
 **Wellbeing**
 - **Movement**: steps, floors and intensity minutes against your goals, with the best and

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.10
+
+### Added
+- MCP: an assistant can rename a file attached to a Health entry, or delete it, after showing you
+  the change and getting your OK.
+
 ## 0.2.9
 
 ### Added

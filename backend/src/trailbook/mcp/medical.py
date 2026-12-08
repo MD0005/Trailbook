@@ -2,8 +2,8 @@
 
 Writing never happens at the first call: it returns a readable preview and a short-lived token
 bound to the exact request; the assistant shows the preview to the person, and only after their
-OK repeats the call with the token. Entries and files are never deleted; an update replaces
-values, adds what is missing and can remove a wrong result or dental record.
+OK repeats the call with the token. Entries are never deleted; an update replaces values, adds
+what is missing, can remove a wrong result or dental record, and can rename or delete a file.
 Files for an entry come through a signed upload link (web.py)."""
 
 from __future__ import annotations
@@ -724,6 +724,42 @@ def _diff(c, old: dict, new: dict, pinned: str | None = None) -> tuple[list[str]
     return lines, data
 
 
+def _file_changes(files: list[dict], rename: list, remove: list) -> tuple[list, list, list, list]:
+    """(readable lines, changes as data, [(file id, new name)], [file ids to delete]); anything
+    that cannot be done is refused here, at the preview."""
+    have = {f["id"]: f for f in files}
+    lines, data, renames, removes = [], [], [], []
+
+    def found(file_id, where: str) -> dict:
+        if file_id not in have:
+            raise ToolError(f"{where}: the entry has no file {file_id} (see files[].file_id)")
+        return have[file_id]
+
+    for item in remove:
+        f = found(item, "remove_files")
+        if item in removes:
+            continue
+        removes.append(item)
+        lines.append(f"file deleted for good: {f['name']} ({f['size']} bytes)")
+        data.append({"field": "file deleted", "was": f["name"]})
+    for item in rename:
+        if not isinstance(item, dict) or not str(item.get("name") or "").strip():
+            raise ToolError("rename_files: objects with a file_id and a name expected")
+        f = found(item.get("file_id"), "rename_files")
+        if f["id"] in removes or f["id"] in dict(renames):
+            raise ToolError(f"rename_files: file {f['id']} is named twice in this call")
+        try:
+            name = health.file_name(f["name"], item["name"])
+        except health.HealthError as exc:
+            raise _problem(exc) from exc
+        if name == f["name"]:
+            continue
+        renames.append((f["id"], name))
+        lines.append(f"file renamed: {f['name']} → {name}")
+        data.append({"field": "file renamed", "was": f["name"], "will_be": name})
+    return lines, data, renames, removes
+
+
 @tool(
     "update_health_entry",
     "Change an entry of the medical log, in two steps. First call WITHOUT confirm: nothing is "
@@ -732,8 +768,12 @@ def _diff(c, old: dict, new: dict, pinned: str | None = None) -> tuple[list[str]
     "confirm = the token. A given value replaces the stored one; a field you leave out or send "
     "empty stays as it is; results and dental records are matched (by parameter, by tooth and "
     "code) and the new ones are added. A wrong result or dental record (a wrong tooth) is removed "
-    "with remove_results / remove_dental, then add the right one in the same call. An entry or "
-    "a file is never deleted. To empty a field, or to unpin the entry from its illness, visit or "
+    "with remove_results / remove_dental, then add the right one in the same call. An attached "
+    "file is renamed with rename_files (an extension in the new name replaces the old one, "
+    "without one the old stays) or deleted with remove_files: "
+    "deleting is for good, so only when the person asks for that very file, and say so with the "
+    "preview. An entry is never deleted. To empty a field, or to unpin the entry from its "
+    "illness, visit or "
     "procedure, "
     "name it in `clear` (an empty value in `changes` does not). To move an entry to another "
     "illness just give the new `episode`. `notes` replaces the notes, `append_notes` adds to "
@@ -753,6 +793,10 @@ def _diff(c, old: dict, new: dict, pinned: str | None = None) -> tuple[list[str]
         ),
         "remove_dental": listing(
             {"type": "object"}, "Wrong dental records to remove: [{tooth, code?}]."
+        ),
+        "rename_files": listing({"type": "object"}, "Attached files to rename: [{file_id, name}]."),
+        "remove_files": listing(
+            integer(), "file_id of attached files to delete for good (get_health_entries)."
         ),
         "confirm": text("The token of the preview the person approved."),
     },
@@ -788,12 +832,16 @@ def update_health_entry(ctx: Ctx, args: dict) -> dict:
         health.find_episode(ctx.conn, pid, new, {}, eid)
     except health.HealthError as exc:
         raise _problem(exc) from exc
-    lines, data = _diff(ctx.conn, old, new, found[0].get("episode_title"))
+    fields, data = _diff(ctx.conn, old, new, found[0].get("episode_title"))
+    rename, remove = args.get("rename_files") or [], args.get("remove_files") or []
+    file_lines, file_data, renames, removes = _file_changes(found[0]["files"], rename, remove)
+    lines, data = fields + file_lines, data + file_data
     title = f"{found[0]['type']} {found[0]['date']}: {found[0]['title']}"
     # bound to the stored version: once applied (or edited meanwhile) the token is dead
     payload = (
         eid, changes, args.get("append_notes") or "", drop_results, drop_dental, clear,
-        found[0]["updated_at"],
+        found[0]["updated_at"], rename, remove,
+        [(f["id"], f["name"]) for f in found[0]["files"]],
     )  # fmt: skip
     if not args.get("confirm"):
         out: dict = {
@@ -811,7 +859,12 @@ def update_health_entry(ctx: Ctx, args: dict) -> dict:
         return {"stored": False, "person_id": pid, "entry": title, "changes": None}
     with closing(_writer(ctx)) as w:
         try:
-            health.update(w, pid, eid, new)
+            if fields:
+                health.update(w, pid, eid, new)
+            for file_id, name in renames:
+                health.rename_file(w, ctx.data_dir, pid, file_id, name)
+            for file_id in removes:
+                health.delete_file(w, ctx.data_dir, pid, file_id)
         except health.HealthError as exc:
             raise _problem(exc) from exc
     return {

@@ -1182,8 +1182,8 @@ planned estimates); these are worked out only here. Nothing is saved.
   returns a preview with a token, the assistant shows it to you in the chat, and only after
   your OK repeats the call with the token (valid 15 minutes, for exactly that request). An
   update replaces the values it names and adds missing results and dental records; it never
-  deletes an entry or a file; it can remove a wrong result or tooth record, which the preview
-  shows too. What it stores is not marked for review; only a result of an unknown parameter waits
+  deletes an entry. It can remove a wrong result or tooth record, rename an attached file or
+  delete it for good, all shown in the preview first. What it stores is not marked for review; only a result of an unknown parameter waits
   in To review. After storing, each entry has a link (about 30 minutes) where you drop the
   original file.
 - **Travel:** per day the kilometres, minutes and number of trips of each way, towns of the
