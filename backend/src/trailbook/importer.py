@@ -13,8 +13,20 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
-from . import IMPORTER_VERSION, db, explorer, fitfile, geo, sports, strava, streams, trackfile
+from . import (
+    IMPORTER_VERSION,
+    analysis,
+    db,
+    explorer,
+    fitfile,
+    geo,
+    sports,
+    strava,
+    streams,
+    trackfile,
+)
 
 log = logging.getLogger("trailbook.import")
 
@@ -876,6 +888,8 @@ def _import_file(
 
     if csv_row is not None:
         strava.apply(parsed, csv_row, from_file_only=False)
+    if parsed.bad_offset and parsed.utc_offset_s is None:
+        parsed.utc_offset_s = estimate_utc_offset(conn, person_id, parsed)
     conn.execute("BEGIN")
     try:
         activity_id = _store_activity(
@@ -1060,29 +1074,58 @@ def _iso(t: datetime) -> str:
 def estimate_utc_offset(
     conn: sqlite3.Connection, person_id: str, p: fitfile.ParsedActivity
 ) -> int | None:
-    """GPX/TCX files and Strava's CSV carry no time zone. Taken from the person's activity
-    nearest in time that has one, when it is within 120 days and in the same summer-time
-    season; otherwise from the longitude (+ EU summer time in Europe); then from the nearest
-    activity shifted by the summer-time hour; nothing known → UTC."""
+    """GPX/TCX files and Strava's CSV carry no time zone, and some FIT files a wrong one. Taken
+    from the person's activity nearest in time that has one, when it is within 120 days and in
+    the same summer-time season; otherwise from the longitude (+ EU summer time in Europe);
+    then from the nearest activity shifted by the summer-time hour; nothing known → UTC. The
+    longitude of an indoor activity is not used (a virtual route is not where the person
+    was)."""
     start = p.start_time.astimezone(UTC)
     near = conn.execute(
         """SELECT utc_offset_s, start_time_utc FROM activities
-           WHERE person_id = ? AND utc_offset_s IS NOT NULL
+           WHERE person_id = ? AND utc_offset_s BETWEEN ? AND ?
            ORDER BY ABS(julianday(start_time_utc) - julianday(?)) LIMIT 1""",
-        (person_id, _iso(start)),
+        (person_id, *fitfile.UTC_OFFSET_RANGE_S, _iso(start)),
     ).fetchone()
     other = None
     if near is not None:
         other = datetime.fromisoformat(near["start_time_utc"].replace("Z", "+00:00"))
         if abs((other - start).days) <= 120 and eu_summer(other) == eu_summer(start):
             return near["utc_offset_s"]
-    lon = p.summary.get("start_lon")
+    lon = None if p.indoor else p.summary.get("start_lon")
     if lon is not None:
         europe = -25 <= lon <= 45
         return round(lon / 15) * 3600 + (3600 * eu_summer(start) if europe else 0)
     if other is not None:
         return near["utc_offset_s"] + 3600 * (eu_summer(start) - eu_summer(other))
     return None
+
+
+def fix_utc_offsets(conn: sqlite3.Connection) -> int:
+    """Replace stored offsets that are no time zone (files with a wrong local time showed up on
+    31/12/1989) with an estimate. Such activities are analysed again by the next import run;
+    until then their values stay. Returns the count."""
+    rows = conn.execute(
+        """SELECT id, person_id, start_time_utc, indoor, start_lon FROM activities
+           WHERE utc_offset_s NOT BETWEEN ? AND ?""",
+        fitfile.UTC_OFFSET_RANGE_S,
+    ).fetchall()
+    # All estimated before the first update: only offsets from files are used as a source.
+    found = []
+    for r in rows:
+        p = SimpleNamespace(
+            start_time=datetime.fromisoformat(r["start_time_utc"].replace("Z", "+00:00")),
+            indoor=r["indoor"],
+            summary={"start_lon": r["start_lon"]},
+        )
+        found.append((estimate_utc_offset(conn, r["person_id"], p), r["id"]))
+    conn.executemany(
+        f"""UPDATE activities SET utc_offset_s = ?,
+                   analysis_version = MIN(analysis_version, {analysis.ANALYSIS_VERSION - 1})
+            WHERE id = ?""",
+        found,
+    )
+    return len(found)
 
 
 def eu_summer(t: datetime) -> int:

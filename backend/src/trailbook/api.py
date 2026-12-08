@@ -476,6 +476,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
     db_path = str(db_path)
     with closing(db.connect(db_path)) as c0:  # apply migrations once
         health.seed(c0)
+        importer.fix_utc_offsets(c0)
     try:
         backup.recover(db_path)  # a restore interrupted by a power cut is undone
     except Exception:  # noqa: BLE001 - the server starts anyway; tried again next time

@@ -957,15 +957,16 @@ A changed threshold recomputes all of the person's activities. The ⚠ on the Fi
 resting HR default or HR max from the recordings (not accepted with *Use estimate*), or a
 year using watch values more than 365 days away.
 
-## Imported files without a time zone (GPX, TCX, Strava)
+## Imported files without a time zone (GPX, TCX, Strava, some FIT)
 
 FIT files say how far local time is from UTC; GPX, TCX and Strava's `activities.csv` give UTC
-only. Trailbook picks the offset in this order:
+only. Some FIT files (e.g. from virtual training apps) give a local time that is no time zone
+(outside UTC−12…+14); it is ignored. In all these cases Trailbook picks the offset in this order:
 
 1. The person's activity nearest in time that has an offset, if it is at most 120 days away
    and in the same summer-time season (EU rule: last Sunday of March to last Sunday of
    October, 01:00 UTC).
-2. From the start position: `round(longitude / 15)` hours, plus one hour in the summer-time
+2. From the start position (not for indoor and virtual activities): `round(longitude / 15)` hours, plus one hour in the summer-time
    season when the longitude is between −25° and 45° (Europe).
 3. No position (manual Strava activity): the nearest activity's offset, shifted by one hour
    when the seasons differ.

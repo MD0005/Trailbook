@@ -269,7 +269,7 @@ gzipped (`.gz`); the content decides the parser (`trackfile.kind`), not the name
   spaces before `<?xml`: white space and a BOM are dropped before parsing. Garmin downloads and watched-folder
   copies are never touched. Exports in another language (same columns, headers
   translated) are read by column place; Polish month names and activity types are translated.
-- No time zone in GPX/TCX/CSV: estimated (see `MANUAL.md` › Imported files without a time zone).
+- No time zone in GPX/TCX/CSV, or one outside UTC−12…+14 in a FIT file: estimated (see `MANUAL.md` › Imported files without a time zone).
 - Duplicates: see 5.3.
 
 **One archive for every source** (unified on the Garmin API model): every file Trailbook

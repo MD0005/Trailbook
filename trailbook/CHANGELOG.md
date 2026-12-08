@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.11
+
+### Fixed
+- Activities dated 31/12/1989 (FIT files with a wrong time zone, e.g. from Zwift) get the right
+  date; ones already imported are corrected after the update.
+
 ## 0.2.10
 
 ### Added

@@ -14,6 +14,7 @@ from . import geo
 from .sports import ON_FOOT_GROUPS, classify
 
 FIT_EPOCH_S = 631065600  # 1989-12-31T00:00:00Z
+UTC_OFFSET_RANGE_S = (-12 * 3600, 14 * 3600)  # the time zones that exist
 FILE_TYPE_ACTIVITY = 4
 FILE_TYPE_NAMES = {
     1: "device",
@@ -242,6 +243,8 @@ class ParsedActivity:
     # A title the user gave the activity (GPX/TCX, Strava); FIT files have none.
     title: str | None = None
     description: str | None = None
+    # The file gave a local time that is no time zone: the offset is estimated on import.
+    bad_offset: bool = False
 
 
 def _first(d: dict, *keys):
@@ -463,10 +466,16 @@ def parse_activity(data: bytes) -> ParsedActivity:
         if x is not None
     )
 
+    offset = _utc_offset(messages)
+    bad_offset = offset is not None and not (
+        UTC_OFFSET_RANGE_S[0] <= offset <= UTC_OFFSET_RANGE_S[1]
+    )
+
     return ParsedActivity(
         fit_uid=fit_uid,
         start_time=start_time,
-        utc_offset_s=_utc_offset(messages),
+        utc_offset_s=None if bad_offset else offset,
+        bad_offset=bad_offset,
         sport=sport,
         sub_sport=sub_sport,
         category=category,
