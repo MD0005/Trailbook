@@ -1,9 +1,10 @@
-# Trailbook — extended sports and fitness statistics for Garmin
+# Trailbook — a personal training, travel and health log for Home Assistant
 
 **Your Garmin training log, at home.** Trailbook is a Home Assistant app (formerly add-on)
 built around Garmin Connect: connect your account once and every activity you have ever recorded — and
-every new one — lands in Home Assistant as maps, charts and statistics. Add your Google Maps
-Timeline and it shows your travels too. Everything runs on
+every new one — lands in Home Assistant as maps, charts and statistics, together with your
+sleep and recovery. Add your Google Maps Timeline and it shows your travels too, and keep a
+medical log of visits, tests and vaccinations next to it. Everything runs on
 your own Home Assistant box, even a small one like the Home Assistant Yellow, and your data
 stays there (unless you connect an [AI assistant](#ai-assistant-mcp)).
 
