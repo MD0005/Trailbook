@@ -163,6 +163,28 @@ def test_partly_stored_results_are_skipped(client):
     assert sorted(r["code"] for e in day for r in e["results"]) == ["crp", "tsh"]
 
 
+def test_another_value_the_same_day_is_kept_for_review(client):
+    """Two measurements of one parameter on one day (a glucose curve, two labs) are both kept."""
+    client.post(
+        "/api/health/entries?person=anna",
+        json=lipid(results=[{"code": "crp", "name": "CRP", "value": 1, "unit": "mg/L"}]),
+    )
+    doc = {"schema_version": 1, "entries": [lipid(results=[
+        {"code": "crp", "name": "CRP", "value": "1,0", "unit": "MG/L"},  # the same, written apart
+        {"code": "crp", "name": "CRP", "value": 7.5, "unit": "mg/L"},
+        {"code": "crp", "name": "CRP", "value": 1, "unit": "mg/dL"},
+    ])]}  # fmt: skip
+    [item] = client.post("/api/health/import/preview?person=anna", json=doc).json()["items"]
+    assert item["status"] == "review" and item["skip"] == [0]
+    assert sum("another value is stored for this day" in n for n in item["notes"]) == 2
+    client.post("/api/health/import?person=anna", json={"doc": doc})
+    day = client.get("/api/health/entries?person=anna&from=2026-03-14&to=2026-03-14").json()[
+        "entries"
+    ]
+    values = sorted((r["value_num"], r["unit"]) for e in day for r in e["results"])
+    assert values == [(1.0, "mg/L"), (1.0, "mg/dL"), (7.5, "mg/L")]
+
+
 def test_schema_version_is_required(client):
     r = client.post("/api/health/import/preview?person=anna", json={"entries": []})
     assert r.status_code == 400 and "schema_version" in r.json()["error"]
@@ -1101,6 +1123,15 @@ def test_mcp_gives_a_health_file(client):
     assert content[1]["type"] == "image" and content[1]["mimeType"] == "image/png"
     link = json.loads(content[0]["text"])["url"]
     assert client.get(link).content == png
+    # the file deleted and another one given its id: the old link does not open it
+    assert client.delete(f"/api/health/files/{fid}?person=anna").status_code < 300
+    other = png + b"other"
+    client.post(f"/api/health/entries/{eid}/files?person=anna&name=new.png", content=other)
+    assert _rows(client, "SELECT id FROM health_files")[0]["id"] == fid
+    assert client.get(link).status_code == 404
+    content = client.post("/mcp", json=body, headers=headers).json()["result"]["content"]
+    link = json.loads(content[0]["text"])["url"]
+    assert client.get(link).content == other
     client.put("/api/mcp", json={"persons": {}})  # access is checked again when it is opened
     assert client.get(link).status_code == 404
 

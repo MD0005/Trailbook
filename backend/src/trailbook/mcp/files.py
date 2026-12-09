@@ -386,6 +386,11 @@ def _file_identity(row) -> str:
     return _identity(row["sha256"] or row["rel_path"], row["zip_member"], row["size"])
 
 
+def health_file_identity(row) -> str:
+    # ids of deleted files are given again: the entry, the time it came and its size tell apart
+    return _identity(row["entry_id"], row["created_at"], row["size"], row["ext"])
+
+
 def fetch(ctx: Ctx, what: dict) -> tuple[bytes, str]:
     """The download a link stands for: (content, file name). Access is checked again, and the
     record must still be the one the link was made for (SQLite may give an id again)."""
@@ -398,6 +403,8 @@ def fetch(ctx: Ctx, what: dict) -> tuple[bytes, str]:
             path, row = health.file_path(ctx.conn, ctx.data_dir, pid, what["health_file"])
         except health.HealthError as exc:
             raise stale from exc
+        if health_file_identity(row) != what.get("of"):
+            raise stale
         with _one_at_a_time():
             return path.read_bytes(), row["name"]
     if what.get("activity_id") is not None:

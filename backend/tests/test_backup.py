@@ -305,6 +305,7 @@ def _live_install(tmp_path):
     with closing(db.connect(path)) as c:
         db.set_setting(c, "marker", "live")
     _write(path.parent / "uploads" / "alice" / "up.fit", b"live file")
+    _write(path.parent / "health-files" / "alice" / "1" / "1.pdf", b"live doc")
     return path
 
 
@@ -318,7 +319,8 @@ def _untouched(path):
     with closing(db.connect(path)) as c:
         assert db.get_setting(c, "marker") == "live"
     assert _tree(path.parent / "uploads") == {"alice/up.fit": b"live file"}
-    for name in (backup.STAGING, backup.PREVIOUS, backup.JOURNAL):
+    assert _tree(path.parent / "health-files") == {"alice/1/1.pdf": b"live doc"}
+    for name in (backup.STAGING, backup.PREVIOUS, backup.PREVIOUS_DIRS, backup.JOURNAL):
         assert not (path.parent / name).exists()
 
 
@@ -437,3 +439,38 @@ def test_waiting_rides_and_device_photos_move_along(source, tmp_path, include_fi
     with closing(db.connect(new)) as c:
         assert c.execute("SELECT path FROM icu_files").fetchone()[0] == str(restored)
         assert db.get_setting(c, "travel_pending:alice") == ("1" if include_files else None)
+
+
+def _health_entry(c, person="alice"):
+    c.execute("INSERT OR IGNORE INTO persons (id, label) VALUES (?, ?)", (person, person))
+    c.execute(
+        "INSERT INTO health_entries (person_id, type, date, title, created_at, updated_at)"
+        " VALUES (?, 'visit', '2026-01-02', 'Check-up', 'x', 'x')",
+        (person,),
+    )
+
+
+def test_an_install_with_health_entries_only_is_not_empty(source, tmp_path):
+    archive = backup.export(source[0], tmp_path / "out").path
+    path = tmp_path / "h" / "trailbook.db"
+    with closing(db.connect(path)) as c:
+        assert backup.is_empty_install(path)
+        _health_entry(c)
+    assert not backup.is_empty_install(path)
+    with pytest.raises(backup.BackupError, match="already has data"):
+        backup.restore(path, archive)
+
+
+def test_health_files_of_the_old_install_do_not_outlive_a_restore(source, tmp_path):
+    path, _ = source
+    _write(path.parent / "health-files" / "alice" / "2" / "3.pdf", b"exported doc")
+    archive = backup.export(path, tmp_path / "out").path
+    live = _live_install(tmp_path)  # holds health-files/alice/1/1.pdf
+    backup.restore(live, archive, replace=True)
+    assert _tree(live.parent / "health-files") == {"alice/2/3.pdf": b"exported doc"}
+    assert not (live.parent / backup.PREVIOUS_DIRS).exists()
+    # an archive without any: the folder goes
+    shutil.rmtree(path.parent / "health-files")
+    bare = backup.export(path, tmp_path / "out2").path
+    backup.restore(live, bare, replace=True)
+    assert not (live.parent / "health-files").exists()

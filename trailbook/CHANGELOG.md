@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.12
+
+### Fixed
+- Restoring an export asks before replacing an install that has only Health entries (or trips,
+  or planned workouts), not just activities.
+- Restoring an export no longer leaves Health documents of the old install behind, where a
+  restored entry could show a document that is not its own.
+- A test result with another value on the same day (e.g. a glucose curve) is no longer skipped
+  as a duplicate when importing; the entry is marked for review.
+- An old MCP download link of a deleted Health file no longer opens another file.
+
 ## 0.2.11
 
 ### Fixed

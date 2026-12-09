@@ -27,6 +27,7 @@ from .common import (
     text,
     tool,
 )
+from .files import health_file_identity
 
 SOURCE = "mcp"
 CONFIRM_TTL_S = 15 * 60
@@ -192,7 +193,8 @@ def get_health_file(ctx: Ctx, args: dict) -> dict:
     except health.HealthError as exc:
         raise _problem(exc) from exc
     size = path.stat().st_size
-    link = access.ticket(ctx.secret, {"health_file": row["id"], "owner": pid})
+    what = {"health_file": row["id"], "owner": pid, "of": health_file_identity(row)}
+    link = access.ticket(ctx.secret, what)
     out = {
         "file_id": row["id"], "entry_id": row["entry_id"], "name": row["name"],
         "mime": row["mime"], "bytes": size, "url": f"{ctx.base_url}/mcp/file/{link}",

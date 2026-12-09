@@ -1919,7 +1919,9 @@ health_files(id PK, entry_id, name /* original file name */, ext, size, mime, cr
 ```
 Indexes: `health_entries(person_id, date)`, `health_results(code)`,
 `health_entries(person_id, type, date)`. Duplicates (JSON import, MCP): same
-**person + date + code** (tests, per result), person + date + type + title (other types).
+**person + date + code + value + unit** (tests, per result; value and unit ignoring case,
+`1,0` = `1`), person + date + type + title (other types). A result whose parameter has another
+value stored that day (a second measurement, a correction) is stored, the entry marked `review`.
 
 ### API (`/api/health/…`, `person` as everywhere)
 | Method | Path | Purpose |
@@ -2284,7 +2286,13 @@ a single, documented operation.
   the live database holds the restore's id (setting `restore_id`); a failure before that puts
   the files back, an interruption (power cut, killed) at the server's next start. A lock
   (`.restore.lock`) allows one restore at a time.
+- **Folders tied to database rows** (`health-files/`, `icu-files/`; `backup.REPLACED_DIRS`) are
+  swapped whole, before the database: the old folder waits in `.restore-previous-dirs/` (in the
+  journal too) and the archive's folder, or none, takes its place, so no file of the old install
+  is left at a path a restored row points to. `device-images/` is merged as before.
 - Restoring onto a non-empty install requires explicit confirmation and replaces the database.
+  Non-empty: any activity, file, Health entry, travel segment or planned workout
+  (`backup.DATA_TABLES`).
 - SQLite files and FIT files are architecture-independent, so `amd64` ↔ `aarch64` moves are fine.
 
 ### Relation to HA backups

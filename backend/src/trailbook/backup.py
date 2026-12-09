@@ -57,6 +57,9 @@ TRANSIENT_SETTINGS = (
 KEY_TABLES = ("garmin_accounts", "icu_accounts")  # every table with a person's API key
 # Other folders next to the database with files of the person's own; always exported.
 EXTRA_DIRS = ("icu-files", "device-images", "health-files")
+# Of these, the folders whose files belong to rows of the database: a restore swaps them whole,
+# so nothing of the old install is left at a path a restored row points to.
+REPLACED_DIRS = ("icu-files", "health-files")
 
 ProgressFn = Callable[..., None]
 
@@ -361,11 +364,17 @@ def _extract(zf: zipfile.ZipFile, arcname: str, entry: dict, target: Path) -> No
         part.unlink(missing_ok=True)
 
 
+# A restore replaces the whole database: any of these holding a row counts as data to keep.
+DATA_TABLES = ("activities", "files", "health_entries", "travel_segments", "planned_workouts")
+
+
 def is_empty_install(db_path: str | Path) -> bool:
     with closing(db.connect(db_path, apply_migrations=False)) as c:
-        return not (
-            c.execute("SELECT 1 FROM activities LIMIT 1").fetchone()
-            or c.execute("SELECT 1 FROM files LIMIT 1").fetchone()
+        present = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        return not any(
+            c.execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone()  # noqa: S608 - fixed names
+            for t in DATA_TABLES
+            if t in present
         )
 
 
@@ -374,6 +383,7 @@ def is_empty_install(db_path: str | Path) -> bool:
 # until the live database holds the restore's id, the files are put back.
 STAGING = ".restore-staging"
 PREVIOUS = ".restore-previous"
+PREVIOUS_DIRS = ".restore-previous-dirs"  # the REPLACED_DIRS of the old install, whole
 JOURNAL = ".restore-journal.json"
 RESTORE_ID = "restore_id"  # setting of a restored database
 
@@ -409,17 +419,24 @@ def _settle(db_path: str | Path) -> bool:
                     (up_dir / rel).unlink(missing_ok=True)
                 elif (base / PREVIOUS / rel).is_file():  # else not moved yet, or back already
                     os.replace(base / PREVIOUS / rel, up_dir / rel)
+            for name, existed in plan.get("dirs", []):
+                kept = base / PREVIOUS_DIRS / name
+                if kept.is_dir():  # the old folder was moved aside: it comes back
+                    shutil.rmtree(base / name, ignore_errors=True)
+                    os.replace(kept, base / name)
+                elif not existed:  # there was none: whatever is there came with the restore
+                    shutil.rmtree(base / name, ignore_errors=True)
             undone = True
         journal.unlink()
-    shutil.rmtree(base / STAGING, ignore_errors=True)
-    shutil.rmtree(base / PREVIOUS, ignore_errors=True)
+    for name in (STAGING, PREVIOUS, PREVIOUS_DIRS):
+        shutil.rmtree(base / name, ignore_errors=True)
     return undone
 
 
 def recover(db_path: str | Path) -> None:
     """At the server's start: undo a restore that was interrupted (power cut, killed)."""
     base = data_dir(db_path)
-    if not any((base / name).exists() for name in (JOURNAL, STAGING, PREVIOUS)):
+    if not any((base / name).exists() for name in (JOURNAL, STAGING, PREVIOUS, PREVIOUS_DIRS)):
         return
     try:
         with _restore_lock(db_path):
@@ -563,7 +580,11 @@ def _restore(
         result.activities = _prepare_database(database, folder_files, restore_id, base)
 
     # 3. Into place. The journal comes first, so an interruption at any point can be undone.
-    plan = {"id": restore_id, "files": [[rel, (up_dir / rel).is_file()] for rel in new]}
+    plan = {
+        "id": restore_id,
+        "files": [[rel, (up_dir / rel).is_file()] for rel in new],
+        "dirs": [[name, (base / name).is_dir()] for name in REPLACED_DIRS],
+    }
     journal = base / JOURNAL
     part = journal.with_name(journal.name + ".part")
     part.write_text(json.dumps(plan), encoding="utf-8")
@@ -578,12 +599,20 @@ def _restore(
             kept.parent.mkdir(parents=True, exist_ok=True)
             os.replace(target, kept)
         os.replace(staging / "uploads" / rel, target)
+    for name, existed in plan["dirs"]:  # swapped whole: the archive's folder, or none
+        if existed:
+            (base / PREVIOUS_DIRS).mkdir(exist_ok=True)
+            os.replace(base / name, base / PREVIOUS_DIRS / name)
+        if (staging / "extra" / name).is_dir():
+            os.replace(staging / "extra" / name, base / name)
     # The database last, in one transaction (the backup API is safe with WAL and with other
     # short-lived connections): from here on the restore counts.
     with closing(sqlite3.connect(database)) as src:
         with closing(db.connect(db_path, apply_migrations=False)) as dst:
             src.backup(dst)
     for rel in extras:  # only now: nothing of the old data depends on them
+        if rel.split("/", 1)[0] in REPLACED_DIRS:
+            continue  # in place already
         (base / rel).parent.mkdir(parents=True, exist_ok=True)
         os.replace(staging / "extra" / rel, base / rel)
     # cached pictures are keyed by activity number: those of the replaced data go

@@ -1225,31 +1225,37 @@ def _checked_parent(c: sqlite3.Connection, e: dict, parent, entry_id: int | None
 
 
 def duplicate_of(c: sqlite3.Connection, person: str, e: dict) -> dict:
-    """What of the entry is stored already (person + date + code; other types: date + type +
-    title). `entry_id` set = the whole entry; `results` = indexes of results already there."""
+    """What of the entry is stored already (person + date + code + the same value and unit;
+    other types: date + type + title). `entry_id` set = the whole entry; `results` = indexes of
+    results already there; `differs` = indexes of results whose parameter has another value
+    stored that day (a second measurement, or a correction: stored, but for review)."""
     if e["type"] != "test" or not (e["results"] or e["exam"]):
         r = c.execute(
             "SELECT id FROM health_entries WHERE person_id = ? AND type = ? AND date = ?"
             " AND title = ?",
             (person, e["type"], e["date"], e["title"]),
         ).fetchone()
-        return {"entry_id": r["id"] if r else None, "results": []}
+        return {"entry_id": r["id"] if r else None, "results": [], "differs": []}
     seen: list[int] = []
+    differs: list[int] = []
     for i, res in enumerate(e["results"]):
         code = (
             res["code"]
             if res["code"] and param(c, res["code"])
             else alias_code(c, res["name"]) or alias_code(c, res.get("printed"))
         )
-        if (
-            code
-            and c.execute(
-                "SELECT 1 FROM health_results r JOIN health_entries x ON x.id = r.entry_id"
-                " WHERE x.person_id = ? AND x.date = ? AND r.code = ?",
-                (person, e["date"], code),
-            ).fetchone()
-        ):
+        if not code:
+            continue
+        stored = c.execute(
+            "SELECT r.value_num, r.value_text, r.unit FROM health_results r"
+            " JOIN health_entries x ON x.id = r.entry_id"
+            " WHERE x.person_id = ? AND x.date = ? AND r.code = ?",
+            (person, e["date"], code),
+        ).fetchall()
+        if any(_same_value(res, s) for s in stored):
             seen.append(i)
+        elif stored:
+            differs.append(i)
     if e["exam"]:
         x = e["exam"]
         r = c.execute(
@@ -1267,7 +1273,19 @@ def duplicate_of(c: sqlite3.Connection, person: str, e: dict) -> dict:
             " AND x.type = 'test' LIMIT 1",
             (person, e["date"]),
         ).fetchone()
-    return {"entry_id": first["id"] if first else None, "results": seen}
+    return {"entry_id": first["id"] if first else None, "results": seen, "differs": differs}
+
+
+def _same_value(res: dict, stored) -> bool:
+    """A result as imported against a stored one: the same value in the same unit."""
+    unit = (res["unit"] or "").strip().casefold()
+    if unit != (stored["unit"] or "").strip().casefold():
+        return False
+    num = _number(res["value"])
+    if num is not None and stored["value_num"] is not None:
+        return abs(num - stored["value_num"]) < 1e-9
+    text = str(res["value"]).strip().casefold()
+    return text == (stored["value_text"] or "").strip().casefold()
 
 
 def preview(c: sqlite3.Connection, person: str, doc: object) -> dict:
@@ -1302,6 +1320,11 @@ def preview(c: sqlite3.Connection, person: str, doc: object) -> dict:
                 for j, res in enumerate(e["results"]):
                     if j in dup["results"]:
                         continue
+                    if j in dup["differs"]:
+                        item["status"] = "review"
+                        item["notes"].append(
+                            f"{res['name'] or res['code']}: another value is stored for this day"
+                        )
                     r = resolve_result(c, res, e)
                     if r["state"] != "known":
                         item["status"] = "review"
