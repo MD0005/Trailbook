@@ -110,13 +110,26 @@ export, FIT/GPX/TCX files) are there to bring in older history or a second devic
 > range printed on the document. For your health ask a doctor, not an AI. You use it at your own
 > risk; the software comes without any warranty (see [LICENSE](LICENSE)).
 
-- A medical log of visits, procedures, tests, vaccinations and illnesses; attach the original PDF or photo.
-- Lab results are matched to parameters with their own units; charts show a result over time
-  against its reference range, and repeated tests get a tile of their own.
-- A dental chart of the teeth, built from the records of each visit.
+- A medical log of visits, procedures, tests, vaccinations and illnesses; attach the original
+  PDF or photo.
+- **Overview**: a timeline of everything on one screen, visits by specialty, illnesses and
+  doctor visits per year, and entries per month.
+- **List**: filter by time and type or search (e.g. a drug name); related entries (the visits
+  and imaging of one illness) can be grouped under it.
+- Lab results are matched to parameters with their own units; each result shows its value
+  against the reference range printed on the document and a link to look the parameter up;
+  charts show it over time, and repeated tests get a tile of their own.
+- A dental chart of the teeth, built from the records of each visit, and eye exams with
+  prescription, axis, acuity and eye pressure.
 - Add entries by hand, paste JSON (the app writes the prompt for your assistant) or let an
   [AI assistant](#ai-assistant-mcp) add them: it shows you what it will store and waits for
   your OK. It never deletes an entry; it can remove a wrong result or tooth record, and rename or delete an attached file, all shown in the same preview.
+
+<table><tr><td align="center" valign="top"><a href="docs/screenshots/health-overview.png"><img src="docs/screenshots/health-overview.png" alt="Health › Overview" width="640"></a><br><sub><em>Health › Overview</em></sub></td></tr></table>
+
+<table><tr><td align="center" valign="top"><a href="docs/screenshots/health-list.png"><img src="docs/screenshots/health-list.png" alt="Health › List with related entries grouped" width="520"></a><br><sub><em>Health › List with related entries grouped</em></sub></td><td align="center" valign="top"><a href="docs/screenshots/health-result.png"><img src="docs/screenshots/health-result.png" alt="Health › a blood test" width="430"></a><br><sub><em>Health › a blood test</em></sub></td></tr></table>
+
+<table><tr><td align="center" valign="top"><a href="docs/screenshots/health-teeth-eyes.png"><img src="docs/screenshots/health-teeth-eyes.png" alt="Health › Teeth, Eyes and a test over time" width="640"></a><br><sub><em>Health › Teeth, Eyes and a test over time</em></sub></td></tr></table>
 
 **Wellbeing**
 - **Movement**: steps, floors and intensity minutes against your goals, with the best and
