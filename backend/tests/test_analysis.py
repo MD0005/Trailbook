@@ -277,17 +277,28 @@ def test_training_api(tdb):
         assert days["2026-01-04" if "2026-01-04" in days else "2026-01-05"]["vo2_ride"] is None
         assert days["2026-01-20"]["vo2_run"] == 55.4 and days["2026-01-20"]["vo2_ride"] is None
         assert days["2026-02-01"]["vo2_ride"] == 58.0
-        assert days["2026-01-05"]["drift"] is None  # no durability yet
-    # Durability: the drift of each Easy / Long session in %, the median only from the 5th
+        assert days["2026-01-05"]["drift_run"] is None  # no durability yet
+    # Durability: the drift of each Easy / Long session in %, runs and rides apart, the median
+    # only from the 5th
     c.execute("UPDATE activities SET workout = 'easy', durability_drift = 0.042")
     c.execute("UPDATE activities SET workout = 'intervals' WHERE category = 'ride'")
     c.commit()
     with TestClient(api.create_app(path)) as client:
         days = {d["date"]: d for d in client.get("/api/fitness?person=anna").json()["series"]}
         run = days["2026-01-05"]
-        assert run["drift"] == 4.2 and run["drift_median"] is None and run["drift_id"]
-        assert days["2026-02-01"]["drift"] is None  # intervals: not a steady session
-        assert days["2026-01-07"]["drift"] is None  # no session that day
+        assert run["drift_run"] == 4.2 and run["drift_run_median"] is None and run["drift_run_id"]
+        assert run["drift_ride"] is None  # a run, not a ride
+        assert run["drift_run_temp"] is None and run["drift_run_hrv"] is None  # no weather, no HRV
+        assert days["2026-02-01"]["drift_ride"] is None  # intervals: not a steady session
+        assert days["2026-01-07"]["drift_run"] is None  # no session that day
+    c.execute("UPDATE activities SET workout = 'easy' WHERE category = 'ride'")
+    c.execute("""UPDATE activities SET weather = '{"version": 1, "temp": 24.46, "points": 1}'""")
+    c.commit()
+    with TestClient(api.create_app(path)) as client:
+        days = {d["date"]: d for d in client.get("/api/fitness?person=anna").json()["series"]}
+        assert days["2026-02-01"]["drift_ride"] == 4.2 and days["2026-02-01"]["drift_run"] is None
+        assert days["2026-01-05"]["drift_run_temp"] == 24.5  # the air of its weather, in °C
+        assert days["2026-01-05"]["drift_run_indoor"] is False
 
         cal = client.get("/api/calendar?from=2026-01-01&to=2026-01-31&person=anna").json()
         assert [a["day"] for a in cal["activities"]] == ["2026-01-05", "2026-01-06"]

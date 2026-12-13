@@ -65,6 +65,22 @@ first and check it against real results (races, tests), not only Garmin's estima
       with the usual of similar sessions (MANUAL › Heart rate recovery).
 - [x] **Heart rate recovery on Fitness**: runs and rides as two series (as VO2 max).
 
+## Analysis models (rule-based texts, as under the Fitness charts)
+
+Each one: the rules and sources in `MANUAL.md` › Chart summaries, shown before it is built.
+
+- [ ] **Activity assessment**: one text on the activity page from all its data (load, zones,
+      drift, heart rate recovery, weather, the usual of similar sessions) together with the
+      sleep before it and the sleep after it (and the HRV of both mornings).
+- [ ] **VO2 max, FTP and lactate threshold in one**: a single text over the three markers (and
+      critical speed / power), whether they move together and with fitness, what leads.
+- [ ] **HRV with resting heart rate** (Wellbeing): days under the usual range, against the load
+      before them, illnesses (Health) and travels; the two moving apart.
+- [ ] **Heart rate recovery** (Fitness): a text on the Durability model (runs and rides apart,
+      the median of 5, temperature, morning HRV, groups of sessions on hover); a faster drop on
+      mornings with low HRV can mean overreaching, not better form (Le Meur et al. 2014); one
+      sentence with Durability only when both get worse in the same weeks.
+
 ## To check on real devices
 
 - [ ] Claude Desktop (free plan): install `trailbook.mcpb`, connect, ask a multi-year

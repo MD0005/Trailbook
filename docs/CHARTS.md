@@ -27,6 +27,8 @@ served locally. Local variations are allowed; the base stays the same.
 7. **Exact x value on the x axis** at the vertical line, over the tick labels (white flag):
    full date, exact time or the distance with two decimals. Distance is shown with **two
    decimals everywhere in the app**.
+   A series with values only on some days (sessions: Durability) keeps its last value in the
+   tooltip, with that day's date, until the next one (`hold`), instead of "–".
 8. **Title and controls**: the card title on the left; controls as badges in the page header
    ("Charts: 5 of 12", "Options" with the X-axis and other chart settings); **Reset** is a refresh pictogram in the top
    right corner of the plot area. Dragging a chart card (its title or margin, not the plot)
@@ -296,17 +298,21 @@ equally); hovering one marks its point. A pinned value shows every series of the
   name in their corner; the grid lines and y labels sit exactly on the zone limits
   (−30, −10, 5, 25); the line takes the colour of its zone. Pills: Form (end of the period),
   Freshest and Most tired, each in the colour of the zone it is in.
-- **Summaries** under Fitness and fatigue and under Form (`summary` of a series, `summaries.js`):
+- **Summaries** under Fitness and fatigue, Form, Monotony and strain and Durability (`summary` of a series, `summaries.js`):
   a few sentences about the days in view, written again when the Time filter or the zoom
   changes. Quiet text (12 px, muted) in up to three columns by topic, each under a small title
-  (Fitness · Fatigue · Last 7 days; Now · In this period · Notable days; one under another
+  (Fitness · Fatigue · Last 7 days; Now · In this period · Notable days; Monotony · Strain ·
+  Notable weeks; Now · In this period; one under another
   below 900 px; a text that fits one column, e.g. with little training, stays a plain
   paragraph). Shown or hidden for all charts at once by **Analysis** in the header (on every
   time the page is entered). Plain text, not a link (the source is the chart's "Based on").
   Dates and stretches in it have a dotted underline: hovering a date draws the cursor line on
   that day on every chart (values in the tooltip), hovering a stretch ("eased to 43 on 12 Oct",
-  "a 7-day break from 22 Sep", "Last 7 days") shades those days on every chart. How the text is
-  put together: MANUAL › Chart summaries.
+  "a 7-day break from 22 Sep", "Last 7 days") shades those days on every chart. A group of
+  sessions ("14 were steady", "cooler ones": token `s`, the label of a dots series and the days)
+  rings their dots on its chart and dims the other dots and activity icons; it stays while the
+  pointer is on that chart, so a dot or an icon can be reached, and ends on leaving it or on
+  another mark of a summary. How the text is put together: MANUAL › Chart summaries.
 - No ramp rate chart: it is the slope of the fitness line; the Fitness text names a week when
   fitness rose by more than 8.
 

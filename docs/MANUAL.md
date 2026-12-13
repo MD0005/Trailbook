@@ -967,9 +967,9 @@ A changed threshold recomputes all of the person's activities. The ⚠ on the Fi
 resting HR default or HR max from the recordings (not accepted with *Use estimate*), or a
 year using watch values more than 365 days away.
 
-### Chart summaries (Fitness and fatigue, Form)
+### Chart summaries (Fitness and fatigue, Form, Monotony and strain, Durability)
 
-A few sentences under each of the two charts about the days in view (Time filter and zoom),
+A few sentences under each of these charts about the days in view (Time filter and zoom),
 written in the browser from the chart's own data and the period's activities (`summaries.js`;
 rules, not AI: the same days always give the same text).
 
@@ -1004,12 +1004,63 @@ rules, not AI: the same days always give the same text).
 - **Columns.** The sentences go into columns by topic: Fitness (shape, cause, details) ·
   Fatigue (with the gap to fitness) · Last 7 days, and Now (or the last day of a past period:
   the zone, the last 7 days) · In this period (time in zones, the rhythm) · Notable days. In a
-  column a sentence leaves out what its title says ("You were fresh…", "A light load: …").
+  column a sentence leaves out what its title says ("You were fresh…", "A light week: …").
+- **The last 7 days** are compared with the average of the 6 weeks before them (7 × fitness a
+  week earlier: what fitness stands for), and what follows is said as the model's rule ("a
+  week under that average lowers fitness"), not as something found in the data.
   When only one column would have text, the text stays one paragraph.
+- **Monotony and strain.** A column per line, as both are little known: Monotony (the daily
+  loads of the last 7 days with their zone and why: rest days, similar loads; that it compares
+  the days' loads only, whatever the sport or session type, and that the bands are for this
+  line only; the period) · Strain (what it is and that it is read on the right axis; the latest
+  against the person's typical, the median of the period; no bands, as Foster found the limit
+  personal: most minor illnesses came when an athlete went over their own strain level; the
+  highest) · Notable weeks (the week of the highest strain against the heaviest week, when that
+  one carried at least 15 % more load: rest days or less alike days kept its strain lower; days
+  when both were high, monotony over 2 and strain over 1,5 × the typical: Trailbook's rule, not
+  the study's, like the bands; the last two illnesses or injuries from Health in the period,
+  each with the highest strain in the 10 days before it: "came 4 days after strain peaked at
+  1 655 (3,7 × your typical)" from 1,5 × the typical, else "did not follow a high strain". The
+  10 days are Trailbook's choice; the sentence says when, not why, and is no medical reading).
+  The same illnesses and injuries are icons under the chart. A trend only from the typical
+  of months (weeks under 120 days), at least 6 of them, the first and last third apart by more
+  than half the usual spread and the middle between them; a month (week) whose monotony
+  stands out is told apart and left out of the trend; never from the first and last day, as
+  both lines jump from day to day. Little training: one paragraph. A little more room than
+  the other two (up to ~1 050 characters, 9 sentences), as each line needs explaining.
+- **Illnesses and injuries** from Health explain breaks: a break during one (under way then, or
+  begun at most 2 days before; an entry without an end date counts as its first day) names it —
+  "with a 7-day break from 22 Sep, when you logged “Cold”", "the longest break was 7 days, from
+  22 Sep, during “Cold”", on Form "the freshest day … after a 7-day break during “Cold”: rested,
+  but not from easy training". When form is fresh (or detraining) after an illness under way or
+  over in the last 7 days, with a break of 3 days or more in it, the text says the break made
+  the form, not easy training, instead of "ready for a race". No single session is linked to an
+  illness.
+- **Durability.** Two columns, runs and rides apart: Now (the median of the last 5 of each
+  sport with its zone, "was … to 7 Oct" when that is over 30 days old; the last session with
+  its air temperature or "indoors" — over 5 % at 22 °C or more "heat alone raises drift", at
+  under 15 °C "so not the heat" — and a note when the morning HRV was under its usual range;
+  what the dots and lines are) · In this period (the sessions over the zones, from 5 of a
+  sport; **heat**: with 4 sessions or more at 22 °C or more and 4 cooler, their medians — over
+  3 points apart "heat raises drift on its own" (Coyle and González-Alonso 2001), adding when
+  half or more of the sessions over 5 % were cooler that heat is not the whole story; else
+  "heat does not explain" it; without enough hot sessions, when 60 % or more of the sessions
+  over 5 % were cooler, that heat does not explain them; **indoor against outdoor** with 5 of
+  each and medians over 4 points apart; a trend only from months with 3 sessions or more, by
+  the rule of Monotony and strain, saying whether the later months were also warmer (5 °C or
+  more) or not; else the month that stands out most, with its average temperature (warm from
+  20 °C, cool under 15 °C: "heat does not explain it"), or the note that hills, wind and heat
+  raise drift too; **morning HRV** (Garmin's, under the low end of its usual range or not) with
+  4 cooler sessions in each group: more drift on low mornings by over 2 points is a hint, not a
+  rule; a drift below 0 explained once). Under 5 sessions of each sport: "too few to read a
+  trend". One session is never a finding: drift is noisy. Temperatures are the hourly weather
+  of the place (Activity › Weather), not the watch's sensor, which the wrist warms.
 - **On the chart.** Each date and stretch the text names is underlined with dots: pointing at
   a date shows that day on the charts (the line and its values), pointing at a stretch (a rise
-  or drop of the line, a break, a week, the last 7 days) shades its days. **Analysis** in the
-  header hides the texts.
+  or drop of the line, a break, a week, the last 7 days) shades its days, pointing at a group of
+  sessions (Durability: "14 were steady", "cooler ones") rings their dots and dims the other
+  dots and icons until the pointer leaves the chart, so the icon under a dot can be clicked.
+  **Analysis** in the header hides the texts.
 - **Wording.** Several phrasings for the sentences that come nearly every time, chosen by the
   period, so a different period reads differently and the same one the same.
 
@@ -1031,11 +1082,15 @@ Code: `workout.durability`, run by the training type detection (stored in
 - **Scale** (tooltip and Manual): drift under 5 % steady, 5–10 % tiring or hot, over 10 % much —
   a common coaching rule, not from the study. Efficiency has no fixed scale (it depends on the
   person): compare it with similar sessions.
-- **Fitness › Durability** (`/api/fitness`: `drift`, `drift_median`, `drift_id`, `drift_type` per
-  day): a dot per Easy or Long session with a drift (a day with several keeps the longest), the
-  sport icon under the axis opens it; the line is the median drift of the last 5 sessions
-  (`DRIFT_MEDIAN_N`; one odd session does not move it; those before the shown range included; none before the 5th), coloured by the
-  scale above, its zones as bands behind it.
+- **Fitness › Durability** (`/api/fitness`: `drift_run`, `drift_run_median`, `drift_run_id`,
+  `drift_run_type`, `drift_run_indoor`, `drift_run_temp` (°C, the activity's weather; none
+  indoors), `drift_run_hrv` (`low` / `ok`: the morning HRV against Garmin's usual range) per
+  day, the same for `ride`): runs and rides apart, as speed and power give
+  different scales; a dot per Easy or Long session with a drift (a day with several of a sport
+  keeps the longest), the sport icon under the axis opens it; a line per sport is the median
+  drift of its last 5 sessions (`DRIFT_MEDIAN_N`; one odd session does not move it; those
+  before the shown range included; none before the 5th). One sport: its line coloured by the
+  scale above; two: each in its sport's colour. The zones are bands behind.
 - Source: Maunder et al. (2021), Sports Med 51: 1619–1628 (durability as the change over a long
   session); the half-to-half drift is a common way to measure it, not the study's protocol.
 

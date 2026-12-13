@@ -783,7 +783,7 @@ const fitnessChartOn = (k) => (UI.data["fitness-charts"] || {})[k] !== false;
 // the charts there is something for (the others are not offered)
 function fitnessPresent(s, aged) {
   const has = (...ks) => ks.some((k) => s.some((d) => d[k] != null));
-  const there = { monotony: has("monotony"), durability: has("drift"), hrr: has("hrr_run", "hrr_ride"), vo2max: has("vo2_run", "vo2_ride"), ftp: has("ftp_w"),
+  const there = { monotony: has("monotony"), durability: has("drift_run", "drift_ride"), hrr: has("hrr_run", "hrr_ride"), vo2max: has("vo2_run", "vo2_ride"), ftp: has("ftp_w"),
     lactate: has("lt_speed"), race: has(...RACES.map(([k]) => `race_${k}`)), fitness_age: aged };
   return FITNESS_SECTIONS.filter(([k]) => there[k] ?? true);
 }
@@ -920,6 +920,7 @@ function withGaps(s) {
 // The pills on the right: the value at the end of the period, at its height (label = series).
 //   acts: the period's activities and first: the first day of the history, for the summaries
 function fitnessSeries(s, { marks = [], health = [], opt = FITNESS_OPTIONS, age = null, acts = [], first = null } = {}) {
+  const ill = health.filter((m) => m.type === "illness"); // illnesses and injuries, for the texts
   const vals = (k) => s.map((d) => d[k] ?? null);
   const last = s.length - 1;
   const signed = (v, d = 0) => { const r = Number(v.toFixed(d)) || 0; return `${r > 0 ? "+" : ""}${num(r, d)}`; };
@@ -947,7 +948,7 @@ function fitnessSeries(s, { marks = [], health = [], opt = FITNESS_OPTIONS, age 
       tip: "Fitness: 42-day average of the daily training load. Fatigue: the same over 7 days.",
       source: { text: "Based on Banister et al. (1975)", href: "#/manual/fitness/model" },
       summary: {
-        text: (i0, i1) => fitnessSummary(s.slice(i0, i1 + 1), acts, first, todayIso(), { fatigue: opt.fatigue !== "off" }) },
+        text: (i0, i1) => fitnessSummary(s.slice(i0, i1 + 1), acts, first, todayIso(), { fatigue: opt.fatigue !== "off", ill }) },
       tags: [tag("Fitness", ctl, last, COLORS.ctl, 0, false), ...(opt.fatigue === "off" ? [] : [tag("Fatigue", atl, last, COLORS.atl, 0, false)]),
         ...(topFit >= 0 ? [tag("Max fitness", ctl, topFit, COLORS.ctl, 0, false, `Highest fitness in this period: ${s[topFit].date}`)] : []),
         ...(opt.fatigue !== "off" && topTired >= 0 ? [{ ...tag("Max fatigue", atl7, topTired, COLORS.atl, 0, false,
@@ -958,10 +959,10 @@ function fitnessSeries(s, { marks = [], health = [], opt = FITNESS_OPTIONS, age 
       tip: "Yesterday's fitness minus fatigue: higher = fresher, lower = more tired. Training builds fitness in the optimal zone below the grey zone.",
       source: { text: "Based on Banister et al. (1975)", href: "#/manual/fitness/zones" },
       summary: {
-        text: (i0, i1) => formSummary(s.slice(i0, i1 + 1), acts, first, todayIso(), { bands: opt.zones !== "off" }) },
+        text: (i0, i1) => formSummary(s.slice(i0, i1 + 1), acts, first, todayIso(), { bands: opt.zones !== "off", ill }) },
       tags: [tag("Form", tsb, last, zc(FORM_ZONES, tsb[last])), tag("Freshest", tsb, fresh, zc(FORM_ZONES, tsb[fresh])), tag("Most tired", tsb, tired, zc(FORM_ZONES, tsb[tired]))] },
-    ...monotonySeries(s, tag),
-    ...durabilitySeries(s, tag, opt),
+    ...monotonySeries(s, tag, { acts, first, ill }),
+    ...durabilitySeries(s, tag, opt, { acts, first }),
     ...hrrSeries(s, tag, opt),
     ...vo2Series(s, tag),
     ...thresholdSeries(s, tag),
@@ -1041,7 +1042,8 @@ const MONOTONY_ZONES = [
   [-Infinity, 1.5, "Varied", "#4fb67c"],
 ];
 const STRAIN_COLOR = "#9aa3b5";
-function monotonySeries(s, tag) {
+// ill: the illnesses and injuries from Health (Foster's outcome), as a strip under the chart
+function monotonySeries(s, tag, { acts = [], first = null, ill = [] } = {}) {
   if (!s.some((d) => d.monotony != null)) return [];
   const m = s.map((d) => d.monotony ?? null), st = s.map((d) => d.strain ?? null);
   const lastM = m.findLastIndex((x) => x != null), lastS = st.findLastIndex((x) => x != null);
@@ -1053,6 +1055,8 @@ function monotonySeries(s, tag) {
     lines: [{ label: "Strain", color: STRAIN_COLOR, values: st, axis: "right", axisTitle: "", fmt: (x) => num(x) }],
     tip: "Monotony: how alike your days were in the last 7 (average daily load ÷ its spread; rest days count as 0). Strain: the 7-day load × monotony. Both high = hard training without easy days.",
     source: { text: "Based on Foster (1998)", href: "#/manual/fitness/monotony" },
+    health: ill,
+    summary: { text: (i0, i1) => monotonySummary(s.slice(i0, i1 + 1), acts, first, todayIso(), s.slice(Math.max(0, i0 - 6), i0), ill) },
     tags: [...(lastM >= 0 ? [tag("Monotony", m, lastM, zc(m[lastM]), 1, false)] : []),
       ...(lastS >= 0 ? [right(tag("Strain", st, lastS, STRAIN_COLOR, 0, false))] : []),
       ...(top >= 0 && top !== lastS ? [right(tag("Max strain", st, top, STRAIN_COLOR, 0, false, `Highest in this period: ${s[top].date}`))] : [])] }];
@@ -1060,29 +1064,46 @@ function monotonySeries(s, tag) {
 
 // Durability (Manual › Fitness › Durability): the heart rate drift of each Easy and Long session
 // as a dot (its sport icon under the axis opens it) and the median of the last 5 sessions as
-// the line, in the colour of its zone; the zones are bands behind it. Lower = more durable.
+// the line, runs and rides apart (speed and power give different scales); the zones are bands
+// behind. One sport: its line in the colour of its zone; two: each in its sport's colour.
+// Lower = more durable.
 const DRIFT_ZONES = [
   [10, Infinity, "Much", "#e8716f"],
   [5, 10, "Tiring or hot", "#e5b85c"],
   [-Infinity, 5, "Steady", "#4fb67c"],
 ];
 const DRIFT_DOT = "#7c8494";
-function durabilitySeries(s, tag, opt) {
-  if (!s.some((d) => d.drift != null)) return [];
-  const v = s.map((d) => d.drift ?? null), avg = s.map((d) => d.drift_median ?? null);
-  const lastV = v.findLastIndex((x) => x != null), lastA = avg.findLastIndex((x) => x != null);
+function durabilitySeries(s, tag, opt, { acts = [], first = null } = {}) {
+  const sports = [["run", "Running"], ["ride", "Cycling"]]
+    .map(([g, label]) => ({ g, label, dots: s.map((d) => d[`drift_${g}`] ?? null), med: s.map((d) => d[`drift_${g}_median`] ?? null) }))
+    .filter((x) => x.dots.some((v) => v != null));
+  if (!sports.length) return [];
+  const two = sports.length > 1;
+  sports.forEach((x) => { x.color = two ? VO2_COLORS[x.g] : COLORS.neutral; x.dot = two ? VO2_COLORS[x.g] : DRIFT_DOT; });
+  const [main, ...rest] = sports;
   const pct = (t, values, i) => ({ ...t, text: `${num(values[i], 1)} %` });
   const zc = (x) => DRIFT_ZONES.find(([lo, hi]) => x >= lo && x < hi)?.[3] || DRIFT_DOT;
-  const marks = s.flatMap((d) => (d.drift_id ? [{ x: Date.parse(d.date + "T00:00:00Z") / 1000, icon: typeIcon(d.drift_type, 16),
-    href: `#/activity/${d.drift_id}`, tip: `${d.date}\nDrift ${num(d.drift, 1)} %` }] : []));
-  return [{ key: "durability", label: "Median of 5", title: "Durability", yTitle: "Heart rate drift", unit: " %", dec: 1, height: 259,
-    color: COLORS.neutral, iconHtml: ICON_DURABILITY, values: avg, zones: zonesOf(DRIFT_ZONES), yMin: 0, yMax: 12,
-    lines: [{ label: "Session", color: DRIFT_DOT, values: v, dots: true }],
-    marks, marksHidden: opt.activities === "off",
-    tip: "Heart rate drift of each Easy and Long session of 45 min or more: how much less speed or power each heartbeat gave in the second half. The line is the median of the last 5 sessions: one odd session does not move it. Lower = more durable.",
+  // the icons open the same list as under Fitness and fatigue (the activity of the period, else
+  // what the series knows of it)
+  const byId = new Map(acts.map((a) => [a.id, a]));
+  const marks = s.flatMap((d) => sports.flatMap((x) => {
+    const id = d[`drift_${x.g}_id`];
+    if (!id) return [];
+    const act = byId.get(id) || { id, day: d.date, activity_type: d[`drift_${x.g}_type`], name: null, time_s: null, distance_m: null, load: null };
+    return [{ x: Date.parse(d.date + "T00:00:00Z") / 1000, icon: typeIcon(act.activity_type, 16), href: `#/activity/${id}`, act }];
+  }));
+  return [{ key: "durability", label: main.label, title: "Durability", yTitle: "Heart rate drift", unit: " %", dec: 1, height: 259,
+    color: main.color, iconHtml: ICON_DURABILITY, values: main.med, zones: zonesOf(DRIFT_ZONES), zoneLine: !two, yMin: 0, yMax: 12,
+    lines: [...rest.map((x) => ({ label: x.label, color: x.color, values: x.med })),
+      ...sports.map((x) => ({ label: `${x.label} session`, color: x.dot, values: x.dots, dots: true }))], hold: true,
+    marks, marksHidden: opt.activities === "off", marksTip, onMarks: marksPopup, markSpan: 86400,
+    tip: "Heart rate drift of each Easy and Long session of 45 min or more: how much less speed (runs) or power (rides) each heartbeat gave in the second half. The lines are the median of the last 5 sessions per sport: one odd session does not move them. Lower = more durable.",
     source: { text: "Based on Maunder et al. (2021)", href: "#/manual/fitness/durability" },
-    tags: [...(lastV >= 0 ? [pct(tag("Session", v, lastV, DRIFT_DOT, 1, false, `Last session: ${s[lastV].date}`), v, lastV)] : []),
-      ...(lastA >= 0 ? [pct(tag("Median of 5", avg, lastA, zc(avg[lastA]), 1, false, "Median of the last 5 sessions: the middle value"), avg, lastA)] : [])] }];
+    summary: { text: (i0, i1) => durabilitySummary(s.slice(i0, i1 + 1), acts, first, todayIso()) },
+    tags: sports.flatMap((x) => {
+      const i = x.med.findLastIndex((v) => v != null);
+      return i >= 0 ? [pct(tag(x.label, x.med, i, two ? x.color : zc(x.med[i]), 1, false, `Median of the last 5 ${x.g === "run" ? "runs" : "rides"}: ${s[i].date}`), x.med, i)] : [];
+    }) }];
 }
 
 // Garmin's fitness age (the optional sign-in), with the age Garmin says is within reach; lower is
@@ -1275,7 +1296,7 @@ const parsePace = (txt) => {
 
 const STAT_X = [["week", "Weeks"], ["month", "Months"], ["year", "Years"]];
 const STAT_X_YEARS = [["mixed", "Mixed"], ["week", "Weeks"], ["month", "Months"]];
-const STAT_YEARS = 7;
+const STAT_YEARS = 6;
 const TIME_KEYS = ["from", "to", "last", "years"];
 // The default period of Compare years and Timeline: the last STAT_YEARS calendar years.
 function statDefaultTime() {

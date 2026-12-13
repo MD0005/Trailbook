@@ -2086,6 +2086,7 @@ svg.tile-chart { width: 100%; height: 100%; display: block; }
 
 /* Fitness: the activities of an icon under the chart, in a small window under it */
 .chart-mark.click { cursor: pointer; }
+.chart-mark.dim { opacity: 0.25; } /* outside the group of sessions a summary names */
 .mark-pop { position: fixed; z-index: 60; width: 300px; max-height: 360px; overflow: auto; padding: 6px;
             background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.16); font-size: 12px; }
 .mark-pop-head { display: flex; justify-content: space-between; gap: 8px; padding: 4px 6px 6px; color: var(--muted); }

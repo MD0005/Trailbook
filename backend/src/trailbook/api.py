@@ -2133,15 +2133,29 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             ):
                 vo2[r["category"]][r["day"]] = r["v"]
             # Durability: the heart rate drift of each Easy and Long session (workout.durability),
-            # in %; a day with several keeps the longest one
+            # in %, runs and rides apart (speed and power give different scales); a day with
+            # several of one sport keeps the longest one. With it the air temperature (the
+            # activity's weather; none indoors) and whether the morning HRV was under the usual
+            # range (Garmin's baseline), for the text under the chart
             drift_rows = c.execute(
-                f"""SELECT id, {day} AS day, durability_drift AS v, activity_type, time_s
+                f"""SELECT id, category, {day} AS day, durability_drift AS v, activity_type, time_s,
+                           indoor, json_extract(weather, '$.temp') AS temp
                     FROM activities
                     WHERE person_id = ? AND durability_drift IS NOT NULL
-                      AND {_WORKOUT} IN ('easy', 'long')
+                      AND category IN ('run', 'ride') AND {_WORKOUT} IN ('easy', 'long')
                     ORDER BY start_time_utc""",
                 (pid,),
             ).fetchall()
+            drift_hrv = (
+                {
+                    d: (h.get("hrvSummary") or {})
+                    for d, h in nights.records(
+                        c, pid, "hrv", drift_rows[0]["day"], drift_rows[-1]["day"]
+                    )
+                }
+                if drift_rows
+                else {}
+            )
             # Heart rate recovery: each Intervals run and ride (workout.hrr), in bpm
             hrr_rows = c.execute(
                 f"""SELECT id, category, {day} AS day, hrr_drop AS v FROM activities
@@ -2178,24 +2192,39 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                 d[f"hrr_{g}"] = x["v"] if x else None
                 d[f"hrr_{g}_median"] = round(x["med"], 1) if x and x["med"] is not None else None
                 d[f"hrr_{g}_id"] = x["id"] if x else None
-        drift: dict[str, dict] = {}
-        recent: list[float] = []
+        drift: dict[str, dict[str, dict]] = {"run": {}, "ride": {}}
+        recent_drift: dict[str, list[float]] = {"run": [], "ride": []}
         for r in drift_rows:
-            # the median of the last DRIFT_MEDIAN_N sessions (those before the shown range too):
-            # one odd session (a heart rate dropout, a pause) does not move it
-            recent = [*recent[-(DRIFT_MEDIAN_N - 1) :], r["v"] * 100]
-            med = statistics.median(recent) if len(recent) == DRIFT_MEDIAN_N else None
-            prev = drift.get(r["day"])
+            # per sport the median of the last DRIFT_MEDIAN_N sessions (those before the shown
+            # range too): one odd session (a heart rate dropout, a pause) does not move it
+            g = r["category"]
+            recent_drift[g] = [*recent_drift[g][-(DRIFT_MEDIAN_N - 1) :], r["v"] * 100]
+            rec = recent_drift[g]
+            med = statistics.median(rec) if len(rec) == DRIFT_MEDIAN_N else None
+            prev = drift[g].get(r["day"])
             if prev is None or (r["time_s"] or 0) >= prev["time_s"]:
-                prev = {"v": r["v"] * 100, "id": r["id"], "type": r["activity_type"]}
+                hrv = drift_hrv.get(r["day"]) or {}
+                now, low = hrv.get("lastNightAvg"), (hrv.get("baseline") or {}).get("balancedLow")
+                prev = {
+                    "v": r["v"] * 100,
+                    "id": r["id"],
+                    "type": r["activity_type"],
+                    "indoor": bool(r["indoor"]),
+                    "temp": None if r["indoor"] or r["temp"] is None else round(r["temp"], 1),
+                    "hrv": None if not now or not low else "low" if now < low else "ok",
+                }
                 prev["time_s"] = r["time_s"] or 0
-            drift[r["day"]] = {**prev, "med": med}  # the median after the day's last session
+            drift[g][r["day"]] = {**prev, "med": med}  # the median after the day's last session
         for d in series:
-            x = drift.get(d["date"])
-            d["drift"] = round(x["v"], 1) if x else None
-            d["drift_median"] = round(x["med"], 1) if x and x["med"] is not None else None
-            d["drift_id"] = x["id"] if x else None
-            d["drift_type"] = x["type"] if x else None
+            for g in ("run", "ride"):
+                x = drift[g].get(d["date"])
+                d[f"drift_{g}"] = round(x["v"], 1) if x else None
+                d[f"drift_{g}_median"] = round(x["med"], 1) if x and x["med"] is not None else None
+                d[f"drift_{g}_id"] = x["id"] if x else None
+                d[f"drift_{g}_type"] = x["type"] if x else None
+                d[f"drift_{g}_indoor"] = x["indoor"] if x else None
+                d[f"drift_{g}_temp"] = x["temp"] if x else None  # °C
+                d[f"drift_{g}_hrv"] = x["hrv"] if x else None  # "low" / "ok"
         analysis.add_monotony(series)  # over the whole series, so the first shown days have it
         # Ramp rate: fitness change over the last 7 days (from the whole series, so the
         # first days of a shown range have it too).

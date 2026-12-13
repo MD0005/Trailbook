@@ -225,6 +225,7 @@ async function heBriefMarks(from, to) {
     .filter((e) => (e.type === "illness" || e.type === "procedure") && e.date >= from && e.date <= to)
     .map((e) => ({
       day: e.date, x: Date.parse(`${e.date}T00:00:00Z`) / 1000, icon: heIcon(heIconOf(e), 16, heGroup(e)), href: `#/health/entry/${e.id}`,
+      type: e.type, title: e.title, end: e.end_date || null,
       tip: `${e.type === "illness" ? "Illness" : "Procedure"}: ${e.title}
 ${e.date}`,
     }));

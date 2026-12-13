@@ -28,9 +28,12 @@ const fillAlpha = (a) => (dark() ? a * 0.65 : a);
 //   kind: "distance" | "time" | "percent" | "date" (days; no axis title, as months are obvious)
 //   series: [{ key, label, unit, values, dec, color, icon | iconHtml, tip, stats: [[label, value, mark, tip]],
 //              targets: [{ i0, i1, lo, hi }], title (card title, default label), yTitle,
+//              hold: true  values only on some days (sessions): the tooltip shows the last one before,
+//              with its date, instead of "–"
 //              lines: [{ label, values, color, dash, fmt, axis: "right", axisTitle, fill, dots }]  more series in
 //              the same chart (legend instead of stats); axis "right": its own scale and y axis on the right,
-//              zones: [{ lo, hi, color, label }]  bands behind the line; the line takes the zone colour,
+//              zones: [{ lo, hi, color, label }]  bands behind the line; the line takes the zone colour
+//              (zoneLine: false keeps its own colour, e.g. two sports on the bands),
 //              bands: false (zones colour the line only, no bands behind it),
 //              invert: true (higher values lower), yMin / yMax: values the y range always includes,
 //              ySplits: [v] (y grid and labels exactly there, e.g. at the zone limits), height (px),
@@ -249,7 +252,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
       series: [{}, s.bars
         ? { label: s.label, stroke: s.color, width: 0, fill: withAlpha(s.color, 0.8), points: { show: false },
             paths: uPlot.paths.bars({ size: [s.barSize || 0.72, 64], gap: 1, ...(s.barColors ? { disp: { fill: { unit: 3, values: () => s.barColors.map((c) => withAlpha(c, 0.8)) } } } : {}) }) }
-        : { label: s.label, stroke: s.multi ? "transparent" : s.zones ? zoneStroke : s.color, width: s.zones ? 2.4 : 2, fill: (s.fill ?? !(multi || s.zones)) ? grad : undefined, points: s.points ? { show: true, size: 6, width: 0, fill: s.color } : { show: false }, spanGaps: !s.breaks }, ...extra],
+        : { label: s.label, stroke: s.multi ? "transparent" : s.zones && s.zoneLine !== false ? zoneStroke : s.color, width: s.zones ? 2.4 : 2, fill: (s.fill ?? !(multi || s.zones)) ? grad : undefined, points: s.points ? { show: true, size: 6, width: 0, fill: s.color } : { show: false }, spanGaps: !s.breaks }, ...extra],
       axes: [
         { font: CHART_FONT, stroke: muted, space: 46, size: date ? 32 : 18, gap: 2, border: { show: true, stroke: axis, width: 1 },
           grid: { show: false }, ticks: { stroke: axis, size: 3, width: 1 },
@@ -274,7 +277,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
         // soft shadow under the series line
         drawClear: [(u) => drawZones(u, s)],
         drawAxes: [(u) => { u.ctx.save(); u.ctx.shadowColor = s.zones ? "rgba(0,0,0,.18)" : withAlpha(s.color, 0.55); u.ctx.shadowBlur = 6; u.ctx.shadowOffsetY = 2; }],
-        draw: [(u) => { u.ctx.restore(); drawExtend(u, s); drawSurface(u, s); drawTargets(u, s); drawClimbs(u, s); drawExt(u, s); drawBarHover(u, shownAs(u, s)); drawSections(u, s); drawGoal(u, s); drawMark(u, s); drawSumBand(u); drawFocus(u, shownAs(u, s)); drawFrame(u, axis); drawPair(u, axis); placeSections(u, s); placeClimbs(u, s); drawPins(u); placeTags(u, s); placeMarks(u, s); placeHealth(u, s); }],
+        draw: [(u) => { u.ctx.restore(); drawExtend(u, s); drawSurface(u, s); drawTargets(u, s); drawClimbs(u, s); drawExt(u, s); drawBarHover(u, shownAs(u, s)); drawSections(u, s); drawGoal(u, s); drawMark(u, s); drawSumBand(u); drawSumSet(u, s); drawFocus(u, shownAs(u, s)); drawFrame(u, axis); drawPair(u, axis); placeSections(u, s); placeClimbs(u, s); drawPins(u); placeTags(u, s); placeMarks(u, s); placeHealth(u, s); }],
         setCursor: [(u) => cursorMoved(u, s)],
         setSelect: [(u) => {
           if (u.select.width < 4) return;
@@ -360,14 +363,17 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     }
     groups.forEach((grp) => { grp.dot = dots; });
     u._tb.markGroups = groups;
+    // sessions a summary counts (hovered): the other icons dimmed
+    const sel = sumSetOn(u) ? g.sumSet.days : null;
+    const dim = (items) => (sel && !items.some((m) => sel.has(Math.floor(m.x / 86400))) ? " dim" : "");
     const dotSize = Math.round(Math.max(5, Math.min(8, pitch - 2)));
     const html = groups.map(({ px, items }, k) => {
-      if (dots) return `<span class="chart-mark dot${s.onMarks ? " click" : ""}" data-mark-group="${k}" style="left:${left + px}px;--d:${dotSize}px"></span>`;
+      if (dots) return `<span class="chart-mark dot${s.onMarks ? " click" : ""}${dim(items)}" data-mark-group="${k}" style="left:${left + px}px;--d:${dotSize}px"></span>`;
       const tip = s.marksTip ? s.marksTip(items)
         : items.slice(0, 8).map((m) => m.tip).join("\n\n") + (items.length > 8 ? `\n\n+${items.length - 8} more` : "");
       const tag = !s.onMarks && items.length === 1 && items[0].href ? "a" : "span";
       const small = size < 16 ? `;--mk:${size}px` : "", count = items.length > 1 && pitch >= MARK_COUNT_PITCH;
-      return `<${tag} class="chart-mark${s.onMarks ? " click" : ""}" data-mark-group="${k}" style="left:${left + px}px${small}" data-tip="${esc(tip)}"${tag === "a" ? ` href="${items[0].href}"` : ""}>${items[0].icon}${count ? `<b>${items.length}</b>` : ""}</${tag}>`;
+      return `<${tag} class="chart-mark${s.onMarks ? " click" : ""}${dim(items)}" data-mark-group="${k}" style="left:${left + px}px${small}" data-tip="${esc(tip)}"${tag === "a" ? ` href="${items[0].href}"` : ""}>${items[0].icon}${count ? `<b>${items.length}</b>` : ""}</${tag}>`;
     }).join("");
     if (html !== box._html) { box.innerHTML = html; box._html = html; }
   }
@@ -1015,13 +1021,20 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     const t = s.targets?.find((x) => i >= x.i0 && i <= x.i1) || null;
     const z = zoneOf(s, v);
     b.tip.innerHTML = s.lines?.length
-      ? [{ label: s.label, color: s.color, values: s.values }, ...s.lines].map((l) => `<div><span class="chart-tip-name">${l.label}</span> <b style="color:${l.color}">${l.fmt ? (l.values[i] == null ? "–" : l.fmt(l.values[i])) : fmtY(s, l.values[i])}</b></div>`).join("")
+      ? [{ label: s.label, color: s.color, values: s.values }, ...s.lines].map((l) => {
+        // s.hold: values only on some days (sessions) - the last one before, with its date
+        let j = i;
+        if (s.hold && l.values[j] == null) { while (j > 0 && l.values[j] == null) j--; }
+        const on = j !== i && l.values[j] != null ? ` <span class="chart-tip-name">${fmtDate(xs()[j]).replace(/ \d{4}$/, "")}</span>` : "";
+        return `<div><span class="chart-tip-name">${l.label}</span>${on} <b style="color:${l.color}">${l.fmt ? (l.values[j] == null ? "–" : l.fmt(l.values[j])) : fmtY(s, l.values[j])}</b></div>`;
+      }).join("")
       : `<span class="chart-tip-name">${s.label}</span> <b style="color:${colorAt(s, v)}">${fmtY(s, v)}</b>${z?.label ? ` <span class="chart-tip-name">· ${z.label}</span>` : ""}${surfaceAt(s, i) ? `<div class="chart-tip-target"><span class="surface-swatch s-${surfaceAt(s, i)}"></span>${SURFACE_LABEL[surfaceAt(s, i)]}</div>` : ""}${t ? `<div class="chart-tip-target"><span class="chart-tip-swatch"></span>Target ${num(t.lo, s.dec)}–${num(t.hi, s.dec)}${s.unit ? " " + s.unit : ""}${v != null && (v < t.lo || v > t.hi) ? ` <span class="chart-tip-out">${v < t.lo ? "below" : "above"}</span>` : ""}</div>` : ""}`;
     // a stretch under the cursor (s.climbs.tip): its line in the value flag
     const st = s.climbs?.tip && s.climbs.items.find((c) => i >= c.i0 && i <= c.i1);
     if (st) b.tip.insertAdjacentHTML("beforeend", `<div class="chart-tip-target">${s.climbs.tip(st.i0, st.i1, i)}</div>`);
     if (u._tgt !== t) { u._tgt = t; u.redraw(false); }
-    const top = v == null ? 0 : u.valToPos(v, "y");
+    const vt = v ?? (s.hold ? s.values.slice(0, i).findLast((x) => x != null) : null); // the tooltip at the held value
+    const top = vt == null ? 0 : u.valToPos(vt, "y");
     const left = u.cursor.left, w = u.over.clientWidth;
     b.tip.style.transform = `translate(${left + 12 + 150 > w ? left - 12 - b.tip.offsetWidth : left + 12}px, ${Math.max(0, top - 22)}px)`;
     b.xflag.textContent = fmtX(xs()[i], true);
@@ -1196,28 +1209,72 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
       box.hidden = !text.length;
     });
   }
-  // A marked date or stretch → a span the hover below reads (x in unix seconds, at noon UTC).
-  const sumHtml = (t) => esc(t).replace(/\uE000([dr]):([^\uE001]*)\uE001([^\uE002]*)\uE002/g, (m, kind, at, words) => {
+  // A marked date or stretch → a span the hover below reads (x in unix seconds, at noon UTC); a
+  // group of sessions ("label|date,date…") → the label of their dots series and their days.
+  const sumHtml = (t) => esc(t).replace(/\uE000([drs]):([^\uE001]*)\uE001([^\uE002]*)\uE002/g, (m, kind, at, words) => {
+    if (kind === "s") {
+      const [label, list = ""] = at.split("|");
+      return `<span class="sum-at" data-set="${label}" data-days="${list.split(",").map((d) => Math.floor(Date.parse(d + "T00:00:00Z") / 86400000)).join(",")}">${words}</span>`;
+    }
     const [a, b = a] = at.split("~").map((d) => Date.parse(d + "T00:00:00Z") / 1000);
     return `<span class="sum-at" data-x0="${a}" data-x1="${b}">${words}</span>`;
   });
   // Hovering a date: the cursor line on that day on every chart (with its values); a stretch:
   // shaded on every chart.
+  // Hovering a group of sessions: their dots ringed and the others dimmed, with the icons under
+  // the axis, on its chart; it stays while the pointer is on that chart (to reach a dot or an
+  // icon), until another mark of a summary is hovered.
+  function sumSetOn(u) { return !!g.sumSet && u.series.some((x) => x.label === g.sumSet.label); }
+  const setSumSet = (v) => {
+    if (!g.sumSet && !v) return;
+    g.sumSet = v;
+    g.plots.forEach(({ u, s }) => { u.redraw(false); placeMarks(u, s); });
+  };
   root.addEventListener("mouseover", (e) => {
+    if (g.sumSet && !g.sumSet.el.contains(e.target)) setSumSet(null);
     const at = e.target.closest?.(".sum-at");
     if (!at || at === g.sumAt) return;
     g.sumAt = at;
-    const x0 = +at.dataset.x0, x1 = +at.dataset.x1, p = g.plots[0];
-    if (x0 === x1) { if (p) p.u.setCursor({ left: p.u.valToPos(x0, "x"), top: -10 }); }
+    if (at.dataset.set != null) {
+      const el = g.plots.find((p) => p.el.contains(at))?.el;
+      if (el) setSumSet({ label: at.dataset.set, days: new Set(at.dataset.days.split(",").map(Number)), el, at });
+      return;
+    }
+    if (g.sumSet) setSumSet(null);
+    const x0 = +at.dataset.x0, x1 = +at.dataset.x1;
+    // each chart its own line (a cursor set from code is not passed on to the linked charts)
+    if (x0 === x1) g.plots.forEach(({ u }) => u.setCursor({ left: u.valToPos(x0, "x"), top: -10 }));
     else { g.sumBand = [x0, x1]; g.plots.forEach(({ u }) => u.redraw(false)); }
   });
   root.addEventListener("mouseout", (e) => {
     const at = e.target.closest?.(".sum-at");
     if (!at || at !== g.sumAt || at.contains(e.relatedTarget)) return;
     g.sumAt = null;
+    if (at.dataset.set != null) return; // a group stays (see above)
     if (g.sumBand) { g.sumBand = null; g.plots.forEach(({ u }) => u.redraw(false)); }
-    else g.plots[0]?.u.setCursor({ left: -10, top: -10 });
+    else g.plots.forEach(({ u }) => u.setCursor({ left: -10, top: -10 }));
   });
+  root.addEventListener("mouseleave", () => setSumSet(null));
+  // The group hovered in a summary: a ring round each of its dots, the other dots dimmed.
+  function drawSumSet(u, s) {
+    if (!sumSetOn(u)) return;
+    const ctx = u.ctx, dpr = devicePixelRatio || 1, x = u.data[0], days = g.sumSet.days;
+    const c = cssVar("--accent") || "#5b8def", bg = cssVar("--surface") || "#ffffff";
+    const dotSeries = (s.lines || []).map((l, j) => (l.dots ? j + 2 : -1)).filter((k) => k > 0 && u.series[k]?.show);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height); ctx.clip();
+    for (const k of dotSeries) {
+      const hit = u.series[k].label === g.sumSet.label;
+      u.data[k].forEach((v, i) => {
+        if (v == null) return;
+        const px = u.valToPos(x[i], "x", true), py = u.valToPos(v, "y", true);
+        ctx.beginPath(); ctx.arc(px, py, (hit && days.has(Math.floor(x[i] / 86400)) ? 6.5 : 4.5) * dpr, 0, 2 * Math.PI);
+        if (hit && days.has(Math.floor(x[i] / 86400))) { ctx.lineWidth = 2 * dpr; ctx.strokeStyle = c; ctx.stroke(); }
+        else { ctx.fillStyle = withAlpha(bg, 0.72); ctx.fill(); }
+      });
+    }
+    ctx.restore();
+  }
   // The stretch hovered in a summary: shaded behind the lines, edged by thin lines.
   function drawSumBand(u) {
     if (!g.sumBand) return;
