@@ -387,3 +387,78 @@ def test_longest_distance_is_a_best_effort(tmp_path):
     assert eff[0]["record"] > eff[0]["value"] > 3000
     recs = client.get(f"/api/activities/{short}/records?range=year").json()["records"]
     assert any(r["kind"] == "longest" and r["activity_id"] == long for r in recs)
+
+
+def test_durability_of_a_long_steady_session():
+    # an hour of steady running: no drift; the heart rate 8 bpm higher in the second half: the
+    # efficiency drops by about that share; too short or a ride without power: none
+    a, ch = _session([(3600, 3.0)], power=False)
+    drift, ef = workout.durability(workout.features("run", ch))
+    assert abs(drift) < 0.01
+    # 3 m/s = 180 m/min over the steady heart rate of _session (effort 3 ÷ 4,2 without power)
+    assert ef == pytest.approx(180 / (LTHR * (0.62 + 0.38 * 3.0 / 4.2)), rel=0.03)
+    ch["hr"] = [h + (8 if t >= 2100 else 0) for t, h in zip(ch["time"], ch["hr"], strict=True)]
+    drift, _ = workout.durability(workout.features("run", ch))
+    assert 0.03 < drift < 0.07
+    _, short = _session([(30 * 60, 3.0)], power=False)
+    assert workout.durability(workout.features("run", short)) is None
+    _, ride = _session([(3600, 0.6)], power=False, speed_of=_bike_speed)
+    assert workout.durability(workout.features("ride", ride)) is None
+    _, ride = _session([(3600, 0.6)], speed_of=_bike_speed)
+    drift, ef = workout.durability(workout.features("ride", ride))
+    assert abs(drift) < 0.01 and ef > 0
+
+
+def test_heart_rate_recovery_after_bouts():
+    # the heart rate 170 in each bout, then down 0,5 bpm a second to 120: 30 bpm in 60 s
+    bouts = [(100, 220), (300, 380), (400, 520), (600, 650), (800, 860)]
+    n = 1000
+
+    def hr(i):
+        if any(s <= i < e for s, e in bouts):
+            return 170
+        e = max((e for _, e in bouts if e <= i), default=None)
+        return 120 if e is None else max(120, 170 - 0.5 * (i - e))
+
+    none = [None] * n
+    f = workout.Features("run", n, none, none, [hr(i) for i in range(n)], none, none,
+                         [True] * n, None, None, None)  # fmt: skip
+    # counted: 100-220, 400-520, 800-860; 300-380 has only 20 s before the next bout, 600-650
+    # is under 60 s
+    assert workout.hrr(f, bouts) == (30.0, 3, 120.0)
+    assert workout.hrr(f, bouts[:1]) is None  # one bout to count
+
+
+def test_heart_rate_recovery_api_usual_of_similar_sessions(tmp_path):
+    from starlette.testclient import TestClient
+
+    from trailbook.api import create_app
+
+    c = db.connect(tmp_path / "s.db")
+    c.execute("INSERT INTO persons (id, label) VALUES ('anna', 'Anna')")
+    blocks = [(600, 2.8)] + [(120, 5.0), (120, 2.6)] * 6 + [(600, 2.8)]
+    ids = [_store(c, "anna", f"2026-02-{d:02d}", "run", "run", *_session(blocks, power=False))
+           for d in (3, 6, 10, 13, 17)]  # fmt: skip
+    workout.backfill(c)
+    rows = c.execute("SELECT workout, hrr_drop, hrr_bouts, hrr_bout_s FROM activities").fetchall()
+    assert all(r["workout"] == "intervals" and r["hrr_bouts"] >= 2 for r in rows)
+    # a session with other bout lengths does not count as similar
+    c.execute("UPDATE activities SET hrr_bout_s = 600 WHERE id = ?", (ids[0],))
+    c.execute("UPDATE activities SET load = 50")  # the fitness series needs a load
+    c.commit()
+    c.close()
+    client = TestClient(create_app(tmp_path / "s.db"))
+    assert client.get(f"/api/activities/{ids[3]}").json()["hrr_usual"] is None  # 2 similar
+    a = client.get(f"/api/activities/{ids[4]}").json()  # 3 similar before it
+    drops = sorted(r["hrr_drop"] for r in rows[1:4])
+    assert a["hrr_drop"] is not None and a["hrr_usual"] == drops[1]
+    # Fitness › Heart rate recovery: each session, the median from the 3rd session on; no rides
+    days = {d["date"]: d for d in client.get("/api/fitness?person=anna&last=all").json()["series"]}
+    assert days["2026-02-03"]["hrr_run"] == rows[0]["hrr_drop"]
+    assert days["2026-02-03"]["hrr_run_median"] is None
+    assert days["2026-02-10"]["hrr_run_median"] == round(
+        sorted(r["hrr_drop"] for r in rows[:3])[1], 1
+    )
+    assert days["2026-02-17"]["hrr_run_id"] == ids[4] and days["2026-02-17"]["hrr_ride"] is None
+    # FTP in W/kg: no weight anywhere = None
+    assert days["2026-02-17"]["weight"] is None

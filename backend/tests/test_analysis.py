@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import statistics
 
 import pytest
 
@@ -76,6 +77,47 @@ def test_hr_tss_is_100_for_one_hour_at_threshold():
     assert analysis.hr_tss([170.0] * 3600, th) == pytest.approx(100, abs=0.5)
     assert analysis.hr_tss([170.0] * 1800, th) == pytest.approx(50, abs=0.5)
     assert analysis.hr_tss([120.0] * 3600, th) < 50
+
+
+def test_monotony_and_strain():
+    loads = [0] * 7 + [100] * 7 + [0]
+    days = [{"date": f"2026-01-{k + 1:02d}", "load": v} for k, v in enumerate(loads)]
+    analysis.add_monotony(days)
+    sd = statistics.pstdev
+    assert days[5]["monotony"] is None  # fewer than 7 days
+    assert days[6]["monotony"] is None and days[6]["strain"] is None  # 7 days without load
+    one = days[7]  # one day of 100 in 7
+    assert one["monotony"] == pytest.approx((100 / 7) / sd([0] * 6 + [100]), abs=0.01)
+    assert one["strain"] == pytest.approx(100 * one["monotony"], abs=1)
+    assert days[13]["monotony"] == analysis.MONOTONY_MAX  # 7 days alike
+    assert days[14]["monotony"] == pytest.approx((600 / 7) / sd([100] * 6 + [0]), abs=0.01)
+    assert analysis.MONOTONY_MAX > days[14]["monotony"] > 2  # a rest day: under the cap
+
+
+def test_critical_speed_and_power():
+    # a runner with CS 4 m/s and D' 200 m: each best time is (d - 200) / 4
+    run = [((d - 200) / 4, d) for d in (400, 1000, 1609.344, 5000)]
+    cs, d_prime = analysis.critical_model(run)
+    assert cs == pytest.approx(4) and d_prime == pytest.approx(200)
+    # a rider with CP 250 W and W' 20 kJ: the best mean power over t is 250 + 20000 / t
+    power = [(t, (250 + 20000 / t) * t) for t in (120, 300, 600, 1200)]
+    cp, w_prime = analysis.critical_model(power)
+    assert cp == pytest.approx(250) and w_prime == pytest.approx(20000)
+    assert analysis.critical_model(run[:2]) is None  # too few
+    assert analysis.critical_model([(100, 500), (200, 1000), (300, 1500)]) is None  # D' 0
+
+
+def test_hr_tss_weighs_by_sex():
+    # an hour at threshold is 100 for both; women's weights rise less steeply, so easy
+    # minutes count more and minutes above threshold less than with the men's
+    kw = {"hr_max": 190, "hr_rest": 50, "lthr": 170}
+    men, women, unset = (analysis.Thresholds(**kw, sex=s) for s in ("male", "female", None))
+    assert analysis.hr_tss([170.0] * 3600, women) == pytest.approx(100, abs=0.5)
+    easy = [120.0] * 3600
+    assert analysis.hr_tss(easy, women) > analysis.hr_tss(easy, men)
+    assert analysis.hr_tss(easy, unset) == analysis.hr_tss(easy, men)
+    hard = [185.0] * 3600
+    assert analysis.hr_tss(hard, women) < analysis.hr_tss(hard, men)
 
 
 def test_thresholds_history_and_estimates():
@@ -235,6 +277,17 @@ def test_training_api(tdb):
         assert days["2026-01-04" if "2026-01-04" in days else "2026-01-05"]["vo2_ride"] is None
         assert days["2026-01-20"]["vo2_run"] == 55.4 and days["2026-01-20"]["vo2_ride"] is None
         assert days["2026-02-01"]["vo2_ride"] == 58.0
+        assert days["2026-01-05"]["drift"] is None  # no durability yet
+    # Durability: the drift of each Easy / Long session in %, the median only from the 5th
+    c.execute("UPDATE activities SET workout = 'easy', durability_drift = 0.042")
+    c.execute("UPDATE activities SET workout = 'intervals' WHERE category = 'ride'")
+    c.commit()
+    with TestClient(api.create_app(path)) as client:
+        days = {d["date"]: d for d in client.get("/api/fitness?person=anna").json()["series"]}
+        run = days["2026-01-05"]
+        assert run["drift"] == 4.2 and run["drift_median"] is None and run["drift_id"]
+        assert days["2026-02-01"]["drift"] is None  # intervals: not a steady session
+        assert days["2026-01-07"]["drift"] is None  # no session that day
 
         cal = client.get("/api/calendar?from=2026-01-01&to=2026-01-31&person=anna").json()
         assert [a["day"] for a in cal["activities"]] == ["2026-01-05", "2026-01-06"]
@@ -256,6 +309,7 @@ def test_training_api(tdb):
         assert best5k["ever"][0]["value"] == pytest.approx(5000 / 3.5, abs=1)
         assert best5k["range"] is None
         assert {r["kind"] for r in rec["ride"]} >= {"ride", "power"}
+        assert set(rec["critical"]) == {"run", "power", "min_points"}
         rec = client.get("/api/stats/records?person=anna&years=2025").json()
         assert rec["filtered"] is True and all(r["range"] is None for r in rec["run"])
         assert client.get("/api/stats/records?person=nobody").status_code == 400
@@ -354,6 +408,15 @@ def test_ftp_is_taken_from_the_same_sport_and_can_be_corrected(tdb):
     assert ftp(ride) == 240
     a = c.execute("SELECT * FROM activities WHERE id = ?", (ride,)).fetchone()
     assert analysis.activity_thresholds(c, a).sources["ftp"] == "activity"
+
+
+def test_heart_rate_load_takes_the_persons_sex(tdb):
+    _, c = tdb
+    aid = _activity(c, "anna", "2026-03-01")
+    a = c.execute("SELECT * FROM activities WHERE id = ?", (aid,)).fetchone()
+    assert analysis.activity_thresholds(c, a).sex is None
+    c.execute("UPDATE persons SET sex = 'female' WHERE id = 'anna'")
+    assert analysis.activity_thresholds(c, a).sex == "female"
 
 
 def test_time_in_zones_from_the_stream():

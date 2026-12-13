@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.13
+
+### Added
+- Fitness: short texts under Fitness and fatigue and under Form say what the chart shows in the
+  days in view (trend, its cause, form, notable days); pointing at a date or a stretch in them
+  shows it on the charts. Analysis in the header hides them.
+- Fitness: Monotony and strain chart (Foster 1998).
+- Fitness: durability (heart rate drift of long sessions) and heart rate recovery after
+  intervals, runs and rides apart.
+- Activity: Durability tile for easy and long runs and rides, Heart rate recovery tile for
+  intervals (with your usual in similar sessions).
+- Records: critical speed under the running speed curve and critical power under the power
+  curve, from the best efforts of the period.
+- Next workout: polarization index of the last 4 weeks.
+
+### Changed
+- The heart rate load weighs by the person's sex (set in Settings); women's activities are
+  computed again after the update.
+- Fitness: the summary strip at the top is gone; the values are on the charts' pills.
+
 ## 0.2.12
 
 ### Fixed

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from datetime import date
 
+import pytest
+
 from trailbook import db, suggest
 
 BOUNDS = [100, 120, 140, 160, 180, 200]
@@ -18,6 +20,16 @@ def _act(c, day, cat, secs, zones=None, load=50):
         (f"{day}-{cat}-{secs}", f"{day}T08:00:00Z", cat, cat, secs, load,
          json.dumps({"hr": {"times": zones, "bounds": BOUNDS}}) if zones else None),
     )  # fmt: skip
+
+
+def test_polarization_index():
+    pi = suggest.polarization_index
+    assert pi(80, 5, 15) == pytest.approx(2.38, abs=0.01)  # the polarized model
+    assert pi(80, 0, 20) == pytest.approx(3.18, abs=0.01)  # no moderate time, as in the study
+    assert pi(57, 43, 0) == 0.0  # no hard time
+    assert pi(43, 0, 57) is None  # more hard than easy: not valid
+    assert pi(0, 0, 0) is None
+    assert pi(60, 30, 10) < suggest.POLARIZED_PI
 
 
 def test_split_and_suggestions(tmp_path):
@@ -36,6 +48,9 @@ def test_split_and_suggestions(tmp_path):
     _act(c, "2026-11-05", "ride", 3600, [0, 3600, 0, 0, 0, 0, 0])
     out = suggest.suggest(c, "anna", date(2026, 11, 23))
     assert out["done"] == {"easy": 9600, "moderate": 0, "hard": 0}
+    # the polarization index: 4 weeks done (the rides too), no hard time = 0
+    assert out["polarization"] == {"index": 0.0, "polarized": False, "days": 28,
+                                   "time": {"easy": 16800, "moderate": 0, "hard": 0}}  # fmt: skip
     assert out["next"]["kind"] == "long" and out["next"]["day"] == "2026-11-23"
     assert out["next"]["sport"] == "ride"  # rides fell from the usual mix
     assert out["next"]["minutes"] == 90

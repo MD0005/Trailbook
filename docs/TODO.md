@@ -41,6 +41,30 @@ download. The MCP lists metrics not imported at all as unavailable (`mcp.metrics
 - [ ] HTTPS in the local network (a certificate Claude Desktop trusts without manual steps).
 - [ ] ChatGPT and other clients: not tried.
 
+## Metrics from published research
+
+Each one: formula and source in `MANUAL.md`, decisions in `SPEC.md`; prototype on the sample data
+first and check it against real results (races, tests), not only Garmin's estimates.
+
+- [x] **Durability on the activity page** (Maunder et al. 2021, Sports Med): drift and
+      efficiency in the tiles, Easy and Long (MANUAL › Durability).
+- [x] **Durability on Fitness**: the drift of each session and the median of the last 5
+      (MANUAL › Durability).
+- [x] **Critical speed and critical power on Records** (Smyth & Muniz-Pumares 2020, MSSE; Jones
+      et al. 2010, MSSE): under the running speed curve and the power curve, from the best
+      efforts of the Time filter's period (MANUAL › Critical speed and power).
+- [ ] **Critical speed and power over time**: Fitness beside FTP and the lactate threshold; MCP
+      `get_fitness_markers` as an own estimate. Later: W′ balance on the activity chart (Skiba et
+      al. 2012, MSSE).
+- [x] **Monotony and strain on Fitness** (Foster 1998, MSSE): the last 7 days of each day
+      (MANUAL › Monotony and strain). No acute:chronic ratio as an injury risk (Impellizzeri et
+      al. 2020, IJSPP).
+- [x] **Polarization index in Next workout** (Treff et al. 2019, Front Physiol): its own segment,
+      the last 4 weeks done (MANUAL › Next workout).
+- [x] **Heart rate recovery after interval bouts** (Daanen et al. 2012, IJSPP): activity tile
+      with the usual of similar sessions (MANUAL › Heart rate recovery).
+- [x] **Heart rate recovery on Fitness**: runs and rides as two series (as VO2 max).
+
 ## To check on real devices
 
 - [ ] Claude Desktop (free plan): install `trailbook.mcpb`, connect, ask a multi-year

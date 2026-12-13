@@ -627,11 +627,19 @@ takes longer.
   the limit (1,3 ×); the bar ends at 1,6 × (further when the value goes past it). Hatched: the
   estimated fatigue on the day of the last planned workout, with their estimated loads (only
   when it is higher than now), coloured by its own level. Shown before the form: fatigue says
-  whether the load is too much, the form whether you are rested today.
+  whether the load is too much, the form whether you are rested today. The limits are Gabbett's
+  (2016, Br J Sports Med 50: 273–280); later work questions the ratio as an injury predictor
+  (Impellizzeri et al. 2020, IJSPP 15: 907–913), so the tile speaks of load only.
 - Why not Garmin's zones alone: their zone 4 ends near the lactate threshold, so it is mostly
   between the thresholds (moderate), and most of zone 3 is below the aerobic threshold (easy).
 - **Models** (easy / moderate / hard): Polarized 80 / 5 / 15, Pyramidal 75 / 20 / 5, Threshold
   55 / 35 / 10.
+- **Polarization** (`suggest.polarization_index`, `PI_DAYS`, `POLARIZED_PI`): its own segment
+  after the split, from the sessions done in the last 4 weeks (28 days, today included; no
+  plan), split the same way. Treff et al. (2019, Front Physiol 10: 707): PI = log₁₀(easy ÷
+  moderate × hard × 100), the shares as fractions; over 2,00 polarized. No hard time: 0; more
+  hard than easy: no value (not valid in the study); no moderate time: 0,01 for it and 0,01 off
+  hard, as in the study (80 / 0 / 20 → 3,18). The polarized model (80 / 5 / 15) gives 2,38.
 - **The next session**, the first rule that fits:
   1. Form below −30: rest.
   2. A hard day (≥ 10 min hard) yesterday or today and form below +5: easy (rest with form below
@@ -918,7 +926,9 @@ Every sport. The first method the activity has data for; duration = the timer ti
 2. **Running pace** — h × intensity² × 100, intensity = average speed ÷ threshold speed. Outdoor runs, only
    with a threshold pace set by the person.
 3. **Heart rate** — TRIMP per second: HRr = (HR − rest) ÷ (max − rest), weight =
-   HRr × 0,64 × e^(1,92 × HRr), summed per minute and divided by 60 min × the weight at
+   HRr × 0,64 × e^(1,92 × HRr) for men, HRr × 0,86 × e^(1,67 × HRr) for women (Banister's
+   constants, Morton, Fitz-Clarke & Banister 1990; the sex from Settings › People, not set: the
+   men's; changing it recomputes the person's load), summed per minute and divided by 60 min × the weight at
    threshold HR, × 100. Needs ≥ 60 s of heart rate; without a stream: the average HR over the
    timer time. A second has heart rate from its own sample or the one at most 10 s before; timer
    time without it (sparse recording, a strap that dropped out) counts at the activity's average
@@ -956,6 +966,132 @@ Every sport. The first method the activity has data for; duration = the timer ti
 A changed threshold recomputes all of the person's activities. The ⚠ on the Fitness page:
 resting HR default or HR max from the recordings (not accepted with *Use estimate*), or a
 year using watch values more than 365 days away.
+
+### Chart summaries (Fitness and fatigue, Form)
+
+A few sentences under each of the two charts about the days in view (Time filter and zoom),
+written in the browser from the chart's own data and the period's activities (`summaries.js`;
+rules, not AI: the same days always give the same text).
+
+- **Facts.** Each fact has a condition it must meet in the data and a priority. Priority 0-1
+  always (the shape of the line, its cause, the state at the end, the last 7 days), 2-3 while
+  the text stays under ~650 characters, 4-5 only to reach ~330; at most 6 sentences, told in
+  order: shape → cause → details → fatigue → the last 7 days. What counts, in this order:
+  quality, accuracy, depth, length; no sentence is added only to fill.
+- **Shape of fitness.** Phases of at least 21 days (rise, fall, hold: a change under 8 % of the
+  period's range, at least 2,5), found at weekly turning points and moved to the real high or
+  low within 6 days; told as a path of at most 4 moves, the high and the low always on it.
+- **Cause.** The 6 weeks before the last turn against the time after it: activities a week,
+  weekly load, the sport that changed most (≥ 30 a week and ≥ 30 % of the change), the longest
+  break (≥ 5 days without load). With a load within 12 % of before: the model's own reason
+  (fitness rises while the weekly load is above 7 × fitness). "Most of the drop" only when
+  ≥ 60 % of it came after the turn and no similar drop came before.
+- **Other facts.** Ramp rate over 8 (only with fitness ≥ 10), the heaviest week (> 1,4 × the
+  usual), the busiest and the quietest month (periods ≥ 120 days), sports' share of the load,
+  rest days, the biggest session. Form: the zone at the end and its meaning, the change in 7
+  days, time in each zone, overreaching days, the most tired and the freshest day with their
+  cause (a session the day before, a break, a lighter week), the biggest one-day drop, the
+  rhythm of hard blocks and easier weeks.
+- **Reading hints**, at most two per text, only where they explain what is in view: the gap
+  between the lines is the form below; a fatigue peak that fitness barely shows; what a
+  fitness of 45 means in load a week; form shows a session the day after; below zero is normal
+  while building; the colour of the bands (not when they are hidden).
+- **Edge cases.** Under 3 days: no text. No load in the period, or too little training for a
+  trend (under one activity in two weeks, or fitness under 8): the activities themselves and
+  the fade since, no trends. History starting inside the period, a period ending in the past
+  ("on 31 Oct" and the past tense instead of "now"), Fatigue hidden (nothing about it), years
+  that are not side by side (the last stretch only).
+- **Columns.** The sentences go into columns by topic: Fitness (shape, cause, details) ·
+  Fatigue (with the gap to fitness) · Last 7 days, and Now (or the last day of a past period:
+  the zone, the last 7 days) · In this period (time in zones, the rhythm) · Notable days. In a
+  column a sentence leaves out what its title says ("You were fresh…", "A light load: …").
+  When only one column would have text, the text stays one paragraph.
+- **On the chart.** Each date and stretch the text names is underlined with dots: pointing at
+  a date shows that day on the charts (the line and its values), pointing at a stretch (a rise
+  or drop of the line, a break, a week, the last 7 days) shades its days. **Analysis** in the
+  header hides the texts.
+- **Wording.** Several phrasings for the sentences that come nearly every time, chosen by the
+  period, so a different period reads differently and the same one the same.
+
+## Durability (activity page tiles, Fitness › Durability)
+
+Code: `workout.durability`, run by the training type detection (stored in
+`activities.durability_drift` / `durability_ef`); shown only for Easy and Long.
+
+- **Activities**: runs, and rides with a power meter (a ride's speed depends too much on the
+  wind); at least 45 min of moving seconds with heart rate (`DURABILITY_MIN_S`).
+- **Seconds**: moving (the training type detection's motion), with heart rate and the value;
+  the first 10 min of them are the warm-up and left out (`DURABILITY_WARMUP_S`); the rest is
+  split into two halves of the same number of seconds.
+- **Efficiency**: runs — the mean grade-adjusted speed (m/min; Minetti, grade over the next
+  100 m) ÷ the mean heart rate; rides — the weighted power of those seconds ÷ the mean heart
+  rate. The tile shows the efficiency of both halves together.
+- **Drift** = (efficiency of the first half − of the second) ÷ of the first; positive = each
+  heartbeat gave less speed or power later on. Heat raises it.
+- **Scale** (tooltip and Manual): drift under 5 % steady, 5–10 % tiring or hot, over 10 % much —
+  a common coaching rule, not from the study. Efficiency has no fixed scale (it depends on the
+  person): compare it with similar sessions.
+- **Fitness › Durability** (`/api/fitness`: `drift`, `drift_median`, `drift_id`, `drift_type` per
+  day): a dot per Easy or Long session with a drift (a day with several keeps the longest), the
+  sport icon under the axis opens it; the line is the median drift of the last 5 sessions
+  (`DRIFT_MEDIAN_N`; one odd session does not move it; those before the shown range included; none before the 5th), coloured by the
+  scale above, its zones as bands behind it.
+- Source: Maunder et al. (2021), Sports Med 51: 1619–1628 (durability as the change over a long
+  session); the half-to-half drift is a common way to measure it, not the study's protocol.
+
+## Monotony and strain (Fitness)
+
+Code: `analysis.add_monotony` (`/api/fitness`: `monotony`, `strain` per day).
+
+- **Days**: for each day the last 7 (`MONOTONY_DAYS`), rest days with a load of 0; none for the
+  first 6 days of the history and for 7 days without any load.
+- **Monotony** = the mean daily load ÷ its standard deviation (population); 7 days all alike
+  (no spread) take `MONOTONY_MAX` = 4. Zones: under 1,5 varied, 1,5–2 uniform, over 2
+  monotonous — a common coaching rule, not from the study.
+- **Strain** = the load of the 7 days × monotony; no fixed zones (the study found thresholds
+  individual): the pills show the latest and the highest of the period.
+- Source: Foster (1998), MSSE 30: 1164–1168 (weekly monotony and strain; illness mostly when
+  an athlete went past their own strain threshold). Trailbook takes the last 7 days of each day
+  instead of calendar weeks.
+
+## Heart rate recovery (activity page tile, Fitness › Heart rate recovery)
+
+Code: `workout.hrr` (stored by the training type detection: `activities.hrr_drop`, `hrr_bouts`,
+`hrr_bout_s`), the usual value in `api.activity` (`hrr_usual`).
+
+- **Bouts**: the detected work bouts of an Intervals session, `HRR_MIN_BOUT_S` (60 s) or longer,
+  with at least `HRR_S` (60 s) before the next bout or the end of the activity.
+- **Drop** = the mean heart rate of the last `HRR_AVG_S` (5) s of the bout − the mean of the 5 s
+  around 60 s later. The session's value: the median of at least `HRR_MIN_BOUTS` (2) bouts.
+- **Usual**: the median of the last `HRR_USUAL_N` (5) earlier Intervals sessions (the type in
+  force) of the same sport whose median bout length is within ±`HRR_SIMILAR` (30 %) of this
+  one's; at least `HRR_USUAL_MIN` (3), else "no similar sessions yet".
+- Shown only under Intervals, in the column with fewer tiles (as Durability).
+- **Fitness › Heart rate recovery** (`/api/fitness`: `hrr_run`, `hrr_ride` with `_median`,
+  `_id`): runs and rides apart, each session a dot (the day's last), the line the median of the
+  last `HRR_MEDIAN_N` (5) sessions of the sport, from the 3rd one on (interval sessions are few);
+  earlier sessions than the shown range count too.
+- Source: Daanen et al. (2012), IJSPP 7: 251–260 (a systematic review: HRR mostly rose with the
+  training status; age, heat and the intensity and duration before it make values hard to
+  compare, hence similar sessions only).
+
+## Critical speed and power (Statistics › Records)
+
+Code: `analysis.critical_model`, called by `/api/stats/records` (`critical`: `run` {cs m/s,
+d_prime m, n}, `power` {cp W, w_prime J, n}, `min_points`).
+
+- **Model**: distance = critical speed × time + D′ (rides: work = critical power × time + W′),
+  a least-squares line through the best efforts; None (shown as –) with fewer than 3 points
+  (`CRITICAL_MIN_POINTS`) or a slope or intercept not above 0.
+- **Efforts**: the bests the curve beside shows — of the Time filter's period, else of all time.
+  Runs: 400 m, 1 km, 1 mile, 5 km (`CS_DISTANCES_M`; time = the best time). Rides: 2, 5, 10,
+  20 min of power (`CP_DURATIONS_S`; work = power × time), outdoor and indoor.
+- **Shown**: a dashed line at CS (as speed) or CP on the curve with its pill, and under the
+  curve "Max critical speed 4:14 /km · D′ 115 m" or "Max critical power 258 W · W′ 15,3 kJ"
+  ("Max": the peak of the period, not today's value).
+- Source: Smyth & Muniz-Pumares (2020), MSSE 52: 2637–2645 (CS from raw training data,
+  400 m–5 km); Jones et al. (2010), MSSE 42: 1876–1890 (the CP model). Using training bests
+  for CP instead of tests is Trailbook's choice.
 
 ## Imported files without a time zone (GPX, TCX, Strava, some FIT)
 

@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import sqlite3
+import statistics
 import uuid
 import zipfile
 from calendar import monthrange
@@ -400,6 +401,8 @@ def activity_filters(q, alias: str = "a", person: bool = True) -> tuple[list[str
 
 
 _WORKOUT = "COALESCE(workout_override, workout)"  # training type in force
+DRIFT_MEDIAN_N = 5  # Fitness › Durability: the line is the median drift of this many sessions
+HRR_MEDIAN_N = 5  # Fitness › Heart rate recovery: the line is the median of this many sessions
 
 
 def _workout_filter(q) -> tuple[list[str], list]:
@@ -656,6 +659,9 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                     "stale_days": analysis.STALE_DAYS,
                     "power_min_share": analysis.POWER_MIN_SHARE,
                     "ftp_groups": list(analysis.FTP_GROUPS),
+                    # Manual › Fitness › Durability
+                    "durability_min_s": workout.DURABILITY_MIN_S,
+                    "durability_warmup_s": workout.DURABILITY_WARMUP_S,
                 },
                 # the small charts of Activities › Charts (Manual › Activity charts)
                 "tile_chart_rules": tilechart.RULES,
@@ -900,13 +906,19 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         if fields.get("sex") not in (None, "male", "female"):
             raise HTTPException(400, "sex must be male, female or null")
         with closing(conn()) as c:
-            if c.execute("SELECT 1 FROM persons WHERE id = ?", (pid,)).fetchone() is None:
+            old = c.execute("SELECT sex FROM persons WHERE id = ?", (pid,)).fetchone()
+            if old is None:
                 raise HTTPException(404, "person not found")
             for key, value in fields.items():
                 c.execute(f"UPDATE persons SET {key} = ? WHERE id = ?", (value, pid))
-            return JSONResponse(
-                dict(c.execute("SELECT * FROM persons WHERE id = ?", (pid,)).fetchone())
-            )
+            # the heart rate load weighs by sex (analysis.TRIMP_WEIGHTS; not set = male)
+            resex = "sex" in fields and (fields["sex"] or "male") != (old["sex"] or "male")
+            if resex:
+                analysis.reset_person(c, pid)
+            person = dict(c.execute("SELECT * FROM persons WHERE id = ?", (pid,)).fetchone())
+        if resex:
+            job.start(trigger="analysis")
+        return JSONResponse(person)
 
     # ---- together: activities two people did together (together.py) ------------------
 
@@ -1166,6 +1178,25 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             )
             a["tempo_hr"] = round(lt * workout.RULES["tempo_hr"])
             a["workout_options"] = list(workout.options(row["activity_type"]))
+            # heart rate recovery: the usual of the earlier similar Intervals sessions
+            a["hrr_usual"] = None
+            if row["hrr_drop"] is not None and row["hrr_bout_s"]:
+                bs = row["hrr_bout_s"]
+                prev = [
+                    r[0]
+                    for r in c.execute(
+                        f"""SELECT hrr_drop FROM activities
+                            WHERE person_id = ? AND category IS ? AND id != ?
+                              AND start_time_utc < ? AND {_WORKOUT} = 'intervals'
+                              AND hrr_drop IS NOT NULL AND hrr_bout_s BETWEEN ? AND ?
+                            ORDER BY start_time_utc DESC LIMIT ?""",
+                        (row["person_id"], row["category"], aid, row["start_time_utc"],
+                         bs * (1 - workout.HRR_SIMILAR), bs * (1 + workout.HRR_SIMILAR),
+                         workout.HRR_USUAL_N),
+                    )
+                ]  # fmt: skip
+                if len(prev) >= workout.HRR_USUAL_MIN:
+                    a["hrr_usual"] = round(statistics.median(prev), 1)
             a["laps"] = [
                 dict(r)
                 for r in c.execute("SELECT * FROM laps WHERE activity_id = ? ORDER BY idx", (aid,))
@@ -2101,6 +2132,71 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                 (pid,),
             ):
                 vo2[r["category"]][r["day"]] = r["v"]
+            # Durability: the heart rate drift of each Easy and Long session (workout.durability),
+            # in %; a day with several keeps the longest one
+            drift_rows = c.execute(
+                f"""SELECT id, {day} AS day, durability_drift AS v, activity_type, time_s
+                    FROM activities
+                    WHERE person_id = ? AND durability_drift IS NOT NULL
+                      AND {_WORKOUT} IN ('easy', 'long')
+                    ORDER BY start_time_utc""",
+                (pid,),
+            ).fetchall()
+            # Heart rate recovery: each Intervals run and ride (workout.hrr), in bpm
+            hrr_rows = c.execute(
+                f"""SELECT id, category, {day} AS day, hrr_drop AS v FROM activities
+                    WHERE person_id = ? AND hrr_drop IS NOT NULL AND category IN ('run', 'ride')
+                      AND {_WORKOUT} = 'intervals'
+                    ORDER BY start_time_utc""",
+                (pid,),
+            ).fetchall()
+            # body weight for FTP in W/kg: the weigh-ins (as Wellbeing › Body), else the latest
+            # weight set in Settings or read from the watch
+            weighed = {r["day"]: r["weight"] for r in wellbeing.body_rows(c, pid, "0000", "9999")}
+            set_w = c.execute(
+                """SELECT weight FROM (
+                       SELECT weight, valid_from AS t FROM person_thresholds
+                       WHERE person_id = ? AND weight IS NOT NULL
+                       UNION ALL SELECT watch_weight, start_time_utc FROM activities
+                       WHERE person_id = ? AND watch_weight IS NOT NULL)
+                   ORDER BY t DESC LIMIT 1""",
+                (pid, pid),
+            ).fetchone()
+        hrr: dict[str, dict[str, dict]] = {"run": {}, "ride": {}}
+        hrr_recent: dict[str, list[float]] = {"run": [], "ride": []}
+        for r in hrr_rows:
+            # per sport the median of the last HRR_MEDIAN_N sessions (from HRR_USUAL_MIN on:
+            # interval sessions are few)
+            g = r["category"]
+            hrr_recent[g] = [*hrr_recent[g][-(HRR_MEDIAN_N - 1) :], r["v"]]
+            rec = hrr_recent[g]
+            med = statistics.median(rec) if len(rec) >= workout.HRR_USUAL_MIN else None
+            hrr[g][r["day"]] = {"v": r["v"], "id": r["id"], "med": med}  # the day's last session
+        for d in series:
+            for g in ("run", "ride"):
+                x = hrr[g].get(d["date"])
+                d[f"hrr_{g}"] = x["v"] if x else None
+                d[f"hrr_{g}_median"] = round(x["med"], 1) if x and x["med"] is not None else None
+                d[f"hrr_{g}_id"] = x["id"] if x else None
+        drift: dict[str, dict] = {}
+        recent: list[float] = []
+        for r in drift_rows:
+            # the median of the last DRIFT_MEDIAN_N sessions (those before the shown range too):
+            # one odd session (a heart rate dropout, a pause) does not move it
+            recent = [*recent[-(DRIFT_MEDIAN_N - 1) :], r["v"] * 100]
+            med = statistics.median(recent) if len(recent) == DRIFT_MEDIAN_N else None
+            prev = drift.get(r["day"])
+            if prev is None or (r["time_s"] or 0) >= prev["time_s"]:
+                prev = {"v": r["v"] * 100, "id": r["id"], "type": r["activity_type"]}
+                prev["time_s"] = r["time_s"] or 0
+            drift[r["day"]] = {**prev, "med": med}  # the median after the day's last session
+        for d in series:
+            x = drift.get(d["date"])
+            d["drift"] = round(x["v"], 1) if x else None
+            d["drift_median"] = round(x["med"], 1) if x and x["med"] is not None else None
+            d["drift_id"] = x["id"] if x else None
+            d["drift_type"] = x["type"] if x else None
+        analysis.add_monotony(series)  # over the whole series, so the first shown days have it
         # Ramp rate: fitness change over the last 7 days (from the whole series, so the
         # first days of a shown range have it too).
         for i, d in enumerate(series):
@@ -2147,6 +2243,10 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         for name, by_day in fields.items():
             for d, v in zip(series, garminweb.fill_forward(days, by_day), strict=True):
                 d[name] = v
+        # the weight of each day for FTP in W/kg: the latest weigh-in up to it, else the one set
+        fallback = set_w[0] if set_w else None
+        for d, v in zip(series, garminweb.fill_forward(days, weighed), strict=True):
+            d["weight"] = v if v is not None else fallback
         return JSONResponse(
             {
                 "series": shown,
@@ -2577,7 +2677,33 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                             k: r[k] for k in r.keys() if k not in drop
                         }
         groups = {g: [e for e in out.values() if e["group"] == g] for g in RECORD_KINDS}
-        return JSONResponse({"filtered": bool(shared), **groups, "segments": list(segs.values())})
+        return JSONResponse(
+            {"filtered": bool(shared), **groups, "segments": list(segs.values()),
+             "critical": _critical(out.values(), bool(shared))}
+        )  # fmt: skip
+
+    def _critical(efforts, filtered: bool) -> dict:
+        """Critical speed (runs) and power (rides) from the best efforts shown: those of the Time
+        filter, else of all time (analysis.critical_model)."""
+        best: dict[tuple[str, float], float] = {}
+        for e in efforts:
+            r = e["range"] if filtered else (e["ever"] or [None])[0]
+            if r is None or r["value"] is None:
+                continue
+            if e["group"] == "run" and e["kind"] == "pace" and e["key"] in analysis.CS_DISTANCES_M:
+                k = ("run", e["key"])  # seconds: the fastest counts
+                best[k] = min(best.get(k, r["value"]), r["value"])
+            elif e["kind"] == "power" and e["key"] in analysis.CP_DURATIONS_S:
+                k = ("power", e["key"])  # watts: the highest counts
+                best[k] = max(best.get(k, r["value"]), r["value"])
+        run = [(t, d) for (g, d), t in best.items() if g == "run"]
+        power = [(s, w * s) for (g, s), w in best.items() if g == "power"]
+        cs, cp = analysis.critical_model(run), analysis.critical_model(power)
+        return {
+            "run": {"cs": round(cs[0], 3), "d_prime": round(cs[1]), "n": len(run)} if cs else None,
+            "power": {"cp": round(cp[0]), "w_prime": round(cp[1]), "n": len(power)} if cp else None,
+            "min_points": analysis.CRITICAL_MIN_POINTS,
+        }
 
     # The latest record event: what the add-on pushes to Home Assistant as
     # sensor.trailbook_records (records.py).

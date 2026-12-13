@@ -8,7 +8,8 @@ activities, so the next run recomputes their load.
 Training load, first method that has the data (SPEC §7.3):
   1. power       — power stream + FTP
   2. pace        — running types, speed + threshold pace
-  3. heart rate  — heart rate + threshold HR (TRIMP-based, Banister)
+  3. heart rate  — heart rate + threshold HR (TRIMP-based, Banister; weights by the
+                   person's sex)
   4. none
 Thresholds, per field (SPEC §7.3): a value the person set in Settings (`person_thresholds`,
 latest row valid on the activity day) replaces the one from the watch; the watch value
@@ -26,6 +27,7 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
+import statistics
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -124,6 +126,7 @@ class Thresholds:
     ftp: float | None = None
     threshold_pace: float | None = None  # s/km
     sources: dict | None = None  # field → "set" | "watch" | "auto" | "default"
+    sex: str | None = None  # the person's ("male" | "female"; None: not set) — TRIMP weights
 
 
 def auto_hr_max(conn: sqlite3.Connection, person_id: str) -> int | None:
@@ -599,6 +602,32 @@ def steepest_at(
     return best
 
 
+# Critical speed and power (Statistics › Records, MANUAL › Critical speed and power): the
+# two-parameter model, distance (or work) = critical speed (power) × time + D′ (W′), a straight
+# line fitted to the best efforts of a period. Runs: the best times over these distances
+# (Smyth & Muniz-Pumares 2020); rides: the best mean power over these durations.
+CS_DISTANCES_M = (400, 1000, 1609.344, 5000)
+CP_DURATIONS_S = (120, 300, 600, 1200)
+CRITICAL_MIN_POINTS = 3
+
+
+def critical_model(points: list[tuple[float, float]]) -> tuple[float, float] | None:
+    """(time s, distance m or work J) of the best efforts -> (slope, intercept) of the least
+    squares line: critical speed (m/s) or power (W), and D′ (m) or W′ (J). None with fewer than
+    CRITICAL_MIN_POINTS points or a line that makes no sense (slope or intercept not above 0)."""
+    if len(points) < CRITICAL_MIN_POINTS:
+        return None
+    n = len(points)
+    mt = sum(t for t, _ in points) / n
+    my = sum(y for _, y in points) / n
+    var = sum((t - mt) ** 2 for t, _ in points)
+    if var <= 0:
+        return None
+    slope = sum((t - mt) * (y - my) for t, y in points) / var
+    intercept = my - slope * mt
+    return (slope, intercept) if slope > 0 and intercept > 0 else None
+
+
 def normalized_power(power_1hz: list[float | None]) -> float | None:
     """Weighted power: 4th-power mean of the 30 s rolling average (missing samples = 0 W)."""
     p = [v or 0.0 for v in power_1hz]
@@ -612,8 +641,14 @@ def normalized_power(power_1hz: list[float | None]) -> float | None:
     return (sum(fourth) / len(fourth)) ** 0.25
 
 
-def _trimp_weight(hrr: float) -> float:
-    return hrr * 0.64 * math.exp(1.92 * hrr)
+# Banister's TRIMP weighting y = a · e^(b · HRr) (Morton, Fitz-Clarke & Banister 1990): the
+# blood lactate rise with heart rate differs between men and women. Sex not set: men's.
+TRIMP_WEIGHTS = {"male": (0.64, 1.92), "female": (0.86, 1.67)}
+
+
+def _trimp_weight(hrr: float, sex: str | None = None) -> float:
+    a, b = TRIMP_WEIGHTS.get(sex or "male", TRIMP_WEIGHTS["male"])
+    return hrr * a * math.exp(b * hrr)
 
 
 def hr_tss(
@@ -630,7 +665,7 @@ def hr_tss(
     span = th.hr_max - th.hr_rest
 
     def weight(v: float) -> float:
-        return _trimp_weight(min(1.0, max(0.0, (v - th.hr_rest) / span)))
+        return _trimp_weight(min(1.0, max(0.0, (v - th.hr_rest) / span)), th.sex)
 
     trimp = 0.0
     total = 0.0
@@ -645,7 +680,7 @@ def hr_tss(
         return None
     if seconds > samples:
         trimp += weight(avg_hr or total / samples) * (seconds - samples) / 60.0
-    ref = 60.0 * _trimp_weight(min(1.0, (th.lthr - th.hr_rest) / span))
+    ref = 60.0 * _trimp_weight(min(1.0, (th.lthr - th.hr_rest) / span), th.sex)
     return trimp / ref * 100.0 if ref > 0 else None
 
 
@@ -904,6 +939,11 @@ def activity_thresholds(
     if a["ftp_override"]:  # the person corrected the FTP of this activity
         th.ftp = a["ftp_override"]
         th.sources = {**(th.sources or {}), "ftp": "activity"}
+    sexes = (cache if cache is not None else {}).setdefault("sex", {})
+    if pid not in sexes:
+        row = conn.execute("SELECT sex FROM persons WHERE id = ?", (pid,)).fetchone()
+        sexes[pid] = row[0] if row else None
+    th.sex = sexes[pid]
     return th
 
 
@@ -1052,6 +1092,29 @@ def fitness_series(loads: dict[str, float], until: date | None = None) -> list[d
         )  # fmt: skip
         day += timedelta(days=1)
     return out
+
+
+# Monotony and strain (Foster 1998; MANUAL › Monotony and strain): over the last MONOTONY_DAYS
+# days, rest days counting as 0 - monotony = the mean daily load ÷ its standard deviation,
+# strain = the load of those days × monotony. Seven days all alike (no spread) take MONOTONY_MAX.
+MONOTONY_DAYS = 7
+MONOTONY_MAX = 4.0
+
+
+def add_monotony(series: list[dict]) -> None:
+    """Adds `monotony` and `strain` to each day of a fitness series (consecutive days, `load`);
+    None for the first days and for a week without any load."""
+    loads = [d["load"] for d in series]
+    for i, d in enumerate(series):
+        week = loads[max(0, i - MONOTONY_DAYS + 1) : i + 1]
+        mean = sum(week) / MONOTONY_DAYS
+        if len(week) < MONOTONY_DAYS or mean <= 0:
+            d["monotony"] = d["strain"] = None
+            continue
+        sd = statistics.pstdev(week)
+        mono = min(MONOTONY_MAX, mean / sd) if sd > 0 else MONOTONY_MAX
+        d["monotony"] = round(mono, 2)
+        d["strain"] = round(sum(week) * mono)
 
 
 # ---- daily values from the watch (Calendar) ------------------------------------------------

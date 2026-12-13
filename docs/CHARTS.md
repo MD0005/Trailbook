@@ -31,6 +31,17 @@ served locally. Local variations are allowed; the base stays the same.
    ("Charts: 5 of 12", "Options" with the X-axis and other chart settings); **Reset** is a refresh pictogram in the top
    right corner of the plot area. Dragging a chart card (its title or margin, not the plot)
    changes the order of the charts.
+   A chart built on a published study says so right after its title, in the title's font,
+   small (11 px), regular and lighter than the muted text (62 % of `--muted` on the card): "Based
+   on Banister et al. (1975)" (`source` of the series:
+   text and a `#/manual/<tab>/<section>` link). A click opens that Manual section, which ends
+   with a **Source** panel (the study, what Trailbook takes from it, a free copy when there is one).
+   The caption sits beside what is based on the study, never on a whole panel: in a panel of
+   tiles (Calendar › Next workout) it is a line under the tile's label, only on those tiles.
+   A narrow tile (activity page › Durability) drops "Based on" from the line and keeps it in
+   the tooltip. A value that is no study's gets no "Based on" (training types: Trailbook's own
+   rules); a company's estimate names its maker in the same style ("Garmin's estimate" in the
+   Effect tile → Manual › Training effect).
 9. **Font**: Roboto.
 10. **Colours** (light and dark): grid, frame and pin lines use the theme tokens `--chart-grid`,
     `--chart-frame`, `--chart-pin` (soft in dark mode, pins clearly visible); switching the theme
@@ -253,9 +264,11 @@ The activity charts of both people, one column each (SPEC §10a), coupled on one
 One chart group over the days of the Time filter. **Date axis**: even steps chosen by what
 fits (a week, 1, 2, 3 or 6 months, a year); month ticks read "Mar", week ticks "3 Mar"; the
 first tick and every January carry the year on a second line; no axis title. The x flag
-shows the exact date ("14 Apr 2026", no weekday; also on the segment charts). The header toggles Fitness and Form show
-or hide one chart without redrawing the others (`api.show`). Order: dragged like on the
-activity page (`ui_settings` key `fitness-chart-order`).
+shows the exact date ("14 Apr 2026", no weekday; also on the segment charts). The header's
+Charts badge shows or hides one chart without redrawing the others (`api.show`); a unit switched
+on a chart (Cycling FTP › Unit) draws only that chart again, the page stays where it is
+(`api.replace`). Order: dragged like on the activity page (`ui_settings` key
+`fitness-chart-order`); a chart added later goes right after the one it follows in the code.
 
 **Value pills** on the right instead of stats or a legend (their column is as wide as the
 widest pill): each pill sits at the height of
@@ -283,7 +296,19 @@ equally); hovering one marks its point. A pinned value shows every series of the
   name in their corner; the grid lines and y labels sit exactly on the zone limits
   (−30, −10, 5, 25); the line takes the colour of its zone. Pills: Form (end of the period),
   Freshest and Most tired, each in the colour of the zone it is in.
-- No ramp rate chart: it is the slope of the fitness line, shown as a number in the summary.
+- **Summaries** under Fitness and fatigue and under Form (`summary` of a series, `summaries.js`):
+  a few sentences about the days in view, written again when the Time filter or the zoom
+  changes. Quiet text (12 px, muted) in up to three columns by topic, each under a small title
+  (Fitness · Fatigue · Last 7 days; Now · In this period · Notable days; one under another
+  below 900 px; a text that fits one column, e.g. with little training, stays a plain
+  paragraph). Shown or hidden for all charts at once by **Analysis** in the header (on every
+  time the page is entered). Plain text, not a link (the source is the chart's "Based on").
+  Dates and stretches in it have a dotted underline: hovering a date draws the cursor line on
+  that day on every chart (values in the tooltip), hovering a stretch ("eased to 43 on 12 Oct",
+  "a 7-day break from 22 Sep", "Last 7 days") shades those days on every chart. How the text is
+  put together: MANUAL › Chart summaries.
+- No ramp rate chart: it is the slope of the fitness line; the Fitness text names a week when
+  fitness rose by more than 8.
 
 `chartGroup` options used here: `kind: "date"`, `lines`, `tags`, `zones`, `invert`,
 `yMin` / `yMax`, `ySplits`, `height`, `hidden` + `api.show(key, on)`.

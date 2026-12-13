@@ -15,7 +15,8 @@ const MANUAL_TABS = [
   ["charts", "Activity charts", svg(`<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 16v-3M10.5 16v-6M14 16v-4M17.5 16v-7"/>`)],
 ];
 
-async function renderManual(tab) {
+// `section`: a section to open (#/manual/<tab>/<section>, e.g. from a chart's "Based on …").
+async function renderManual(tab, section) {
   if (tab === "kinds") tab = "types"; // old link
   tab = MANUAL_TABS.some(([k]) => k === tab) ? tab : "types";
   MAN_MISSING.clear();
@@ -35,6 +36,12 @@ async function renderManual(tab) {
   });
   view.querySelectorAll("[data-goto-tab]").forEach((b) => b.onclick = () => { location.hash = "#/manual/" + b.dataset.gotoTab; });
   fitManualTables(view);
+  const target = section && document.getElementById("m-" + section);
+  if (target) {
+    target.scrollIntoView({ block: "start" });
+    target.classList.add("man-hit"); // a short highlight: this is the section the link meant
+    setTimeout(() => target.classList.remove("man-hit"), 1600);
+  }
 }
 
 // Fitted tables: when a table's text fits on one line per cell, every column keeps its natural
@@ -92,6 +99,9 @@ const mTiles = (tiles) => `<div class="method-steps man-tiles" style="--cols:${t
 const mRows = (rows, head = ["", ""]) => mTable(head, rows.map(([n, x], i) => [`<span class="man-n">${i + 1}</span><b>${n}</b>`, x]), ["fit", "*"]);
 const mTerms = (terms) => mTable(["Term", "Meaning"], terms.map(([t, d]) => [`<b>${t}</b>`, d]), ["fit", "*"]);
 const mPanel = (title) => `<div class="panel-title man-panel">${title}</div>`;
+// The study a section is based on (the charts' "Based on …" opens its section): [label, text] rows.
+const mDoi = (doi, text) => `<a class="man-link" href="https://doi.org/${doi}" target="_blank" rel="noopener">${text}</a>`;
+const mSource = (rows) => `${mPanel("Source")}${mTable(["", ""], rows.map(([l, t]) => [`<b>${l}</b>`, t]), ["fit", "*"])}`;
 
 // What each training type is and does — the same words everywhere.
 const TYPE_TEXT = {
@@ -225,6 +235,13 @@ function manualTypes() {
         ["Bout, recovery", "A hard stretch of an interval session and the easier stretch after it."],
       ]),
     },
+    {
+      id: "source", title: "Where it comes from", sum: "Trailbook's own rules, not a study",
+      body: mSource([
+        ["Rules", "Trailbook's own rules, not a study: the limits are round numbers relative to your threshold heart rate, FTP and your own typical sessions. The names are the usual coaching words."],
+        ["Grade-adjusted speed", `Minetti, Moia, Roi, Susta & Ferretti (2002). <i>Energy cost of walking and running at extreme uphill and downhill slopes.</i> Journal of Applied Physiology 93: 1039–1046 (${mDoi("10.1152/japplphysiol.01177.2001", "article")}).`],
+      ]),
+    },
   ];
 }
 
@@ -257,6 +274,10 @@ function manualEffect() {
           ["Anaerobic, 0–5", "The effect on short, very hard efforts: how much of the session was above your aerobic maximum."],
           ["Primary benefit", "The one thing the session trained most: Base, Tempo, Threshold…"],
           ["Source", "Garmin Connect only — not in the activity file. Activities from a folder or a ZIP have it once matched with Connect."],
+        ])}
+        ${mSource([
+          ["Method", "Garmin (Firstbeat Analytics): EPOC — the extra oxygen the body uses after exercise — estimated from heart rate and turned into the 0–5 scale. A company method described in white papers, not an open study."],
+          ["Read more", `<a class="man-link" href="https://www.firstbeat.com/en/science-and-physiology/epoc-and-training-effect/" target="_blank" rel="noopener">EPOC and training effect</a> (Firstbeat).`],
         ])}`,
     },
     {
@@ -406,7 +427,11 @@ function manualFitness() {
           ["<b>No load</b>", "–", "No power and no heart rate (e.g. strength without a strap): in totals, not in fitness."],
         ], ["fit", "fit", "*"])}
         ${mPanel("Heart rate in detail")}
-        <p>Each second: HRr = (HR − resting) ÷ (HR max − resting), weight = HRr × 0,64 × e<sup>1,92 × HRr</sup>. The weights are summed and divided by one hour at threshold HR. Hard minutes weigh more than easy ones; at least one minute of heart rate is needed. Timer time without samples (sparse recording, a strap that dropped out) counts at the activity's average heart rate.</p>`,
+        <p>Each second: HRr = (HR − resting) ÷ (HR max − resting), weight = HRr × 0,64 × e<sup>1,92 × HRr</sup> for men, HRr × 0,86 × e<sup>1,67 × HRr</sup> for women (Banister; sex in Settings › People, not set: men's). The weights are summed and divided by one hour at threshold HR. Hard minutes weigh more than easy ones; at least one minute of heart rate is needed. Timer time without samples (sparse recording, a strap that dropped out) counts at the activity's average heart rate.</p>
+        ${mSource([
+          ["Study", `Morton, Fitz-Clarke & Banister (1990). <i>Modeling human performance in running.</i> Journal of Applied Physiology 69: 1171–1177 (${mDoi("10.1152/jappl.1990.69.3.1171", "abstract")}).`],
+          ["Trailbook takes", "The heart rate weights for men and women."],
+        ])}`,
     },
     {
       id: "model", title: "Fitness, fatigue and form", sum: `${num(ctl)} and ${num(atl)} days, form from yesterday`,
@@ -417,12 +442,109 @@ function manualFitness() {
           ["<b>Form</b>", "Yesterday's fitness − yesterday's fatigue", "How fresh you start the day."],
           ["<b>Ramp rate</b>", "Fitness − fitness 7 days ago", "How fast fitness grows (Summary)."],
         ], ["fit", "fit", "*"])}
-        <p>Both averages start at 0 on the first day with a load, so the first ~6 weeks show less fitness than you have. Changing a threshold recomputes every activity.</p>`,
+        <p>Both averages start at 0 on the first day with a load, so the first ~6 weeks show less fitness than you have. Changing a threshold recomputes every activity.</p>
+        ${mSource([
+          ["Study", "Banister, Calvert, Savage & Bach (1975). <i>A systems model of training for athletic performance.</i> Australian Journal of Sports Medicine 7: 57–61."],
+          ["Trailbook takes", `Fitness and fatigue as decaying sums of the daily load, over ${num(ctl)} and ${num(atl)} days (the usual fixed form, not fitted to you).`],
+          ["Free to read", `Clarke & Skiba (2013), Advances in Physiology Education 37: 134–152 (${mDoi("10.1152/advan.00078.2011", "article")}).`],
+        ])}`,
     },
     {
       id: "zones", title: "Form and ramp zones", sum: "Where you are and what it means",
       body: `${mTable(["Form", "Value", "Means"], FORM_ZONES.map(([lo, hi, n, c]) => [zone(n, c), range(lo, hi), FORM_TEXT[n] || ""]), ["fit", "fit", "*"])}
-        ${mPanel("Ramp rate")}${mTable(["Ramp", "Fitness per 7 days", "Means"], RAMP_ZONES.map(([lo, hi, n, c]) => [zone(n, c), range(lo, hi), RAMP_TEXT[n] || ""]), ["fit", "fit", "*"])}`,
+        ${mPanel("Ramp rate")}${mTable(["Ramp", "Fitness per 7 days", "Means"], RAMP_ZONES.map(([lo, hi, n, c]) => [zone(n, c), range(lo, hi), RAMP_TEXT[n] || ""]), ["fit", "fit", "*"])}
+        ${mSource([
+          ["Study", "Banister, Calvert, Savage & Bach (1975). <i>A systems model of training for athletic performance.</i> Australian Journal of Sports Medicine 7: 57–61."],
+          ["Trailbook takes", "Form = yesterday's fitness − yesterday's fatigue."],
+          ["Zone limits", `After Joe Friel's coaching practice (${[...new Set(FORM_ZONES.map(([lo]) => lo).filter(Number.isFinite))].sort((a, b) => a - b).map(n).join(", ")}), not a study.`],
+        ])}`,
+    },
+    {
+      id: "monotony", title: "Monotony and strain", sum: "How alike your days were, and the load with it",
+      body: `<p>Monotony says how alike your training days were in the last 7: easy and hard days mixed, or every day the same. Strain is the load of those 7 days weighted by it. Fitness › Monotony and strain shows both for every day; rest days count as 0.</p>
+        ${mTable(["You see", "It means"], [
+          [`<b>monotony ${num(1.2, 1)}</b>`, "Easy, hard and rest days mixed: the body gets time to adapt."],
+          [`<b>monotony ${num(2.3, 1)}</b>`, "Every day alike, often without a rest day: add easy or rest days, even when each day feels fine."],
+          [`<b>monotony ${num(4, 1)}</b>`, "The top of the scale: 7 days with exactly the same load (or no spread at all)."],
+          ["<b>strain near Max strain</b>", "Your heaviest 7 days of the period: much load and little variety. The study tied illness to such peaks, each athlete at their own level."],
+          ["<b>both low</b>", "A light week, or a week of rest."],
+        ], ["fit", "*"])}
+        ${mTable(["Value", "How"], [
+          ["<b>Monotony</b>", "The average daily load of the last 7 days ÷ its standard deviation. Zones: under 1,5 varied, 1,5–2 uniform, over 2 monotonous."],
+          ["<b>Strain</b>", "The load of the last 7 days × monotony. No fixed zones: compare it with your own Max strain."],
+          ["<b>Days</b>", "Each day with the 6 before it; rest days count as 0; no value for 7 days without any load."],
+        ], ["fit", "*"])}
+        ${mSource([
+          ["Study", `Foster (1998). <i>Monitoring training in athletes with reference to overtraining syndrome.</i> Medicine & Science in Sports & Exercise 30: 1164–1168 (${mDoi("10.1097/00005768-199807000-00023", "abstract")}).`],
+          ["Trailbook takes", "Monotony and strain as in the study, over the last 7 days of each day instead of calendar weeks."],
+          ["Scale", "The monotony zones (1,5 and 2) are a common coaching rule, not from the study; the study found the strain that matters to be each athlete's own."],
+        ])}`,
+    },
+    {
+      id: "durability", title: "Durability", sum: "Heart rate drift in long easy sessions",
+      body: `<p>Durability is how well you keep your efficiency late in a long session. The activity page shows it in its tiles, Fitness › Durability over time: for Easy and Long runs, and rides with a power meter (a ride's speed depends too much on the wind), with at least ${num((R.durability_min_s ?? 2700) / 60)} min of moving time with heart rate.</p>
+        ${mTable(["You see", "It means"], [
+          [`<b>drift ${num(2, 1)} %</b>`, "Heart rate stayed in step with your speed: the second half cost about as much as the first."],
+          [`<b>drift ${num(8, 1)} %</b>`, "Each heartbeat gave 8 % less speed in the second half: tiring, heat, too little to drink or eat, or a pace too high for the day."],
+          [`<b>drift below 0</b>`, "The second half went easier: a slow start, a tailwind or a pause. Far below (−10 % or less) is often the heart rate reading, not you."],
+          [`<b>efficiency ${num(1.47, 2)}</b>`, `${num(1.47, 2)} m/min of grade-adjusted speed per heartbeat, e.g. 220 m/min (4:33 /km) at 150 bpm. Higher than usual in the same kind of session = fitter, or a cooler day.`],
+          ["<b>Fitness chart</b>", "A dot is one session, the line the median of the last 5 (the middle value: one odd session does not move it) in the colour of its zone. A line going down over months = more durable; one high dot alone says little."],
+        ], ["fit", "*"])}
+        ${mTable(["Value", "How"], [
+          ["<b>Efficiency</b>", "Runs: grade-adjusted speed (m/min) ÷ heart rate. Rides: weighted power ÷ heart rate. Compare it only between similar sessions."],
+          ["<b>Drift</b>", "(Efficiency of the first half − of the second half) ÷ of the first half. Positive: each heartbeat gave less speed or power later on. Lower = more durable."],
+          ["<b>Scale</b>", "Drift under 5 % steady, 5–10 % tiring or hot, over 10 % much: a common coaching rule, not from the study. Efficiency has no fixed scale: it depends on the person."],
+          ["<b>Seconds</b>", `Moving, with heart rate; the first ${num((R.durability_warmup_s ?? 600) / 60)} min are left out (warm-up), the rest is split into two halves of equal time.`],
+        ], ["fit", "*"])}
+        <p>Heat raises the drift: compare sessions in similar weather.</p>
+        ${mSource([
+          ["Study", `Maunder, Seiler, Mildenhall, Kilding & Plews (2021). <i>The importance of 'durability' in the physiological profiling of endurance athletes.</i> Sports Medicine 51: 1619–1628 (${mDoi("10.1007/s40279-021-01459-0", "abstract")}).`],
+          ["Trailbook takes", "Durability as the change of efficiency over a long session."],
+          ["Measure", "Heart rate drift as the drop of efficiency from the first to the second half: a common way to measure it, not the study's own protocol."],
+        ])}`,
+    },
+    {
+      id: "hrr", title: "Heart rate recovery", sum: "How far your heart rate falls in the minute after a work bout",
+      body: `<p>After each work bout of an Intervals session, how far your heart rate fell in the next 60 s. The activity page shows the median of the bouts and your usual value in similar sessions. A bigger drop than usual usually means better fitness.</p>
+        ${mTable(["You see", "It means"], [
+          [`<b>${num(31)} bpm · usual ${num(28)} bpm</b>`, "A faster drop than in your similar sessions: usually fitter."],
+          [`<b>${num(22)} bpm · usual ${num(28)} bpm</b>`, "Slower than usual: check the heat, a harder or longer session, or fatigue."],
+          ["<b>no similar sessions yet</b>", "Fewer than 3 earlier Intervals sessions of the sport with bouts of a similar length."],
+          ["<b>no tile</b>", "Not Intervals, no heart rate, or fewer than 2 bouts with 60 s of rest after them."],
+          ["<b>Fitness: the line going up</b>", "Your heart rate falls faster after the bouts than a few weeks ago: usually fitter. Running and cycling are apart; each dot is a session, the line the median of the last 5 (from 3)."],
+        ], ["fit", "*"])}
+        ${mTable(["Value", "How"], [
+          ["<b>Drop</b>", "The heart rate at the end of a work bout minus the heart rate 60 s later, each the average of 5 s."],
+          ["<b>Bouts</b>", "The detected work bouts of 60 s or more with at least 60 s before the next one; the value is the median of them (at least 2)."],
+          ["<b>Usual</b>", "The median of your last 5 earlier Intervals sessions of the same sport whose bouts were as long within ±30 %; at least 3 of them."],
+        ], ["fit", "*"])}
+        ${mSource([
+          ["Study", `Daanen, Lamberts, Kallen, Jin & Van Meeteren (2012). <i>A Systematic Review on Heart-Rate Recovery to Monitor Changes in Training Status in Athletes.</i> International Journal of Sports Physiology and Performance 7: 251–260 (${mDoi("10.1123/ijspp.7.3.251", "abstract")}).`],
+          ["Trailbook takes", "The 60-s drop after each detected work bout, compared only with similar sessions of the same sport: the review names the intensity and duration before it, the heat and age as what makes values hard to compare."],
+          ["Scale", "No fixed scale: compare with your own similar sessions."],
+        ])}`,
+    },
+    {
+      id: "critical", title: "Critical speed and power", sum: "The border between a pace you can hold and one that tires you fast",
+      body: `<p>Critical speed (runs) and critical power (rides) are the border between an effort you can hold for long and one that tires you ever faster. Statistics › Records shows them under the running speed curve and the power curve, from the best efforts of the period in the Time filter: the peak of that period, not today's value; pick a recent period (e.g. 3 months) to come close to it.</p>
+        ${mTable(["You see", "It means"], [
+          [`<b>Max critical speed 4:28 /km</b>`, "About your 30–60 min race pace: a 10 km near it is hard but even; faster, you tire quickly. A marathon is run slower: starting faster than about 94 % of it often ends in a big slowdown."],
+          [`<b>D′ 210 m</b>`, "How far you can go faster than critical speed, e.g. a finishing sprint. It drains above critical speed and refills below."],
+          [`<b>Max critical power 265 W</b>`, "About the power of a hard 30–60 min effort; above it you tire quickly."],
+          [`<b>W′ ${num(18.4, 1)} kJ</b>`, "The work you can do above critical power: 1 min at 300 W above it uses 18 kJ."],
+          ["<b>–</b>", `Too few best efforts in the period: at least ${num(3)} of the distances or durations below.`],
+        ], ["fit", "*"])}
+        ${mTable(["Value", "How"], [
+          ["<b>Model</b>", "Distance = critical speed × time + D′ (rides: work = critical power × time + W′): a straight line fitted to the best efforts (least squares)."],
+          ["<b>Runs</b>", "The best 400 m, 1 km, 1 mile and 5 km of the period; at least 3 of them."],
+          ["<b>Rides</b>", "The best mean power over 2, 5, 10 and 20 min of the period, outdoor and indoor; at least 3 of them."],
+          ["<b>Limits</b>", "Best efforts from training, not all-out tests: when they were not your hardest, the values come out low. A line that makes no sense (D′ or W′ not above 0) shows –."],
+        ], ["fit", "*"])}
+        ${mSource([
+          ["Runs", `Smyth & Muniz-Pumares (2020). <i>Calculation of critical speed from raw training data in recreational marathon runners.</i> Medicine & Science in Sports & Exercise 52: 2637–2645 (${mDoi("10.1249/MSS.0000000000002412", "free to read")}).`],
+          ["Rides", `Jones, Vanhatalo, Burnley, Morton & Poole (2010). <i>Critical power: implications for determination of V̇O2max and exercise tolerance.</i> Medicine & Science in Sports & Exercise 42: 1876–1890 (${mDoi("10.1249/MSS.0b013e3181d9cf7f", "abstract")}).`],
+          ["Trailbook takes", "Runs: critical speed from the best efforts of training, as the study does (it used 400 m to 5 km). Rides: the same model with the best power of training in place of the tests the review describes: Trailbook's choice."],
+        ])}`,
     },
     {
       id: "thresholds", title: "Thresholds", sum: "Yours, the watch, estimates",
@@ -545,6 +667,7 @@ function manualNext() {
       body: mTiles([
         ["Where", "Calendar › Next workout, for one person."],
         ["Intensity", `Time easy, moderate and hard in the last ${days(R.window_days)} and the next ${days(R.plan_days)} planned, against a model.`],
+        ["Fatigue", `The load of the last ${days(F.atl_days ?? 7)} against your usual ${num(Math.round((F.ctl_days ?? 42) / 7))} weeks.`],
         ["Form", "Now, and estimated after the planned workouts."],
         ["Next session", "Rest, easy, long, tempo or intervals, a sport and a length, with the reasons."],
       ]),
@@ -563,7 +686,47 @@ function manualNext() {
     {
       id: "models", title: "Models", sum: "The share each intensity should have",
       body: `<p>Pick the model with the Model badge on the panel; it is remembered per person.</p>
-        ${mTable(["Model", "Easy", "Moderate", "Hard"], models.map(([k, t]) => [`<b>${esc(k[0].toUpperCase() + k.slice(1))}</b>`, ...t.map(mPct)]), ["fit", "fit", "fit", "*"])}`,
+        ${mTable(["Model", "Easy", "Moderate", "Hard"], models.map(([k, t]) => [`<b>${esc(k[0].toUpperCase() + k.slice(1))}</b>`, ...t.map(mPct)]), ["fit", "fit", "fit", "*"])}
+        ${mSource([
+          ["Study", `Stöggl & Sperlich (2015). <i>The training intensity distribution among well-trained and elite endurance athletes.</i> Frontiers in Physiology 6: 295 (${mDoi("10.3389/fphys.2015.00295", "article")}, free to read).`],
+          ["Trailbook takes", "Three intensities split at the aerobic and the lactate threshold, and the polarized, pyramidal and threshold models."],
+          ["Shares", "Trailbook's round numbers for each model, not a study's exact values."],
+        ])}`,
+    },
+    {
+      id: "polarization", title: "Polarization index", sum: "One number for the split of the last 4 weeks",
+      body: `<p>One number for how your easy, moderate and hard time was split in the last 4 weeks: over 2 means polarized. Next workout shows it after the split of the last 7 days, from the sessions done (no plan), split by the same thresholds.</p>
+        ${mTable(["You see", "It means"], [
+          [`<b>${num(2.38, 2)} · polarized</b>`, "Mostly easy, a real share of hard, little in between. The polarized model (80 / 5 / 15) gives this."],
+          [`<b>${num(1.07, 2)} · not polarized</b>`, "Too little hard, or too much moderate: a pyramidal or threshold mix. Not wrong, just not polarized."],
+          [`<b>${num(0, 2)} · not polarized</b>`, "No hard time at all in the 4 weeks."],
+          ["<b>– · not polarized</b>", "More hard than easy time: the index is not valid then."],
+        ], ["fit", "*"])}
+        ${mTable(["Value", "How"], [
+          ["<b>Index</b>", "log₁₀(easy ÷ moderate × hard × 100), each a share of the time (0–1). Over 2,00 = polarized."],
+          ["<b>No moderate time</b>", `0,01 for it and 0,01 off hard, as in the study: 80 / 0 / 20 gives ${num(3.18, 2)}.`],
+          ["<b>Shares</b>", "Under the value: easy, moderate and hard time of the 4 weeks, every second of the heart rate."],
+        ], ["fit", "*"])}
+        ${mSource([
+          ["Study", `Treff, Winkert, Sareban, Steinacker & Sperlich (2019). <i>The Polarization-Index: A Simple Calculation to Distinguish Polarized From Non-polarized Training Intensity Distributions.</i> Frontiers in Physiology 10: 707 (${mDoi("10.3389/fphys.2019.00707", "article")}, free to read).`],
+          ["Trailbook takes", "The three intensities of Next workout over the last 4 weeks, done sessions only."],
+          ["Scale", "The 2,00 line is from the study."],
+        ])}`,
+    },
+    {
+      id: "fatigue", title: "Fatigue", sum: `${num(F.atl_days ?? 7)} days against ${num(Math.round((F.ctl_days ?? 42) / 7))} weeks`,
+      body: `<p>Fatigue (the ${num(F.atl_days ?? 7)}-day average of the daily load, Fitness › Fatigue) against your usual load (the ${num(F.ctl_days ?? 42)}-day average, Fitness › Fitness).</p>
+        ${mTable(["Level", "Fatigue", "Note"], FATIGUE_LEVELS.map(([r, note, color], i) => [
+          level(["Usual", "High", "Excessive"][i] || "", color || COLORS.atl),
+          i === 0 ? `up to ${mX(r)} the usual load` : r === Infinity ? `over ${mX(FATIGUE_LEVELS[i - 1][0])}` : `${mX(FATIGUE_LEVELS[i - 1][0])} to ${mX(r)}`,
+          note,
+        ]), ["fit", "fit", "*"])}
+        <p>The line on the bar is the limit (${mX(FATIGUE_LIMIT)}). Hatched: the fatigue after the planned workouts, from their estimated load.</p>
+        ${mSource([
+          ["Study", `Gabbett (2016). <i>The training–injury prevention paradox: should athletes be training smarter and harder?</i> British Journal of Sports Medicine 50: 273–280 (${mDoi("10.1136/bjsports-2015-095788", "article")}, free to read).`],
+          ["Trailbook takes", `The limits ${mX(FATIGUE_LIMIT)} and ${mX(FATIGUE_HIGH)} of the ${num(F.atl_days ?? 7)}-day load against the ${num(Math.round((F.ctl_days ?? 42) / 7))}-week load.`],
+          ["Caution", `Later work questions this ratio as a predictor of injury (Impellizzeri et al. 2020, International Journal of Sports Physiology and Performance 15: 907–913, ${mDoi("10.1123/ijspp.2019-0864", "abstract")}). Trailbook shows the load only, not an injury risk.`],
+        ])}`,
     },
     {
       id: "rules", title: "The next session", sum: "The first rule that fits",

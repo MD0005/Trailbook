@@ -1103,6 +1103,27 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE health_entries ADD COLUMN files_note TEXT;
     """,
+    # v67 — the heart rate load weighs by the person's sex (analysis.TRIMP_WEIGHTS): women's
+    # activities are analysed again (men and people without a sex keep the same weights)
+    """
+    UPDATE activities SET analysis_version = 0
+    WHERE person_id IN (SELECT id FROM persons WHERE sex = 'female');
+    """,
+    # v68 — durability of a long session (workout.durability, filled by the training type
+    # detection): heart rate drift (share, + = less speed or power per beat in the second half)
+    # and the efficiency (m/min or W per bpm); NULL: not a long run or ride with power
+    """
+    ALTER TABLE activities ADD COLUMN durability_drift REAL;
+    ALTER TABLE activities ADD COLUMN durability_ef REAL;
+    """,
+    # v69 — heart rate recovery after the work bouts of an Intervals session (workout.hrr,
+    # filled by the training type detection): median drop in bpm, bouts counted, their median
+    # length in s; NULL: not intervals, no heart rate or too few bouts with a rest after them
+    """
+    ALTER TABLE activities ADD COLUMN hrr_drop REAL;
+    ALTER TABLE activities ADD COLUMN hrr_bouts INTEGER;
+    ALTER TABLE activities ADD COLUMN hrr_bout_s REAL;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

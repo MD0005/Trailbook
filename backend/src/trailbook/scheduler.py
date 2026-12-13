@@ -15,7 +15,7 @@ import logging
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
-from . import analysis, db, garmin, garminweb, importer, jobs
+from . import analysis, db, garmin, garminweb, importer, jobs, workout
 
 log = logging.getLogger("trailbook.scheduler")
 
@@ -62,12 +62,14 @@ def next_scan_at(conn) -> datetime | None:
         ends.append(progress["finished_at"])
     if not ends:
         return datetime.now(UTC)
-    # after an update with a new analysis (analysis.ANALYSIS_VERSION) or new values read from
-    # the files (importer.METRICS_VERSION): the run that redoes it (country, zones, best
-    # efforts, batteries...) at once, not an interval later
+    # after an update with a new analysis (analysis.ANALYSIS_VERSION), training type detection
+    # (workout.WORKOUT_VERSION: also durability) or new values read from the files
+    # (importer.METRICS_VERSION): the run that redoes it (country, zones, best efforts,
+    # batteries...) at once, not an interval later
     if conn.execute(
-        "SELECT 1 FROM activities WHERE analysis_version < ? OR metrics_version < ? LIMIT 1",
-        (analysis.ANALYSIS_VERSION, importer.METRICS_VERSION),
+        """SELECT 1 FROM activities
+           WHERE analysis_version < ? OR workout_version < ? OR metrics_version < ? LIMIT 1""",
+        (analysis.ANALYSIS_VERSION, workout.WORKOUT_VERSION, importer.METRICS_VERSION),
     ).fetchone():
         return datetime.now(UTC)
     last = max(_parse(t) for t in ends)

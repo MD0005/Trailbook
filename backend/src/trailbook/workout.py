@@ -34,9 +34,33 @@ from datetime import date
 
 from . import analysis, sports, streams
 
-WORKOUT_VERSION = 8  # v2 FTP per sport, v3 all endurance sports, v4 tempo without block, v5 games,
+WORKOUT_VERSION = 10  # v2 FTP per sport, v3 all endurance sports, v4 tempo without block, v5 games,
 # v6 race needs heart rate at threshold in every sport (rides: and IF), v7-8 tempo block stored
-# for the charts and dropped again
+# for the charts and dropped again, v9 durability (heart rate drift, efficiency), v10 heart rate
+# recovery after interval bouts
+
+# Durability (Maunder et al. 2021; Manual › Fitness › Durability): how much less speed (runs,
+# grade-adjusted) or weighted power (rides with a power meter) each heartbeat gives in the second
+# half of a long session than in the first. Moving seconds with heart rate only; the first
+# DURABILITY_WARMUP_S of them are left out; at least DURABILITY_MIN_S of them in all.
+DURABILITY_MIN_S = 45 * 60
+DURABILITY_WARMUP_S = 10 * 60
+DURABILITY_GRADE_SPAN_M = 100.0  # the grade for the grade-adjusted speed, as for intervals
+
+# Heart rate recovery (Daanen et al. 2012; Manual › Fitness › Heart rate recovery): how far the
+# heart rate falls in HRR_S after each work bout of an Intervals session. Bouts of HRR_MIN_BOUT_S
+# or more with at least HRR_S before the next one; the heart rate at the end of the bout and
+# HRR_S later, each the mean of HRR_AVG_S seconds; the session's value is the median of at least
+# HRR_MIN_BOUTS bouts. "Usual": the median of the last HRR_USUAL_N earlier Intervals sessions of
+# the sport whose median bout length is within HRR_SIMILAR of this one's (at least
+# HRR_USUAL_MIN of them).
+HRR_S = 60
+HRR_MIN_BOUT_S = 60
+HRR_AVG_S = 5
+HRR_MIN_BOUTS = 2
+HRR_SIMILAR = 0.3
+HRR_USUAL_N = 5
+HRR_USUAL_MIN = 3
 
 KINDS: dict[str, tuple[str, str]] = {
     "easy": ("Easy", "Spokojny"),
@@ -380,6 +404,67 @@ def features(activity_type: str | None, ch: dict[str, list], laps: list | None =
     has_power = sum(1 for v in pw if v) > 0.5 * max(1, sum(motion))
     return Features(fam, n, spd, pw, hr, alt, dist, motion, grade, epw, ll if any(ll) else None,
                     has_power)  # fmt: skip
+
+
+def durability(f: Features) -> tuple[float, float] | None:
+    """(drift, efficiency) of a long session, or None. Efficiency: grade-adjusted speed in
+    m/min ÷ bpm (runs) or weighted power ÷ bpm (rides with power), over the seconds after the
+    warm-up; drift: (efficiency of the first half − of the second) ÷ of the first half."""
+    if f.fam == "run" and any(v is not None for v in f.spd):
+        g = (
+            grade_series(f.dist, f.alt, span=DURABILITY_GRADE_SPAN_M)
+            if any(f.alt) and any(f.dist)
+            else [None] * f.n
+        )
+        sig = [
+            None if v is None else v * 60.0 * (minetti(x) if x is not None else 1.0)
+            for v, x in zip(f.spd, g, strict=True)
+        ]
+    elif f.fam == "ride" and f.has_power:
+        sig = f.pw
+    else:
+        return None
+    secs = [i for i in range(f.n) if f.motion[i] and f.hr[i] and sig[i] is not None]
+    if len(secs) < DURABILITY_MIN_S:
+        return None
+    secs = secs[DURABILITY_WARMUP_S:]
+    half = len(secs) // 2
+
+    def eff(ix: list[int]) -> float | None:
+        hr = sum(f.hr[i] for i in ix) / len(ix)
+        if f.fam == "ride":
+            v = analysis.normalized_power([sig[i] for i in ix])
+        else:
+            v = sum(sig[i] for i in ix) / len(ix)
+        return v / hr if v and hr else None
+
+    first, second, whole = eff(secs[:half]), eff(secs[half:]), eff(secs)
+    if not first or second is None or whole is None:
+        return None
+    return round((first - second) / first, 4), round(whole, 3)
+
+
+def hrr(f: Features, bouts: list) -> tuple[float, int, float] | None:
+    """(median heart rate drop in bpm, bouts counted, their median length in s) of the work
+    bouts (start s, end s), or None with fewer than HRR_MIN_BOUTS bouts to count."""
+    half = HRR_AVG_S // 2
+
+    def mean(a: int, b: int) -> float | None:
+        xs = [v for v in f.hr[max(a, 0) : b] if v]
+        return sum(xs) / len(xs) if len(xs) * 2 > b - a else None
+
+    drops, lens = [], []
+    for k, (s, e) in enumerate(bouts):
+        nxt = bouts[k + 1][0] if k + 1 < len(bouts) else f.n
+        if e - s < HRR_MIN_BOUT_S or nxt < e + HRR_S + half + 1:
+            continue
+        end, after = mean(e - HRR_AVG_S, e), mean(e + HRR_S - half, e + HRR_S + half + 1)
+        if end is not None and after is not None:
+            drops.append(end - after)
+            lens.append(e - s)
+    if len(drops) < HRR_MIN_BOUTS:
+        return None
+    return round(stx.median(drops), 1), len(drops), float(stx.median(lens))
 
 
 def stats(f: Features) -> dict:
@@ -896,10 +981,12 @@ def detect_one(conn: sqlite3.Connection, activity_id: int, cache: dict | None = 
     cache = {} if cache is None else cache
     a = conn.execute("SELECT * FROM activities WHERE id = ?", (activity_id,)).fetchone()
     fam = family(a["activity_type"])
+    dur = rec = None
     if not _measured(fam):
         result = classify(a, features(a["activity_type"], {}), analysis.Thresholds(), History())
     else:
         f = _features_of(conn, a)
+        dur = durability(f)
         st = json.dumps(stats(f))
         if st != a["workout_stats"]:
             conn.execute("UPDATE activities SET workout_stats = ? WHERE id = ?", (st, activity_id))
@@ -909,13 +996,19 @@ def detect_one(conn: sqlite3.Connection, activity_id: int, cache: dict | None = 
             cache[key] = history(_history_rows(conn, *key))
         th = analysis.activity_thresholds(conn, a, cache)
         result = classify(a, f, th, cache[key])
+        if result.kind == "intervals" and any(f.hr):
+            rec = hrr(f, result.bouts)
     conn.execute(
-        """UPDATE activities SET workout = ?, workout_detail = ?, workout_version = ?
+        """UPDATE activities SET workout = ?, workout_detail = ?, workout_version = ?,
+                  durability_drift = ?, durability_ef = ?, hrr_drop = ?, hrr_bouts = ?,
+                  hrr_bout_s = ?
            WHERE id = ?""",
         (
             result.kind,
             json.dumps({"why": result.why, "bouts": result.bouts}) if result.kind else None,
             WORKOUT_VERSION,
+            *(dur or (None, None)),
+            *(rec or (None, None, None)),
             activity_id,
         ),
     )

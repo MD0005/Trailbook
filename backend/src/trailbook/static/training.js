@@ -593,19 +593,40 @@ function formBar(d) {
 const FATIGUE_LIMIT = 1.3, FATIGUE_HIGH = 1.5, FATIGUE_END = 1.6;
 const FATIGUE_LEVELS = [[FATIGUE_LIMIT, "Within your usual load", null], [FATIGUE_HIGH, "High load: monitor recovery", "#f2c200"],
   [Infinity, "Excessive load: reduce training", "#e53935"]]; // null: the fatigue colour (COLORS.atl)
+// The limits come from Gabbett (2016); later work questions the ratio as an injury predictor,
+// so the tile speaks of load only (Manual › Next workout › Fatigue).
 function fatigueItem(d) {
+  const FATIGUE_SOURCE = nxSource("Gabbett (2016)", "#/manual/next/fatigue");
   const f = d.fatigue;
   if (!f) return "";
-  if (f.usual < 1) return `<div class="stat-item nx-fatigue"><span class="stat-label">Fatigue</span><span class="stat-value">${num(f.now, 0)}</span><span class="stat-note">No 6-week history yet</span></div>`;
+  if (f.usual < 1) return `<div class="stat-item nx-fatigue"><span class="stat-label">Fatigue</span>${FATIGUE_SOURCE}<span class="stat-value">${num(f.now, 0)}</span><span class="stat-note">No 6-week history yet</span></div>`;
   const limit = f.usual * FATIGUE_LIMIT, end = Math.max(f.usual * FATIGUE_END, f.now, f.after ?? 0), pct = (v) => (v / end) * 100;
   const level = (v) => { const l = FATIGUE_LEVELS.find(([r]) => v / f.usual <= r); return [l[0], l[1], l[2] || COLORS.atl]; };
   const [, note, color] = level(f.now);
   const more = f.after != null && f.after > f.now ? f.after - f.now : 0;
   const tip = `7-day load against your 6-week average. Limit: ${num(FATIGUE_LIMIT, 1)} × the average; over ${num(FATIGUE_HIGH, 1)} × excessive.${more ? " Hatched: after the planned workouts." : ""}`;
-  return `<div class="stat-item nx-fatigue" data-tip="${esc(tip)}"><span class="stat-label">Fatigue</span>
+  return `<div class="stat-item nx-fatigue" data-tip="${esc(tip)}"><span class="stat-label">Fatigue</span>${FATIGUE_SOURCE}
     <span class="stat-value">${num(f.now, 0)}<small> · limit ${num(limit, 0)}</small></span>
     <span class="nx-bar"><i style="width:${pct(f.now)}%;background:${color}"></i>${more ? `<b style="width:${pct(more)}%;--c:${level(f.after)[2]}"></b>` : ""}<u style="left:${pct(limit)}%"></u></span>
     <span class="stat-note">${note}</span>${f.after != null ? `<span class="stat-note nx-after">Estimated after plan: <b>${num(f.after, 0)}</b></span>` : ""}</div>`;
+}
+// The study a tile is based on, on its own line under the tile's label (docs/CHARTS.md, 8):
+// beside what uses it, never for the whole panel (Next training is Trailbook's own rules).
+const nxSource = (who, href) => `<a class="chart-source nx-source" href="${href}" data-tip="How it is computed and the source, in the Manual">Based on ${who}</a>`;
+// Polarization index of the last 4 weeks (Treff et al. 2019; Manual › Next workout › Polarization
+// index): its own segment, from the done sessions only, with the shares it is made of.
+const PI_TIP = "Polarization index of the last 4 weeks: log₁₀(easy ÷ moderate × hard × 100), from the shares of easy, moderate and hard time. Over 2 = polarized. No value when there is more hard than easy time.";
+function polarizationItem(d) {
+  const p = d.polarization;
+  if (!p) return "";
+  const t = p.time, tot = t.easy + t.moderate + t.hard;
+  const note = !tot ? "No sessions with heart rate in the last 4 weeks."
+    : p.index == null ? "Not polarized: more hard than easy time."
+    : p.polarized ? "Polarized: mostly easy, some hard, little in between."
+    : t.hard ? "Not polarized: too little hard, or too much moderate." : "Not polarized: no hard time.";
+  const shares = tot ? NEXT_LEVELS.map(([k, l]) => `${l} ${num((t[k] / tot) * 100)} %`).join(" · ") : "";
+  return `<div class="stat-item nx-pi" data-tip="${esc(PI_TIP)}"><span class="stat-label">Polarization · last 4 weeks</span>${nxSource("Treff et al. (2019)", "#/manual/next/polarization")}
+    <span class="stat-value">${p.index == null ? "–" : num(p.index, 2)}</span><span class="stat-note">${esc(note)}</span>${shares ? `<span class="stat-note nx-pi-shares">${esc(shares)}</span>` : ""}</div>`;
 }
 async function renderNextPanel(box, today) {
   const model = UI.data["training-model"] || "polarized";
@@ -626,9 +647,10 @@ async function renderNextPanel(box, today) {
   box.innerHTML = `<div class="wo-panel nx-panel"><div class="nx-head"><h3 class="tile-title wo-panel-title">${ICON_NEXT}<span>Next workout</span></h3><span class="spacer"></span>
     <div class="badges">${badgeHtml("cmodel", "Model", d.models[d.model], { panel: `<div class="opt-panel">${pickList("cmodel", Object.entries(d.models), d.model)}</div>`, right: true })}</div></div>
     <div class="stat-strip cal-next">
-    <div class="stat-item nx-zones"><span class="stat-label">Last 7 days + next 3 planned</span>${rows}</div>
+    <div class="stat-item nx-zones"><span class="stat-label">Last 7 days + next 3 planned</span>${nxSource("Stöggl &amp; Sperlich (2015)", "#/manual/next/models")}${rows}</div>
+    ${polarizationItem(d)}
     ${fatigueItem(d)}
-    <div class="stat-item nx-form" data-tip="${esc(NEXT_FORM_TIP)}">${d.form == null ? "" : formBar(d)}<div class="nx-form-text"><span class="stat-label">Form</span><span class="stat-value">${d.form == null ? "–" : (d.form > 0 ? "+" : "") + num(d.form, 0)}</span><span class="stat-note">${esc(zone ? NEXT_FORM_NOTE[zone[2]] : "")}</span>${formAfter(d)}</div></div>
+    <div class="stat-item nx-form" data-tip="${esc(NEXT_FORM_TIP)}">${d.form == null ? "" : formBar(d)}<div class="nx-form-text"><span class="stat-label">Form</span>${nxSource("Banister et al. (1975)", "#/manual/fitness/zones")}<span class="stat-value">${d.form == null ? "–" : (d.form > 0 ? "+" : "") + num(d.form, 0)}</span><span class="stat-note">${esc(zone ? NEXT_FORM_NOTE[zone[2]] : "")}</span>${formAfter(d)}</div></div>
     <div class="stat-item nx-next"><span class="stat-label">Next training · ${when.toLowerCase()}</span><span class="stat-value">${n.sport && n.kind !== "rest" ? groupIcon(n.sport, 18) : ""}${esc(what)}${n.minutes ? ` <small>· ${num(n.minutes)} min</small>` : ""}</span>
       ${n.reasons.map((r) => `<span class="stat-note">${esc(r)}</span>`).join("")}${d.notes.map((r) => `<span class="stat-note nx-note">${esc(r)}</span>`).join("")}</div>
   </div></div>`;
@@ -718,15 +740,18 @@ async function renderCalendarYear(params) {
 
 // ---- Fitness ----------------------------------------------------------------------------
 
-// Sections of the Fitness page, each shown or hidden by its toggle in the header.
+// Charts of the Fitness page, each shown or hidden in the header's Charts badge.
 const ICON_FITNESS = svg(`<path d="M3 20h18"/><path d="M4 16l5-5 4 3 7-7"/><path d="M15 7h5v5"/>`);
 const ICON_FORM = svg(`<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-5"/><circle cx="12" cy="18" r="1"/>`);
 const ICON_VO2 = svg(`<path d="M12 4v7"/><path d="M12 11c-1.5 0-2.5 1-4 1.5S4 14 4 17.5 6 21 8 21s4-1.5 4-5"/><path d="M12 11c1.5 0 2.5 1 4 1.5s4 1.5 4 5-2 3.5-4 3.5-4-1.5-4-5"/>`);
 const ICON_FTP = svg(`<path d="M13.5 2.5 5 13.5h6l-1 8 8.5-11h-6Z"/>`);
 const ICON_LT = svg(`<path d="M12 3s-6 6.5-6 11a6 6 0 0 0 12 0c0-4.5-6-11-6-11Z"/>`);
 const ICON_RACE = svg(`<path d="M5 21V4"/><path d="M5 4h12l-2.5 4 2.5 4H5"/>`);
+const ICON_DURABILITY = svg(`<path d="M12 20s-7.5-4.6-7.5-10.2A4.2 4.2 0 0 1 12 7.3a4.2 4.2 0 0 1 7.5 2.5C19.5 15.4 12 20 12 20Z"/><path d="M8 11.5h2l1.2-2 1.6 4 1.2-2H16"/>`);
+const ICON_MONOTONY = svg(`<path d="M3 5h18"/><path d="M6 20v-9M10 20v-9M14 20v-9M18 20v-9"/>`);
 const ICON_AGE = svg(`<circle cx="12" cy="5.5" r="2.5"/><path d="M7 21l2-7-2-3 3-2h4l3 2-2 3 2 7M12 14v7"/>`);
-const FITNESS_SECTIONS = [["fitness", "Fitness", ICON_FITNESS], ["form", "Form", ICON_FORM], ["vo2max", "VO2 max", ICON_VO2],
+const ICON_HRR = svg(`<path d="M12 20s-7.5-4.6-7.5-10.2A4.2 4.2 0 0 1 12 7.3a4.2 4.2 0 0 1 7.5 2.5C19.5 15.4 12 20 12 20Z"/><path d="M12 9.5v5.5M9.6 12.6 12 15l2.4-2.4"/>`);
+const FITNESS_SECTIONS = [["fitness", "Fitness", ICON_FITNESS], ["form", "Form", ICON_FORM], ["monotony", "Monotony and strain", ICON_MONOTONY], ["durability", "Durability", ICON_DURABILITY], ["hrr", "Heart rate recovery", ICON_HRR], ["vo2max", "VO2 max", ICON_VO2],
   ["ftp", "FTP", ICON_FTP], ["lactate", "Lactate threshold", ICON_LT], ["race", "Race predictions", ICON_RACE], ["fitness_age", "Fitness age", ICON_AGE]];
 const BOTTOM_CHARTS = ["race", "fitness_age"]; // their own group, under the others
 // VO2 max lines (pastel, docs/CHARTS.md): running and cycling, each the watch's own estimate
@@ -739,27 +764,28 @@ const FORM_ZONES = [
   [-30, -10, "Productive", "#4fb67c"],
   [-Infinity, -30, "Overreaching", "#e8716f"],
 ];
-const formZone = (tsb) => FORM_ZONES.find(([lo, hi]) => tsb >= lo && tsb < hi) || FORM_ZONES[2];
 // Ramp rate (fitness change in 7 days): above 8 builds too fast, below 0 fitness is lost.
 const RAMP_ZONES = [
   [8, Infinity, "Too fast", "#e8716f"],
   [0, 8, "Building", "#4fb67c"],
   [-Infinity, 0, "Losing fitness", "#9aa3b5"],
 ];
-const rampZone = (r) => RAMP_ZONES.find(([lo, hi]) => r >= lo && r < hi) || RAMP_ZONES[1];
 // Pastel series colours (docs/CHARTS.md); the form and ramp lines take their zone colour.
 const COLORS = { ctl: "#6f8fbf", atl: "#e08aa3", neutral: "#7c8494" }; // muted steel blue, dusty pink
 const zonesOf = (zones) => zones.map(([lo, hi, label, color]) => ({ lo, hi, label, color }));
 let FITNESS_CHARTS = null; // chart group of the page (destroyed on the next render)
+let FITNESS_REBUILD = null; // Cycling FTP › Unit draws its chart again (key)
 let FITNESS_RACE = null; // the race predictions: a group of its own, so a distance rebuilds only it
 
-// Sections shown (kept in this browser); a section added later is shown until switched off.
-function fitnessShown() {
-  const raw = store.get("fitness-sections");
-  const keys = FITNESS_SECTIONS.map(([k]) => k);
-  if (raw == null) return new Set(keys);
-  const known = (store.get("fitness-sections-known") || "fitness,form").split(",");
-  return new Set([...raw.split(",").filter((k) => keys.includes(k)), ...keys.filter((k) => !known.includes(k))]);
+// Charts shown: every chart on by default; the ones switched off are kept per person on the
+// server (`ui_settings` key `fitness-charts`: { key: false }), a chart added later is on.
+const fitnessChartOn = (k) => (UI.data["fitness-charts"] || {})[k] !== false;
+// the charts there is something for (the others are not offered)
+function fitnessPresent(s, aged) {
+  const has = (...ks) => ks.some((k) => s.some((d) => d[k] != null));
+  const there = { monotony: has("monotony"), durability: has("drift"), hrr: has("hrr_run", "hrr_ride"), vo2max: has("vo2_run", "vo2_ride"), ftp: has("ftp_w"),
+    lactate: has("lt_speed"), race: has(...RACES.map(([k]) => `race_${k}`)), fitness_age: aged };
+  return FITNESS_SECTIONS.filter(([k]) => there[k] ?? true);
 }
 
 // Fitness › Options, saved per person on the server (like the Map options).
@@ -769,21 +795,23 @@ const fitnessOptions = () => ({ ...FITNESS_OPTIONS, ...(UI.data["fitness-options
 async function renderFitness(params) {
   // Opens on the last 6 months (fixed, for everyone); All time is `last=all`.
   if (!timeActive(params)) params = { ...params, last: "6m" };
-  const shown = fitnessShown();
   const opt = fitnessOptions();
   const { types, workouts, ...time } = filterQuery(params); // Fitness: the time filter only
   const data = await api("fitness?" + new URLSearchParams({ person: CURRENT, ...time }));
   const s = data.series;
   const aged = s.some((d) => d.fitness_age != null); // its button only when there is something
-  const toggles = `<div class="switch" role="group">${FITNESS_SECTIONS.filter(([k]) => k !== "fitness_age" || aged).map(([k, l, icon]) =>
-    `<button class="${shown.has(k) ? "on" : ""}" data-fsec="${k}" aria-pressed="${shown.has(k)}">${icon}<span>${l}</span></button>`).join("")}</div>`;
-  const showSummary = TAB.kpis ?? false;
+  const present = fitnessPresent(s, aged);
+  const chartsValue = () => `${num(present.filter(([k]) => fitnessChartOn(k)).length)} of ${num(present.length)}`;
+  const chartsPanel = `<div class="opt-panel"><div class="checks checks-col">${present.map(([k, l, icon]) =>
+    `<label class="check"><input type="checkbox" data-fchart="${k}" ${fitnessChartOn(k) ? "checked" : ""}> <span class="check-icon">${icon}</span> ${esc(l)}</label>`).join("")}</div></div>`;
+  // Analysis: the texts under the charts, on every time the page is entered (off until it is left)
+  const analysis = TAB.analysis ?? true;
   const optionsPanel = `<div class="opt-panel">
       ${row("Activities", pickList("f-activities", [["on", "Shown"], ["off", "Hidden"]], opt.activities))}
       ${row("Fitness", pickList("f-fill", [["fill", "Filled"], ["line", "Line"]], opt.fill))}
       ${row("Fatigue", pickList("f-fatigue", [["on", "Shown"], ["off", "Hidden"]], opt.fatigue))}
       ${row("Form zones", pickList("f-zones", [["on", "Shown"], ["off", "Hidden"]], opt.zones))}</div>`;
-  const head = pageHead(`Fitness${thresholdWarning(data.warnings)}`, `${timeBadge(params)}${badgeHtml("f-options", "Options", "", { panel: optionsPanel })}<button class="badge ${showSummary ? "on" : ""}" data-fkpis>Summary</button>`, toggles);
+  const head = pageHead(`Fitness${thresholdWarning(data.warnings)}`, `${timeBadge(params)}${present.length ? badgeHtml("fcharts", "Charts", chartsValue(), { panel: chartsPanel }) : ""}${badgeHtml("f-options", "Options", "", { panel: optionsPanel })}<button class="badge ${analysis ? "on" : ""}" data-fanalysis>Analysis</button>`);
   if (!s.length) {
     view.innerHTML = `${head}<div class="card">${hint(data.pending
       ? `Training load is being computed for ${num(data.pending)} activities — refresh in a moment.`
@@ -792,19 +820,8 @@ async function renderFitness(params) {
     bindFitnessHead(params);
     return;
   }
-  const last = s[s.length - 1];
-  const load7 = s.slice(-7).reduce((a, d) => a + d.load, 0);
-  const zone = formZone(last.tsb);
-  const ramp = last.ramp ?? 0;
-  const strip = statStrip([
-    ["Fitness (CTL)", num(last.ctl), "42-day load average"],
-    ["Fatigue (ATL)", num(last.atl), "7-day load average"],
-    ["Form (TSB)", `<span style="color:${zone[3]}">${num(last.tsb)}</span>`, zone[2]],
-    ["Ramp rate", `<span style="color:${rampZone(ramp)[3]}">${ramp >= 0 ? "+" : ""}${num(ramp, 1)}</span>`, "fitness change in 7 days"],
-    ["Load, 7 days", loadUnit(load7)],
-  ]);
-  view.innerHTML = `${head}<div data-fsummary ${showSummary ? "" : "hidden"}>${strip}</div>
-    <div class="charts" data-fcharts></div><div class="charts" data-frace></div>
+  view.innerHTML = `${head}
+    <div class="charts${analysis ? "" : " no-analysis"}" data-fcharts></div><div class="charts" data-frace></div>
     ${data.pending ? `<div class="card">${state(`Computing training load for ${num(data.pending)} activities…`, "warn")}</div>` : ""}`;
   // Charts (docs/CHARTS.md): one group over the days, each section toggled in the header.
   // Activities of the period for the icon strip under the x axis.
@@ -814,19 +831,23 @@ async function renderFitness(params) {
     x: Date.parse(a.day + "T00:00:00Z") / 1000, icon: typeIcon(a.activity_type, 16), href: `#/activity/${a.id}`, act: a,
   })).sort((p, q) => p.x - q.x);
   const health = typeof heBriefMarks === "function" ? await heBriefMarks(s[0].date, s[s.length - 1].date) : [];
-  const built = () => fitnessSeries(days, { marks, health, opt, age: data.age });
+  const built = () => fitnessSeries(days, { marks, health, opt, age: data.age, acts, first: data.first });
   const rest = () => built().filter((x) => !BOTTOM_CHARTS.includes(x.key));
   const bottomOf = () => built().filter((x) => BOTTOM_CHARTS.includes(x.key));
   const all = rest();
   const order = UI.data["fitness-chart-order"] || [];
-  all.sort((p, q) => (order.indexOf(p.key) + 1 || 99) - (order.indexOf(q.key) + 1 || 99));
+  // the saved order; a chart added later (not in it) goes right after the one it follows here
+  // (several new ones in a row keep their order)
+  const rank = {};
+  all.forEach((x, i) => { const at = order.indexOf(x.key); rank[x.key] = at >= 0 ? at : i ? rank[all[i - 1].key] + 0.01 : -0.5; });
+  all.sort((p, q) => rank[p.key] - rank[q.key]);
   FITNESS_CHARTS?.destroy();
   FITNESS_RACE?.destroy();
   const shared = {}, xs = days.map((d) => Date.parse(d.date + "T00:00:00Z") / 1000);
   const realign = () => { FITNESS_CHARTS?.realign(); FITNESS_RACE?.realign(); }; // one y axis and pill column
   FITNESS_CHARTS = chartGroup(view.querySelector("[data-fcharts]"), {
     x: { date: xs }, kind: "date", series: all, shared,
-    hidden: all.map((x) => x.key).filter((k) => !shown.has(k)),
+    hidden: all.map((x) => x.key).filter((k) => !fitnessChartOn(k)),
     onOrder: (keys) => {
       const full = [...keys, ...all.map((x) => x.key).filter((k) => !keys.includes(k))];
       all.sort((p, q) => full.indexOf(p.key) - full.indexOf(q.key));
@@ -835,7 +856,7 @@ async function renderFitness(params) {
   });
   const bottom = bottomOf();
   FITNESS_RACE = bottom.length ? chartGroup(view.querySelector("[data-frace]"), {
-    x: { date: xs }, kind: "date", series: bottom, shared, hidden: BOTTOM_CHARTS.filter((k) => !shown.has(k)), onState: realign,
+    x: { date: xs }, kind: "date", series: bottom, shared, hidden: BOTTOM_CHARTS.filter((k) => !fitnessChartOn(k)), onState: realign,
   }) : null;
   realign();
   bindFitnessHead(params, (key, on) => (BOTTOM_CHARTS.includes(key) ? FITNESS_RACE : FITNESS_CHARTS)?.show(key, on));
@@ -845,9 +866,30 @@ async function renderFitness(params) {
     const b = e.target.closest("[data-race]");
     if (!b || !FITNESS_RACE) return;
     TAB.fRace = b.dataset.race;
-    FITNESS_RACE.setSeries(bottomOf());
+    const next = bottomOf().find((x) => x.key === "race"); // only this chart: the page stays put
+    if (next) FITNESS_RACE.replace(next);
   };
   const rebuild = () => FITNESS_CHARTS.setSeries(rest());
+  // Cycling FTP › Unit: W/kg or W, kept while on the tab (W/kg again on the next visit). The card
+  // head is drawn again with the chart, so the clicks are caught on the page (once per page)
+  FITNESS_REBUILD = (key) => { const next = rest().find((x) => x.key === key); if (next) FITNESS_CHARTS.replace(next); };
+  if (!view.dataset.ftpUnit) {
+    view.dataset.ftpUnit = "1";
+    view.addEventListener("click", (e) => {
+      const panel = view.querySelector('[data-panel="ftp-unit"]'), b = e.target.closest('[data-badge="ftp-unit"]');
+      const p = e.target.closest('[data-pick="ftp-unit"]');
+      if (!panel) return;
+      const show = (on) => { panel.hidden = !on; view.querySelector('[data-badge="ftp-unit"]')?.classList.toggle("open", on); };
+      if (b) { e.stopPropagation(); show(panel.hidden); }
+      else if (p) {
+        e.stopPropagation();
+        if (p.disabled) return;
+        TAB.ftpUnit = p.dataset.value;
+        show(false);
+        FITNESS_REBUILD?.("ftp");
+      } else if (!panel.hidden && !e.target.closest('[data-panel="ftp-unit"]')) show(false);
+    }, true);
+  }
   // Options: pick, save, apply (the panel stays open).
   const setOpt = (key, v) => { opt[key] = v; saveUi("fitness-options", { ...opt }); };
   const pick = (name, apply) => view.querySelectorAll(`[data-pick="${name}"]`).forEach((b) => b.onclick = () => {
@@ -876,7 +918,8 @@ function withGaps(s) {
 // takes the colour of its zone, the zones are bands behind it). Ramp rate is only a number in
 // the summary: it is the slope of the fitness line.
 // The pills on the right: the value at the end of the period, at its height (label = series).
-function fitnessSeries(s, { marks = [], health = [], opt = FITNESS_OPTIONS, age = null } = {}) {
+//   acts: the period's activities and first: the first day of the history, for the summaries
+function fitnessSeries(s, { marks = [], health = [], opt = FITNESS_OPTIONS, age = null, acts = [], first = null } = {}) {
   const vals = (k) => s.map((d) => d[k] ?? null);
   const last = s.length - 1;
   const signed = (v, d = 0) => { const r = Number(v.toFixed(d)) || 0; return `${r > 0 ? "+" : ""}${num(r, d)}`; };
@@ -902,6 +945,9 @@ function fitnessSeries(s, { marks = [], health = [], opt = FITNESS_OPTIONS, age 
       color: COLORS.ctl, iconHtml: ICON_FITNESS, values: ctl, lines: opt.fatigue === "off" ? [] : [{ label: "Fatigue", color: COLORS.atl, values: atl }],
       fill: opt.fill === "fill", marks, health, marksHidden: opt.activities === "off", marksTip, onMarks: marksPopup, markSpan: 86400,
       tip: "Fitness: 42-day average of the daily training load. Fatigue: the same over 7 days.",
+      source: { text: "Based on Banister et al. (1975)", href: "#/manual/fitness/model" },
+      summary: {
+        text: (i0, i1) => fitnessSummary(s.slice(i0, i1 + 1), acts, first, todayIso(), { fatigue: opt.fatigue !== "off" }) },
       tags: [tag("Fitness", ctl, last, COLORS.ctl, 0, false), ...(opt.fatigue === "off" ? [] : [tag("Fatigue", atl, last, COLORS.atl, 0, false)]),
         ...(topFit >= 0 ? [tag("Max fitness", ctl, topFit, COLORS.ctl, 0, false, `Highest fitness in this period: ${s[topFit].date}`)] : []),
         ...(opt.fatigue !== "off" && topTired >= 0 ? [{ ...tag("Max fatigue", atl7, topTired, COLORS.atl, 0, false,
@@ -910,7 +956,13 @@ function fitnessSeries(s, { marks = [], health = [], opt = FITNESS_OPTIONS, age 
     { key: "form", label: "Form", title: "Form", yTitle: "Form", unit: "", dec: 0, height: 259, color: COLORS.neutral, iconHtml: ICON_FORM,
       values: tsb, zones: zonesOf(FORM_ZONES), bands: opt.zones !== "off", yMin: -40, yMax: 30, ySplits: [-40, -30, -10, 5, 25],
       tip: "Yesterday's fitness minus fatigue: higher = fresher, lower = more tired. Training builds fitness in the optimal zone below the grey zone.",
+      source: { text: "Based on Banister et al. (1975)", href: "#/manual/fitness/zones" },
+      summary: {
+        text: (i0, i1) => formSummary(s.slice(i0, i1 + 1), acts, first, todayIso(), { bands: opt.zones !== "off" }) },
       tags: [tag("Form", tsb, last, zc(FORM_ZONES, tsb[last])), tag("Freshest", tsb, fresh, zc(FORM_ZONES, tsb[fresh])), tag("Most tired", tsb, tired, zc(FORM_ZONES, tsb[tired]))] },
+    ...monotonySeries(s, tag),
+    ...durabilitySeries(s, tag, opt),
+    ...hrrSeries(s, tag, opt),
     ...vo2Series(s, tag),
     ...thresholdSeries(s, tag),
     ...ageSeries(s, tag, age),
@@ -937,12 +989,20 @@ function thresholdSeries(s, tag) {
     return a == null || a === b ? null : [b - a, (b - a) * better > 0];
   };
   if (has("ftp_w")) {
-    const v = s.map((d) => d.ftp_w ?? null), c = change(v, 1), hi = top(v, true);
-    out.push({ key: "ftp", statsStacked: true, label: "FTP", title: "Cycling FTP", yTitle: "FTP (W)", unit: " W", dec: 0, height: 259, color: THRESHOLD_COLORS.ftp, iconHtml: ICON_FTP, values: v, fill: false,
-      tip: "Functional threshold power for cycling (Garmin Connect): what you can hold for about an hour. It stands until the next value.",
-      tags: [tag("FTP", v, last, THRESHOLD_COLORS.ftp, 0, false),
-        ...(hi >= 0 && hi !== last ? [tag("Max FTP", v, hi, THRESHOLD_COLORS.ftp, 0, false, `Highest in this period: ${s[hi].date}`)] : [])],
-      stats: c ? [["Change", `${c[0] > 0 ? "+" : ""}${num(c[0])} W`, null, "How far the FTP moved over the period"]] : [] });
+    // Unit: W/kg on every visit (FTP ÷ the weight of the day), W when picked or without a weight
+    const weighed = s.some((d) => d.ftp_w != null && d.weight), perKg = weighed && TAB.ftpUnit !== "w";
+    const u = perKg ? " W/kg" : " W", dec = perKg ? 2 : 0;
+    const v = s.map((d) => (d.ftp_w == null ? null : perKg ? (d.weight ? d.ftp_w / d.weight : null) : d.ftp_w)), c = change(v, 1), hi = top(v, true);
+    const unitT = (t, i) => ({ ...t, text: `${num(v[i], dec)}${u}` });
+    const units = [["wkg", "W/kg"], ["w", "W"]];
+    const panel = `<div class="opt-panel">${pickList("ftp-unit", units, perKg ? "wkg" : "w", (k) => (k === "wkg" && !weighed ? '<small class="pick-hint">Needs your weight (Wellbeing or Settings)</small>' : ""))}</div>`;
+    const head = `<div class="badges">${badgeHtml("ftp-unit", "Unit", perKg ? "W/kg" : "W", { panel, right: true })}</div>`;
+    out.push({ key: "ftp", statsStacked: true, label: "FTP", title: "Cycling FTP", yTitle: "FTP", unit: u, dec, height: 259, color: THRESHOLD_COLORS.ftp, iconHtml: ICON_FTP, values: v, fill: false,
+      headHtml: weighed ? head : head.replace('data-value="wkg"', 'data-value="wkg" disabled'),
+      tip: "Functional threshold power for cycling (Garmin Connect): what you can hold for about an hour. It stands until the next value. W/kg: FTP ÷ your weight on that day.",
+      tags: [unitT(tag("FTP", v, last, THRESHOLD_COLORS.ftp, dec, false), last),
+        ...(hi >= 0 && hi !== last ? [unitT(tag("Max FTP", v, hi, THRESHOLD_COLORS.ftp, dec, false, `Highest in this period: ${s[hi].date}`), hi)] : [])],
+      stats: c ? [["Change", `${c[0] > 0 ? "+" : ""}${num(c[0], dec)}${u}`, null, "How far the FTP moved over the period"]] : [] });
   }
   if (has("lt_speed")) {
     const pace = s.map((d) => paceOf(d.lt_speed)), hr = s.map((d) => d.lt_hr ?? null), c = change(pace, -1), fast = top(pace, false);
@@ -972,6 +1032,59 @@ function thresholdSeries(s, tag) {
   return out;
 }
 
+// Monotony and strain (Manual › Fitness › Monotony and strain): over the last 7 days, monotony
+// = the mean daily load ÷ its spread (the line, in the colour of its zone; the zones as bands),
+// strain = the 7 days' load × monotony (a grey line on the right axis).
+const MONOTONY_ZONES = [
+  [2, Infinity, "Monotonous", "#e8716f"],
+  [1.5, 2, "Uniform", "#e5b85c"],
+  [-Infinity, 1.5, "Varied", "#4fb67c"],
+];
+const STRAIN_COLOR = "#9aa3b5";
+function monotonySeries(s, tag) {
+  if (!s.some((d) => d.monotony != null)) return [];
+  const m = s.map((d) => d.monotony ?? null), st = s.map((d) => d.strain ?? null);
+  const lastM = m.findLastIndex((x) => x != null), lastS = st.findLastIndex((x) => x != null);
+  const top = st.reduce((b, x, i) => (x != null && (b < 0 || x > st[b]) ? i : b), -1);
+  const zc = (x) => MONOTONY_ZONES.find(([lo, hi]) => x >= lo && x < hi)?.[3] || COLORS.neutral;
+  const right = (t) => ({ ...t, axis: "right", mark: false });
+  return [{ key: "monotony", label: "Monotony", title: "Monotony and strain", yTitle: "Monotony", unit: "", dec: 1, height: 259,
+    color: COLORS.neutral, iconHtml: ICON_MONOTONY, values: m, zones: zonesOf(MONOTONY_ZONES), yMin: 0, yMax: 2.5,
+    lines: [{ label: "Strain", color: STRAIN_COLOR, values: st, axis: "right", axisTitle: "", fmt: (x) => num(x) }],
+    tip: "Monotony: how alike your days were in the last 7 (average daily load ÷ its spread; rest days count as 0). Strain: the 7-day load × monotony. Both high = hard training without easy days.",
+    source: { text: "Based on Foster (1998)", href: "#/manual/fitness/monotony" },
+    tags: [...(lastM >= 0 ? [tag("Monotony", m, lastM, zc(m[lastM]), 1, false)] : []),
+      ...(lastS >= 0 ? [right(tag("Strain", st, lastS, STRAIN_COLOR, 0, false))] : []),
+      ...(top >= 0 && top !== lastS ? [right(tag("Max strain", st, top, STRAIN_COLOR, 0, false, `Highest in this period: ${s[top].date}`))] : [])] }];
+}
+
+// Durability (Manual › Fitness › Durability): the heart rate drift of each Easy and Long session
+// as a dot (its sport icon under the axis opens it) and the median of the last 5 sessions as
+// the line, in the colour of its zone; the zones are bands behind it. Lower = more durable.
+const DRIFT_ZONES = [
+  [10, Infinity, "Much", "#e8716f"],
+  [5, 10, "Tiring or hot", "#e5b85c"],
+  [-Infinity, 5, "Steady", "#4fb67c"],
+];
+const DRIFT_DOT = "#7c8494";
+function durabilitySeries(s, tag, opt) {
+  if (!s.some((d) => d.drift != null)) return [];
+  const v = s.map((d) => d.drift ?? null), avg = s.map((d) => d.drift_median ?? null);
+  const lastV = v.findLastIndex((x) => x != null), lastA = avg.findLastIndex((x) => x != null);
+  const pct = (t, values, i) => ({ ...t, text: `${num(values[i], 1)} %` });
+  const zc = (x) => DRIFT_ZONES.find(([lo, hi]) => x >= lo && x < hi)?.[3] || DRIFT_DOT;
+  const marks = s.flatMap((d) => (d.drift_id ? [{ x: Date.parse(d.date + "T00:00:00Z") / 1000, icon: typeIcon(d.drift_type, 16),
+    href: `#/activity/${d.drift_id}`, tip: `${d.date}\nDrift ${num(d.drift, 1)} %` }] : []));
+  return [{ key: "durability", label: "Median of 5", title: "Durability", yTitle: "Heart rate drift", unit: " %", dec: 1, height: 259,
+    color: COLORS.neutral, iconHtml: ICON_DURABILITY, values: avg, zones: zonesOf(DRIFT_ZONES), yMin: 0, yMax: 12,
+    lines: [{ label: "Session", color: DRIFT_DOT, values: v, dots: true }],
+    marks, marksHidden: opt.activities === "off",
+    tip: "Heart rate drift of each Easy and Long session of 45 min or more: how much less speed or power each heartbeat gave in the second half. The line is the median of the last 5 sessions: one odd session does not move it. Lower = more durable.",
+    source: { text: "Based on Maunder et al. (2021)", href: "#/manual/fitness/durability" },
+    tags: [...(lastV >= 0 ? [pct(tag("Session", v, lastV, DRIFT_DOT, 1, false, `Last session: ${s[lastV].date}`), v, lastV)] : []),
+      ...(lastA >= 0 ? [pct(tag("Median of 5", avg, lastA, zc(avg[lastA]), 1, false, "Median of the last 5 sessions: the middle value"), avg, lastA)] : [])] }];
+}
+
 // Garmin's fitness age (the optional sign-in), with the age Garmin says is within reach; lower is
 // younger. Only when there is something.
 const AGE_COLOR = "#5aa9a0";
@@ -989,6 +1102,33 @@ function ageSeries(s, tag, age) {
     stats: [...(age != null ? [["Your age", num(age), null, "Your age in Garmin Connect"]] : []),
       ...(first != null && first !== now ? [["Change", `${now > first ? "+" : "−"}${num(Math.abs(now - first), 1)}`, null, "How far the fitness age moved over the period"]] : [])],
     statsStacked: true }];
+}
+
+// Heart rate recovery (Manual › Fitness › Heart rate recovery): the drop in the 60 s after the
+// work bouts of each Intervals run and ride, running and cycling apart (as VO2 max): each session
+// a dot (its sport icon under the axis opens it), the median of the last 5 (from 3) the line.
+function hrrSeries(s, tag, opt) {
+  const sports = [["run", "Running"], ["ride", "Cycling"]]
+    .map(([g, label]) => ({ g, label, dots: s.map((d) => d[`hrr_${g}`] ?? null), med: s.map((d) => d[`hrr_${g}_median`] ?? null), color: VO2_COLORS[g] }))
+    .filter((x) => x.dots.some((v) => v != null));
+  if (!sports.length) return [];
+  const [main, ...rest] = sports;
+  const bpm = (t, values, i) => ({ ...t, text: `${num(values[i])} bpm` });
+  const top = (v) => v.reduce((b, x, i) => (x != null && (b < 0 || x > v[b]) ? i : b), -1);
+  const marks = s.flatMap((d) => sports.flatMap((x) => (d[`hrr_${x.g}_id`] ? [{ x: Date.parse(d.date + "T00:00:00Z") / 1000, icon: groupIcon(x.g, 16),
+    href: `#/activity/${d[`hrr_${x.g}_id`]}`, tip: `${d.date}\n${x.label} ${num(d[`hrr_${x.g}`])} bpm in 60 s` }] : [])));
+  return [{ key: "hrr", label: main.label, title: "Heart rate recovery", yTitle: "Drop in 60 s", unit: " bpm", dec: 0, height: 259,
+    color: main.color, iconHtml: ICON_HRR, values: main.med, fill: false,
+    lines: [...rest.map((x) => ({ label: x.label, color: x.color, values: x.med })),
+      ...sports.map((x) => ({ label: `${x.label} session`, color: x.color, values: x.dots, dots: true }))],
+    marks, marksHidden: opt.activities === "off",
+    tip: "Heart rate drop in the 60 s after the work bouts of each Intervals session (the median of its bouts); the lines are the median of the last 5 sessions per sport. Higher = faster recovery. Longer bouts and heat change it too, so read the trend, not one session.",
+    source: { text: "Based on Daanen et al. (2012)", href: "#/manual/fitness/hrr" },
+    tags: sports.flatMap((x) => {
+      const i = x.med.findLastIndex((v) => v != null), hi = top(x.med);
+      return [...(i >= 0 ? [bpm(tag(x.label, x.med, i, x.color, 0, false, `Median of the last 5 sessions: ${s[i].date}`), x.med, i)] : []),
+        ...(hi >= 0 && hi !== i ? [bpm(tag(`Max ${x.label.toLowerCase()}`, x.med, hi, x.color, 0, false, `Highest in this period: ${s[hi].date}`), x.med, hi)] : [])];
+    }) }];
 }
 
 // VO2 max: the watch's estimate after each run and ride (running and cycling apart), standing
@@ -1085,23 +1225,21 @@ function bindFitnessHead(params, onToggle = () => {}) {
   const head = view.querySelector(".page-head");
   bindBadges(head);
   bindFilterBadges(head, "#/fitness", params, { allTime: "all" });
-  const kpis = head.querySelector("[data-fkpis]");
-  kpis.onclick = () => {
-    const on = !kpis.classList.contains("on");
-    TAB.kpis = on;
-    kpis.classList.toggle("on", on);
-    if (on) window.scrollTo({ top: 0, behavior: "smooth" });
-    const box = view.querySelector("[data-fsummary]");
-    if (box) box.hidden = !on;
+  // Analysis: shows or hides the texts under all charts at once (the charts are not drawn again)
+  const analysis = head.querySelector("[data-fanalysis]");
+  analysis.onclick = () => {
+    const on = !analysis.classList.contains("on");
+    TAB.analysis = on;
+    analysis.classList.toggle("on", on);
+    view.querySelector("[data-fcharts]")?.classList.toggle("no-analysis", !on);
   };
-  head.querySelectorAll("[data-fsec]").forEach((b) => b.onclick = () => {
-    const on = !b.classList.contains("on");
-    b.classList.toggle("on", on);
-    b.setAttribute("aria-pressed", on);
-    const keys = [...head.querySelectorAll("[data-fsec].on")].map((x) => x.dataset.fsec);
-    store.set("fitness-sections", keys.join(","));
-    store.set("fitness-sections-known", FITNESS_SECTIONS.map(([k]) => k).join(","));
-    onToggle(b.dataset.fsec, on);
+  // Charts: a chart switched off is kept per person; the badge counts the charts shown
+  const boxes = [...head.querySelectorAll("[data-fchart]")];
+  boxes.forEach((c) => c.onchange = () => {
+    saveUi("fitness-charts", { ...(UI.data["fitness-charts"] || {}), [c.dataset.fchart]: c.checked });
+    const value = head.querySelector('[data-badge-value="fcharts"]');
+    if (value) value.textContent = `${num(boxes.filter((x) => x.checked).length)} of ${num(boxes.length)}`;
+    onToggle(c.dataset.fchart, c.checked);
   });
 }
 
@@ -1513,7 +1651,8 @@ async function renderRecords(params, sw) {
   RECORD_CHARTS.forEach((c) => c?.destroy());
   RECORD_CHARTS = [];
   const { filtered, find, tile, run, ride, powAll, parts: P } = recordTiles(data, rangeLabel);
-  const curveTile = (key, title, icon) => tile(metricIcon(icon, 18), title, `<div class="curve-box" data-rec-curve="${key}"></div>`, "rec-curve-tile");
+  const critPeriod = filtered ? rangeLabel.replace(/^Last /, "the last ") : "all time"; // the critical speed and power come from it
+  const curveTile = (key, title, icon) => tile(metricIcon(icon, 18), title, `<div class="curve-box" data-rec-curve="${key}"></div>${criticalRow(key, data.critical, critPeriod)}`, "rec-curve-tile");
   const pair = (left, right) => `${left}${right || "<div></div>"}`;
   // the tables without a curve: side by side as many as fit, no empty places
   const sides = [P.virtual, P.walk, P.segments].filter(Boolean).join("");
@@ -1547,17 +1686,43 @@ async function renderRecords(params, sw) {
     RECORD_CHARTS.push(c);
     curves[key] = c;
   };
+  const crit = data.critical || {};
   draw("run", { ...common, ...distAxis, points: pts(find(run, "pace"), speedOf), color: REC_MAIN, unit: "km/h", label: "Speed",
-    fmt: (v) => pace(v / 3.6) });
+    fmt: (v) => pace(v / 3.6), level: crit.run && { value: crit.run.cs * 3.6, label: "Max critical speed", color: CRITICAL_COLOR, tip: CRITICAL_TIPS.cs(critPeriod) } });
   draw("ride", { ...common, ...distAxis, points: pts(find(ride, "ride"), speedOf), color: REC_MAIN, unit: "km/h", label: "Speed",
     fmt: (v) => `${num(v, 1)} km/h` });
-  draw("power", { ...common, points: pts(powAll, (e, r) => r.value), color: REC_POWER, unit: "W", label: "Power" });
+  draw("power", { ...common, points: pts(powAll, (e, r) => r.value), color: REC_POWER, unit: "W", label: "Power",
+    level: crit.power && { value: crit.power.cp, label: "Max critical power", color: CRITICAL_COLOR, tip: CRITICAL_TIPS.cp(critPeriod) } });
   view.querySelectorAll(".effort[data-curve]").forEach((r) => {
     r.addEventListener("mouseenter", () => curves[r.dataset.curve]?.show(Number(r.dataset.key)));
     r.addEventListener("mouseleave", () => curves[r.dataset.curve]?.show(null));
   });
 }
 let RECORD_CHARTS = [];
+
+// Critical speed and power (MANUAL › Critical speed and power): a line under the running speed
+// curve and the power curve, from the best efforts the curve shows (the Time filter's period).
+const CRITICAL_COLOR = "#e8833a";
+// period: the Time filter's label, or "all time"
+const CRITICAL_TIPS = {
+  cs: (period) => `The fastest pace you can hold for long without tiring ever faster: about your 30–60 min race pace. From your best 400 m, 1 km, 1 mile and 5 km of ${period}: the peak of the period, not today's value.`,
+  d: "How far you can run faster than critical speed before you must slow down: a reserve that drains above it and refills below.",
+  cp: (period) => `The highest power you can hold for long without tiring ever faster: about your 30–60 min power. From your best 2, 5, 10 and 20 min power of ${period}: the peak of the period, not today's value.`,
+  w: "Work you can do above critical power before you must ease off: a reserve in kJ that drains above it and refills below.",
+};
+function criticalRow(key, crit, period) {
+  if (key !== "run" && key !== "power") return "";
+  const run = key === "run", c = crit?.[key], need = crit?.min_points ?? 3;
+  const kv = (label, value, tip) => `<span data-tip="${esc(tip)}"><small>${label}</small> <b>${value}</b></span>`;
+  const body = c
+    ? run ? `${kv("Max critical speed", pace(c.cs), CRITICAL_TIPS.cs(period))} · ${kv("D′", `${num(c.d_prime)} m`, CRITICAL_TIPS.d)}`
+      : `${kv("Max critical power", `${num(c.cp)} W`, CRITICAL_TIPS.cp(period))} · ${kv("W′", `${num(c.w_prime / 1000, 1)} kJ`, CRITICAL_TIPS.w)}`
+    : kv(run ? "Max critical speed" : "Max critical power", "–", run
+      ? `Needs your best of at least ${num(need)} of 400 m, 1 km, 1 mile, 5 km of ${period}.`
+      : `Needs your best power of at least ${num(need)} of 2, 5, 10, 20 min of ${period}.`);
+  const [who, href] = run ? ["Smyth & Muniz-Pumares (2020)", "#/manual/fitness/critical"] : ["Jones et al. (2010)", "#/manual/fitness/critical"];
+  return `<div class="rec-critical"><span class="kv-row">${body}</span><a class="chart-source" href="${href}" data-tip="How it is computed and the source, in the Manual">Based on ${who}</a></div>`;
+}
 
 // Records tables: every value, pace and date on one line. Each column kind (value, speed, date)
 // takes the width of its widest cell in any table, so the dividers line up through all tiles,

@@ -28,7 +28,7 @@ const fillAlpha = (a) => (dark() ? a * 0.65 : a);
 //   kind: "distance" | "time" | "percent" | "date" (days; no axis title, as months are obvious)
 //   series: [{ key, label, unit, values, dec, color, icon | iconHtml, tip, stats: [[label, value, mark, tip]],
 //              targets: [{ i0, i1, lo, hi }], title (card title, default label), yTitle,
-//              lines: [{ label, values, color, dash, fmt, axis: "right", axisTitle, fill }]  more series in
+//              lines: [{ label, values, color, dash, fmt, axis: "right", axisTitle, fill, dots }]  more series in
 //              the same chart (legend instead of stats); axis "right": its own scale and y axis on the right,
 //              zones: [{ lo, hi, color, label }]  bands behind the line; the line takes the zone colour,
 //              bands: false (zones colour the line only, no bands behind it),
@@ -39,7 +39,11 @@ const fillAlpha = (a) => (dark() ? a * 0.65 : a);
 //              hovered column is drawn in full colour with a rim), barSize (share of the gap, 0,72),
 //              headHtml: controls at the right of the card title (bound by the caller),
 //              goal: a value drawn all the time as a faint dashed line (kept in the y range),
-//              tags: [{ label, value, color, mark, values, range: [i0, i1] }]  value pills on the right at the height of their
+//              summary: { text(i0, i1) => string | [{ title, text }] }  a short text (or columns with a
+//              small title each) under the chart about the values i0…i1 in view, written again when
+//              the zoom changes; dates and stretches marked in it (summaries.js, SUM_TOKEN) draw a line
+//              on that day or shade that stretch on every chart of the group while hovered,
+//              tags: [{ label, value, color, mark, values, range: [i0, i1], axis: "right" }]  value pills on the right at the height of their
 //              value; hovering marks the point i of `values`, or with `range` draws that stretch of `values` thick;
 //              value (instead of stats / legend), pushed apart so they never overlap }]
 //   xExact: (x) => text  the exact x in the flag and pins instead of the date (e.g. "Week 12 2026")
@@ -171,18 +175,18 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     const statPills = (s.stats || []).map(([l, v, m, tip], k) => (v == null || v === "–" ? "" : s.tags
       ? `<div class="chart-stat chart-tag chart-tag-stat${s.tagsInside ? " inside" : ""}" data-stat="${k}" data-tip="${esc(tip || statTip(l, s))}">${s.statsStacked ? `<span class="chart-stat-label">${l}</span><span class="chart-ribbon" style="--c:${m?.color || s.color}">${v}</span>` : `<span class="chart-ribbon" style="--c:${m?.color || s.color}"><span class="chart-ribbon-label">${l}</span>${v}</span>`}</div>`
       : `<div class="chart-stat" data-stat="${k}" data-tip="${esc(tip || statTip(l, s))}"><span class="chart-stat-label">${l}</span><span class="chart-ribbon" style="--c:${m?.color || s.color}">${v}</span></div>`)).join("");
-    el.innerHTML = `<div class="card-head"><h3 class="chart-title" data-tip="${esc(s.tip)}">${s.iconHtml || (s.icon ? metricIcon(s.icon, 18) : "")}<span>${s.title || s.label}</span></h3>${s.headHtml ? `<span class="spacer"></span>${s.headHtml}` : ""}</div>
+    el.innerHTML = `<div class="card-head"><h3 class="chart-title" data-tip="${esc(s.tip)}">${s.iconHtml || (s.icon ? metricIcon(s.icon, 18) : "")}<span>${s.title || s.label}</span></h3>${s.source ? `<a class="chart-source" href="${esc(s.source.href)}" data-tip="How it is computed and the source, in the Manual">${esc(s.source.text)}</a>` : ""}${s.headHtml ? `<span class="spacer"></span>${s.headHtml}` : ""}</div>
       <div class="chart-row">
         <div class="chart-frame">
           ${hasSec(s) ? `<div class="chart-sections" style="height:${18 + 14 * (secOf(s).lines || 2)}px"><div class="sec-cells"></div><span class="sec-ball sec-add" hidden>+</span></div>` : ""}
-          <div class="chart-ylabel" data-tip="${esc(s.tip)}"><span>${s.yTitle || s.label}${s.unit ? ` (${s.unit})` : ""}</span></div>
+          <div class="chart-ylabel" data-tip="${esc(s.tip)}"><span>${s.yTitle || s.label}${s.unit?.trim() ? ` (${s.unit.trim()})` : ""}</span></div>
           <div class="chart-plot"></div>
           ${s.marks ? `<div class="chart-marks"${s.marksHidden ? " hidden" : ""}></div>` : ""}
           ${s.health?.length ? `<div class="chart-marks chart-health" hidden></div>` : ""}
           ${xt ? `<div class="chart-xlabel" data-tip="${esc(xt[1])}">${xt[0]}</div>` : ""}
         </div>
         <div class="chart-stats${s.tags ? " chart-tags" : ""}">${side}${statPills}</div>
-      </div>`;
+      </div>${s.summary ? `<div class="chart-summary"></div>` : ""}`;
     el.hidden = g.hidden.has(s.key);
     return el;
   }
@@ -208,9 +212,10 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
       return stops.length ? c : s.color;
     };
     const multi = Boolean(s.lines?.length);
-    const extra = (s.lines || []).map((l) => ({ label: l.label, stroke: l.color, width: l.width || 2, dash: l.dash, show: !l.hidden, spanGaps: !s.multi && !s.breaks,
+    // a line with dots: true is only its dots (one per value, e.g. a session), no line between them
+    const extra = (s.lines || []).map((l) => ({ label: l.label, stroke: l.dots ? "transparent" : l.color, width: l.width || 2, dash: l.dash, show: !l.hidden, spanGaps: !s.multi && !s.breaks,
       ...(l.axis === "right" ? { scale: "y2", fill: l.fill ? withAlpha(l.color, fillAlpha(0.18)) : undefined } : {}),
-      points: s.multi && s.points ? { show: true, size: 5, width: 0, fill: l.color } : { show: false } }));
+      points: l.dots ? { show: true, size: 7, width: 0, fill: l.color } : s.multi && s.points ? { show: true, size: 5, width: 0, fill: l.color } : { show: false } }));
     const period = g.kind === "month" || g.kind === "week";
     const yRange = (u, mn, mx) => {
       const lo = Math.min(mn ?? 0, s.yMin ?? Infinity), hi = Math.max(mx ?? 1, s.yMax ?? -Infinity, s.goal ?? -Infinity);
@@ -269,7 +274,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
         // soft shadow under the series line
         drawClear: [(u) => drawZones(u, s)],
         drawAxes: [(u) => { u.ctx.save(); u.ctx.shadowColor = s.zones ? "rgba(0,0,0,.18)" : withAlpha(s.color, 0.55); u.ctx.shadowBlur = 6; u.ctx.shadowOffsetY = 2; }],
-        draw: [(u) => { u.ctx.restore(); drawExtend(u, s); drawSurface(u, s); drawTargets(u, s); drawClimbs(u, s); drawExt(u, s); drawBarHover(u, shownAs(u, s)); drawSections(u, s); drawGoal(u, s); drawMark(u, s); drawFocus(u, shownAs(u, s)); drawFrame(u, axis); drawPair(u, axis); placeSections(u, s); placeClimbs(u, s); drawPins(u); placeTags(u, s); placeMarks(u, s); placeHealth(u, s); }],
+        draw: [(u) => { u.ctx.restore(); drawExtend(u, s); drawSurface(u, s); drawTargets(u, s); drawClimbs(u, s); drawExt(u, s); drawBarHover(u, shownAs(u, s)); drawSections(u, s); drawGoal(u, s); drawMark(u, s); drawSumBand(u); drawFocus(u, shownAs(u, s)); drawFrame(u, axis); drawPair(u, axis); placeSections(u, s); placeClimbs(u, s); drawPins(u); placeTags(u, s); placeMarks(u, s); placeHealth(u, s); }],
         setCursor: [(u) => cursorMoved(u, s)],
         setSelect: [(u) => {
           if (u.select.width < 4) return;
@@ -427,7 +432,9 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     const statValue = (el) => { const m = s.stats[el.dataset.stat][2]; return m?.values ? m.values[m.i] : null; };
     const want = [...items, ...statEls].map((el) => {
       const v = el.dataset.tag != null ? s.tags[el.dataset.tag].value : statValue(el);
-      const y = v == null ? 0 : off + u.valToPos(Math.min(u.scales.y.max, Math.max(u.scales.y.min, v)), "y") - (s.tagsInside ? h / 2 : h - 8); // ribbon centre on the value
+      // a tag with axis "right" stands at its value on the right axis (a line with axis "right")
+      const sc = el.dataset.tag != null && s.tags[el.dataset.tag].axis === "right" && u.scales.y2 ? "y2" : "y";
+      const y = v == null ? 0 : off + u.valToPos(Math.min(u.scales[sc].max, Math.max(u.scales[sc].min, v)), sc) - (s.tagsInside ? h / 2 : h - 8); // ribbon centre on the value
       return { el, y };
     }).sort((p, q) => p.y - q.y);
     // Pills that would overlap form a cluster centred on their wanted heights: each gives
@@ -1059,7 +1066,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
       g.plots.forEach(({ u }) => u.setScale("x", { min: g.range[0], max: g.range[1] }));
       renderPins();
       if (k < 1) anim = requestAnimationFrame(step);
-      else { g.range = to ? target : null; showReset(g.pins.length > 0 || g.range != null); onState(); }
+      else { g.range = to ? target : null; showReset(g.pins.length > 0 || g.range != null); renderSummaries(); onState(); }
     };
     anim = requestAnimationFrame(step);
   }
@@ -1071,104 +1078,160 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     g.tagW = 0;
     if (shared) shared.yw ??= {};
     root.innerHTML = "";
-    for (const s of series) {
-      // colours for the current theme, always from the original ones (theme switches rebuild)
-      s._color ??= s.color; s.color = muteDark(s._color);
-      (s.lines || []).forEach((l) => { l._color ??= l.color; l.color = muteDark(l._color); });
-      (s.zones || []).forEach((z) => { z._color ??= z.color; z.color = muteDark(z._color); });
-      if (s.multi) { s.values = xs().map(() => null); (s.tags || []).forEach((t) => { t._color ??= t.color; t.color = muteDark(t._color); }); }
-      const el = block(s);
-      root.appendChild(el);
-      const holder = el.querySelector(".chart-plot");
-      const u = new uPlot(opts(s, holder.clientWidth || 600), [xs(), s.values, ...(s.lines || []).map((l) => l.values)], holder);
-      const tip = Object.assign(document.createElement("div"), { className: "chart-tip", hidden: true });
-      const xflag = Object.assign(document.createElement("div"), { className: "chart-xflag", hidden: true });
-      const pins = Object.assign(document.createElement("div"), { className: "chart-pins" });
-      u.over.appendChild(tip);
-      u.root.appendChild(xflag); u.root.appendChild(pins);
-      u._tb = { tip, xflag, pins, tags: s.tags ? el.querySelector(".chart-tags") : null, marks: el.querySelector(".chart-marks:not(.chart-health)"), health: el.querySelector(".chart-health") };
-      if (s.marks) bindMarks(u, s);
-      if (hasSec(s)) { bindSections(u, el, secOf(s)); placeSections(u, s); }
-      if (s.climbs) { bindClimbs(u, s); placeClimbs(u, s); }
-      // Reset: a refresh pictogram in the plot's top right corner, only when needed.
-      const reset = Object.assign(document.createElement("button"), { className: "chart-reset", hidden: true, title: "Reset zoom and pins" });
-      reset.dataset.chartReset = "";
-      reset.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>`;
-      u.root.appendChild(reset);
-      draggable(el);
-      // Grip on the card's bottom edge: drag up / down to change the chart height (this visit).
-      cardResize(el, () => u.height, (h) => { s.height = h; u.setSize({ width: u.width, height: h }); renderPins(); placeTags(u, s); }, 120, 640);
-      // The horizontal crosshair line only in the hovered chart.
-      u.over.addEventListener("mouseenter", () => holder.classList.add("hot"));
-      u.over.addEventListener("mouseleave", () => {
-        holder.classList.remove("hot");
-        if (s.multi && g.focus) {
-          g.focus = null;
-          g.plots.forEach(({ u: p }) => { p._tb.tip.hidden = true; p.redraw(false); });
-        }
-      });
-      u.over.addEventListener("click", () => {
-        if (g.dragged) { g.dragged = false; return; }
-        if (u.root.classList.contains("tb-nodata")) return;
-        const i = u.cursor.idx;
-        addPin(i);
-        if (i != null) pair?.pin(xs()[i], g.pins.includes(i));
-      });
-      reset.onclick = () => { api.reset(); pair?.reset(); };
-      el.querySelectorAll("[data-stat]").forEach((st) => {
+    for (const s of series) buildOne(s);
+    finish();
+  }
+  // One chart: its card before `before` (null: at the end), its plot at `at` in g.plots.
+  function buildOne(s, before = null, at = g.plots.length) {
+    // colours for the current theme, always from the original ones (theme switches rebuild)
+    s._color ??= s.color; s.color = muteDark(s._color);
+    (s.lines || []).forEach((l) => { l._color ??= l.color; l.color = muteDark(l._color); });
+    (s.zones || []).forEach((z) => { z._color ??= z.color; z.color = muteDark(z._color); });
+    if (s.multi) { s.values = xs().map(() => null); (s.tags || []).forEach((t) => { t._color ??= t.color; t.color = muteDark(t._color); }); }
+    const el = block(s);
+    root.insertBefore(el, before);
+    const holder = el.querySelector(".chart-plot");
+    const u = new uPlot(opts(s, holder.clientWidth || 600), [xs(), s.values, ...(s.lines || []).map((l) => l.values)], holder);
+    const tip = Object.assign(document.createElement("div"), { className: "chart-tip", hidden: true });
+    const xflag = Object.assign(document.createElement("div"), { className: "chart-xflag", hidden: true });
+    const pins = Object.assign(document.createElement("div"), { className: "chart-pins" });
+    u.over.appendChild(tip);
+    u.root.appendChild(xflag); u.root.appendChild(pins);
+    u._tb = { tip, xflag, pins, tags: s.tags ? el.querySelector(".chart-tags") : null, marks: el.querySelector(".chart-marks:not(.chart-health)"), health: el.querySelector(".chart-health") };
+    if (s.marks) bindMarks(u, s);
+    if (hasSec(s)) { bindSections(u, el, secOf(s)); placeSections(u, s); }
+    if (s.climbs) { bindClimbs(u, s); placeClimbs(u, s); }
+    // Reset: a refresh pictogram in the plot's top right corner, only when needed.
+    const reset = Object.assign(document.createElement("button"), { className: "chart-reset", hidden: true, title: "Reset zoom and pins" });
+    reset.dataset.chartReset = "";
+    reset.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>`;
+    u.root.appendChild(reset);
+    draggable(el);
+    // Grip on the card's bottom edge: drag up / down to change the chart height (this visit).
+    cardResize(el, () => u.height, (h) => { s.height = h; u.setSize({ width: u.width, height: h }); renderPins(); placeTags(u, s); }, 120, 640);
+    // The horizontal crosshair line only in the hovered chart.
+    u.over.addEventListener("mouseenter", () => holder.classList.add("hot"));
+    u.over.addEventListener("mouseleave", () => {
+      holder.classList.remove("hot");
+      if (s.multi && g.focus) {
+        g.focus = null;
+        g.plots.forEach(({ u: p }) => { p._tb.tip.hidden = true; p.redraw(false); });
+      }
+    });
+    u.over.addEventListener("click", () => {
+      if (g.dragged) { g.dragged = false; return; }
+      if (u.root.classList.contains("tb-nodata")) return;
+      const i = u.cursor.idx;
+      addPin(i);
+      if (i != null) pair?.pin(xs()[i], g.pins.includes(i));
+    });
+    reset.onclick = () => { api.reset(); pair?.reset(); };
+    el.querySelectorAll("[data-stat]").forEach((st) => {
+      st.onmouseenter = () => {
+        const m = markFor(s, s.stats[st.dataset.stat][2]);
+        if (!m) return;
+        const prev = g.mark?.u;
+        swapValues(u, s, m.swap || null);
+        g.mark = { ...m, u }; st.classList.add("on"); u.redraw(false);
+        if (prev && prev !== u) prev.redraw(false);
+        if (m.i != null) onHover(m.i); // a point is shown on the map too
+        if (m.ranges?.length) onRanges(m.ranges); // and stretches (best 20 min, climbs, above Z2…)
+      };
+      st.onmouseleave = () => {
+        st.classList.remove("on");
+        swapValues(u, s);
+        if (g.pinnedStat?.isConnected) { g.pinnedStat.onmouseenter(); return; } // a clicked stat stays marked
+        g.mark = null; u.redraw(false); onHover(null); onRanges(null);
+      };
+      // a click keeps the stat's marking (until it is clicked again)
+      st.restore = () => swapValues(u, s);
+      st.onclick = () => {
+        const was = g.pinnedStat === st;
+        g.pinnedStat?.classList.remove("pinned");
+        if (!was) g.pinnedStat?.restore(); // the stat clicked before, maybe on another chart
+        g.pinnedStat = was ? null : st;
+        if (!was) { st.classList.add("pinned"); st.onmouseenter(); }
+      };
+    });
+    // A value pill highlights its point (current value, max, min) in its own colour.
+    el.querySelectorAll("[data-tag]").forEach((st) => {
+      const t = s.tags[st.dataset.tag];
+      if (s.multi) { // a series pill: hovering lights its last dot, a click hides / shows it
+        st.onclick = () => toggleLine(t.label);
         st.onmouseenter = () => {
-          const m = markFor(s, s.stats[st.dataset.stat][2]);
-          if (!m) return;
-          const prev = g.mark?.u;
-          swapValues(u, s, m.swap || null);
-          g.mark = { ...m, u }; st.classList.add("on"); u.redraw(false);
-          if (prev && prev !== u) prev.redraw(false);
-          if (m.i != null) onHover(m.i); // a point is shown on the map too
-          if (m.ranges?.length) onRanges(m.ranges); // and stretches (best 20 min, climbs, above Z2…)
+          if (t.off || t.i == null) return;
+          g.focus = { label: t.label, i: t.i }; st.classList.add("on");
+          g.plots.forEach(({ u: p }) => p.redraw(false));
         };
-        st.onmouseleave = () => {
-          st.classList.remove("on");
-          swapValues(u, s);
-          if (g.pinnedStat?.isConnected) { g.pinnedStat.onmouseenter(); return; } // a clicked stat stays marked
-          g.mark = null; u.redraw(false); onHover(null); onRanges(null);
-        };
-        // a click keeps the stat's marking (until it is clicked again)
-        st.restore = () => swapValues(u, s);
-        st.onclick = () => {
-          const was = g.pinnedStat === st;
-          g.pinnedStat?.classList.remove("pinned");
-          if (!was) g.pinnedStat?.restore(); // the stat clicked before, maybe on another chart
-          g.pinnedStat = was ? null : st;
-          if (!was) { st.classList.add("pinned"); st.onmouseenter(); }
-        };
-      });
-      // A value pill highlights its point (current value, max, min) in its own colour.
-      el.querySelectorAll("[data-tag]").forEach((st) => {
-        const t = s.tags[st.dataset.tag];
-        if (s.multi) { // a series pill: hovering lights its last dot, a click hides / shows it
-          st.onclick = () => toggleLine(t.label);
-          st.onmouseenter = () => {
-            if (t.off || t.i == null) return;
-            g.focus = { label: t.label, i: t.i }; st.classList.add("on");
-            g.plots.forEach(({ u: p }) => p.redraw(false));
-          };
-          st.onmouseleave = () => { st.classList.remove("on"); g.focus = null; g.plots.forEach(({ u: p }) => p.redraw(false)); };
-          return;
-        }
-        st.onmouseenter = () => {
-          if (t.i == null || t.mark === false) return; // a latest value: its point is the line's end, next to the pill
-          const vals = t.values || s.values;
-          g.mark = t.range ? { ranges: [t.range], bold: true, u, s: { ...s, color: t.color, values: vals } } // a stretch: the line drawn thick
-            : { i: t.i, u, s: { ...s, color: t.color, values: vals } };
-          st.classList.add("on"); u.redraw(false);
-        };
-        st.onmouseleave = () => { g.mark = null; st.classList.remove("on"); u.redraw(false); };
-      });
-      g.plots.push({ u, s, el });
-      placeTags(u, s);
-      ro.observe(holder); // the plot area changes when the pill column takes its width
-    }
+        st.onmouseleave = () => { st.classList.remove("on"); g.focus = null; g.plots.forEach(({ u: p }) => p.redraw(false)); };
+        return;
+      }
+      st.onmouseenter = () => {
+        if (t.i == null || t.mark === false) return; // a latest value: its point is the line's end, next to the pill
+        const vals = t.values || s.values;
+        g.mark = t.range ? { ranges: [t.range], bold: true, u, s: { ...s, color: t.color, values: vals } } // a stretch: the line drawn thick
+          : { i: t.i, u, s: { ...s, color: t.color, values: vals } };
+        st.classList.add("on"); u.redraw(false);
+      };
+      st.onmouseleave = () => { g.mark = null; st.classList.remove("on"); u.redraw(false); };
+    });
+    g.plots.splice(at, 0, { u, s, el });
+    placeTags(u, s);
+    ro.observe(holder); // the plot area changes when the pill column takes its width
+  }
+  // Summaries under the charts: written for the days in view (the whole period, or the zoom).
+  function renderSummaries() {
+    const v = xs(), [a, b] = g.range || [v[0], v[v.length - 1]];
+    let i0 = v.findIndex((t) => t >= a - 43200), i1 = v.findLastIndex((t) => t <= b + 43200);
+    if (i0 < 0) i0 = 0;
+    g.plots.forEach(({ s, el }) => {
+      const box = s.summary && el.querySelector(".chart-summary");
+      if (!box) return;
+      // plain text, or columns [{ title, text }] each under a small title
+      const text = i1 >= i0 ? s.summary.text(i0, i1) : "";
+      const cols = Array.isArray(text);
+      box.classList.toggle("cols", cols);
+      box.style.setProperty("--n", cols ? text.length : 1);
+      box.innerHTML = cols ? text.map((c) => `<span class="chart-summary-col"><span class="chart-summary-head">${sumHtml(c.title)}</span>${sumHtml(c.text)}</span>`).join("") : sumHtml(text);
+      box.hidden = !text.length;
+    });
+  }
+  // A marked date or stretch → a span the hover below reads (x in unix seconds, at noon UTC).
+  const sumHtml = (t) => esc(t).replace(/\uE000([dr]):([^\uE001]*)\uE001([^\uE002]*)\uE002/g, (m, kind, at, words) => {
+    const [a, b = a] = at.split("~").map((d) => Date.parse(d + "T00:00:00Z") / 1000);
+    return `<span class="sum-at" data-x0="${a}" data-x1="${b}">${words}</span>`;
+  });
+  // Hovering a date: the cursor line on that day on every chart (with its values); a stretch:
+  // shaded on every chart.
+  root.addEventListener("mouseover", (e) => {
+    const at = e.target.closest?.(".sum-at");
+    if (!at || at === g.sumAt) return;
+    g.sumAt = at;
+    const x0 = +at.dataset.x0, x1 = +at.dataset.x1, p = g.plots[0];
+    if (x0 === x1) { if (p) p.u.setCursor({ left: p.u.valToPos(x0, "x"), top: -10 }); }
+    else { g.sumBand = [x0, x1]; g.plots.forEach(({ u }) => u.redraw(false)); }
+  });
+  root.addEventListener("mouseout", (e) => {
+    const at = e.target.closest?.(".sum-at");
+    if (!at || at !== g.sumAt || at.contains(e.relatedTarget)) return;
+    g.sumAt = null;
+    if (g.sumBand) { g.sumBand = null; g.plots.forEach(({ u }) => u.redraw(false)); }
+    else g.plots[0]?.u.setCursor({ left: -10, top: -10 });
+  });
+  // The stretch hovered in a summary: shaded behind the lines, edged by thin lines.
+  function drawSumBand(u) {
+    if (!g.sumBand) return;
+    const ctx = u.ctx, { left, top, width, height } = u.bbox, dpr = devicePixelRatio || 1, c = cssVar("--accent") || "#5b8def";
+    const x0 = u.valToPos(g.sumBand[0], "x", true), x1 = Math.max(x0 + 2 * dpr, u.valToPos(g.sumBand[1], "x", true));
+    ctx.save();
+    ctx.beginPath(); ctx.rect(left, top, width, height); ctx.clip();
+    ctx.fillStyle = withAlpha(c, 0.12); ctx.fillRect(x0, top, x1 - x0, height);
+    ctx.fillStyle = withAlpha(c, 0.55); ctx.fillRect(x0, top, dpr, height); ctx.fillRect(x1 - dpr, top, dpr, height);
+    ctx.restore();
+  }
+  function finish() {
     if (g.range) g.plots.forEach(({ u }) => u.setScale("x", { min: g.range[0], max: g.range[1] }));
+    renderSummaries();
     g.plots.forEach(({ u, s }) => placeTags(u, s)); // the charts built first take the widest pill column
     renderPins();
     fitSide();
@@ -1221,6 +1284,20 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     get changed() { return g.pins.length > 0 || g.range != null; },
     setKind(k) { if (k === g.kind) return; g.kind = k; g.range = null; g.pins = []; fade(build); },
     setSeries(list) { series = list; fade(build); },
+    // Draw one chart again (a unit switched): the others and the page stay as they are.
+    replace(next) {
+      const at = g.plots.findIndex((x) => x.s.key === next.key);
+      if (at < 0) return;
+      const old = g.plots[at], before = old.el.nextSibling;
+      series = series.map((x) => (x.key === next.key ? next : x));
+      next.height = old.s.height ?? next.height; // a height dragged this visit stays
+      root.style.minHeight = `${root.offsetHeight}px`; // the page does not jump while it is rebuilt
+      ro.unobserve(old.el.querySelector(".chart-plot"));
+      old.u.destroy(); old.el.remove(); g.plots.splice(at, 1);
+      buildOne(next, before, at);
+      finish();
+      requestAnimationFrame(() => { root.style.minHeight = ""; });
+    },
     // Show or hide the icon strip of the charts that have one.
     showMarks(on) { g.plots.forEach(({ u, s, el }) => { const m = el.querySelector(".chart-marks:not(.chart-health)"); if (m) { m.hidden = !on; s.marksHidden = !on; placeMarks(u, s); } }); },
     // Show or hide one chart; the others stay as they are (no rebuild, no fade).
@@ -1304,7 +1381,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
   return api;
   // Drag a chart card (anywhere but the plot and its stats) to change the order of the charts.
   function draggable(el) {
-    el.addEventListener("mousedown", (e) => { el.draggable = !e.target.closest(".u-over, .chart-stat, button"); });
+    el.addEventListener("mousedown", (e) => { el.draggable = !e.target.closest(".u-over, .chart-stat, button, a"); });
     el.addEventListener("dragstart", (e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", el.dataset.key); root._drag = el; el.classList.add("dragging"); });
     el.addEventListener("dragend", () => {
       el.classList.remove("dragging"); el.draggable = false; root._drag = null;
@@ -1370,10 +1447,11 @@ const statTip = (label, s) => (STAT_WORDS[label] ? `${STAT_WORDS[label]} ${s.lab
 // onHover(point | null) for the charts and the map. Statistics › Records reuses it over
 // distances: keyShort / keyFull label the keys, fmt(value, point) the tooltip values, mainLabel
 // names the main series, point.date its date; onClick(point) opens the point's activity.
+// level: { value, label, color, tip } a dashed horizontal line (e.g. critical speed) with its pill.
 const durShort = (s) => (s < 60 ? `${s}s` : s < 3600 ? `${s / 60}m` : `${num(s / 3600, s % 3600 ? 1 : 0)}h`);
 const durFull = (s) => (s < 60 ? `${s} s` : s < 3600 ? `${s / 60} min` : `${num(s / 3600, s % 3600 ? 1 : 0)} h`);
 function curveChart(root, { points, color, unit, label, compareLabel, onHover = () => {}, onClick = null, mainLabel = "this activity",
-  keyShort = durShort, keyFull = durFull, xTitle = "Duration", xTip = "How long the average was held.", fmt = null, dots = false, tags = false }) {
+  keyShort = durShort, keyFull = durFull, xTitle = "Duration", xTip = "How long the average was held.", fmt = null, dots = false, tags = false, level = null }) {
   const pts = points.filter((p) => p.value != null || p.compare != null).sort((p, q) => p.key - q.key); // none in the period: the comparison alone
   if (pts.length < 2) return null;
   color = muteDark(color); // dark theme: calmer colour and weaker fills, like the activity charts
@@ -1395,7 +1473,8 @@ function curveChart(root, { points, color, unit, label, compareLabel, onHover = 
   const tip = Object.assign(document.createElement("div"), { className: "chart-tip curve-tip", hidden: true });
   const u = new uPlot({
     width: holder.clientWidth || 300, height: Math.max(140, holder.clientHeight || 150), padding: [8, 14, 0, 0], legend: { show: false },
-    scales: { x: { time: false, range: (uu, mn, mx) => [mn, mx] } }, // durations evenly spaced, each labelled
+    scales: { x: { time: false, range: (uu, mn, mx) => [mn, mx] }, // durations evenly spaced, each labelled
+      ...(level ? { y: { range: (uu, mn, mx) => uPlot.rangeNum(Math.min(mn ?? level.value, level.value), Math.max(mx ?? level.value, level.value), 0.1, true) } } : {}) },
     cursor: { drag: { x: false, y: false }, points: { size: 9, width: 2, stroke: cssVar("--surface") || "#fff", fill: (uu, si) => (si === 1 ? color : grey) } },
     series: [{},
       { label: mainLabel, stroke: color, width: 2.2, fill: grad(color, 0.42), points: { show: dots, size: 6, width: 1.5, stroke: color, fill: cssVar("--surface") || "#fff" } },
@@ -1412,6 +1491,10 @@ function curveChart(root, { points, color, unit, label, compareLabel, onHover = 
         const { left, top, width, height } = uu.bbox, dpr = devicePixelRatio || 1;
         uu.ctx.save(); uu.ctx.setLineDash([]); uu.ctx.strokeStyle = line; uu.ctx.lineWidth = dpr;
         uu.ctx.strokeRect(Math.round(left) + 0.5, Math.round(top) + 0.5, Math.round(width) - 1, Math.round(height) - 1); uu.ctx.restore();
+        if (!level) return;
+        const y = Math.round(uu.valToPos(level.value, "y", true)) + 0.5;
+        uu.ctx.save(); uu.ctx.strokeStyle = level.color; uu.ctx.lineWidth = 1.6 * dpr; uu.ctx.setLineDash([5 * dpr, 4 * dpr]);
+        uu.ctx.beginPath(); uu.ctx.moveTo(left, y); uu.ctx.lineTo(left + width, y); uu.ctx.stroke(); uu.ctx.restore();
       }],
       setCursor: [(uu) => {
         const i = uu.cursor.idx, show = i != null && uu.cursor.left >= 0;
@@ -1461,13 +1544,18 @@ function curveChart(root, { points, color, unit, label, compareLabel, onHover = 
     const grey = "#8a8f98";
     const items = [[mainLabel, last.value, color], [compareLabel, last.compare, grey]].filter(([, v]) => v != null);
     // the series name only: one number for a whole curve would mislead (the values are on hover)
-    box.innerHTML = items.map(([l, , c], k) => `<div class="chart-stat chart-tag inside${k ? " curve-tag-dash" : ""}" data-tip="${esc(`${l}: hover the curve or a row of the table for the values`)}"><span class="chart-ribbon" style="--c:${c}">${esc(l)}</span></div>`).join("");
+    const tipOf = (l) => `${l}: hover the curve or a row of the table for the values`;
+    if (level) items.push([level.label, level.value, level.color, level.tip]);
+    box.innerHTML = items.map(([l, , c, t], k) => `<div class="chart-stat chart-tag inside${k ? " curve-tag-dash" : ""}" data-tip="${esc(t || tipOf(l))}"><span class="chart-ribbon" style="--c:${c}">${esc(l)}</span></div>`).join("");
     const off = u.over.getBoundingClientRect().top - box.getBoundingClientRect().top, h = 20, step = 22;
     const ys = items.map(([, v]) => off + u.valToPos(Math.min(u.scales.y.max, Math.max(u.scales.y.min, v)), "y") - h / 2);
     if (ys.length === 2 && Math.abs(ys[0] - ys[1]) < step) { // overlap: both give way equally
       const mid = (ys[0] + ys[1]) / 2, up = ys[0] <= ys[1] ? 0 : 1;
       ys[up] = mid - step / 2; ys[1 - up] = mid + step / 2;
     }
+    // more (a level line): pushed apart top-down, each at least one step under the one above
+    const order = ys.map((y, k) => k).sort((a, b) => ys[a] - ys[b]);
+    if (ys.length > 2) for (let j = 1; j < order.length; j++) ys[order[j]] = Math.max(ys[order[j]], ys[order[j - 1]] + step);
     [...box.children].forEach((el, k) => { el.style.transform = `translateY(${Math.max(0, Math.min(box.clientHeight - h, ys[k]))}px)`; });
   }
 }

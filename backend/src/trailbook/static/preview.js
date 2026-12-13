@@ -700,6 +700,9 @@ const VIEWS = [["large", "Tiles", ICON.tilesLarge], ["small", "Charts", ICON.til
 // Two people: only the activities they did together (together.js), without Charts.
 const PAIR_VIEWS = VIEWS.filter(([k]) => k !== "small");
 
+// The heart rate recovery tile's tooltip (Manual › Fitness › Heart rate recovery).
+const HRR_TIP = "Based on Daanen et al. (2012): how far your heart rate fell in the 60 s after each work bout (the median of the bouts). A bigger drop than usual in similar sessions usually means better fitness. Heat, a harder or longer bout change it too, so compare like with like.";
+
 // Small chart filling a large tile (tilechart.py), no numbers, the colours of the activity charts:
 // heart rate blocks (Intervals: the sections; Easy, Long, Tempo, Race, games: stretches of one
 // zone), Hills - the altitude profile in green with the climbs darker, Commute - the route alone
@@ -1257,8 +1260,8 @@ async function renderActivity(id, col = null) {
     ["TEMPO", "tempo", "steady and moderately hard"], ["LACTATE_THRESHOLD", "threshold", "hard, near the lactate threshold"],
     ["VO2MAX", "VO2 max", "intervals at maximum oxygen uptake"], ["ANAEROBIC_CAPACITY", "anaerobic", "short, very hard efforts"],
     ["SPEED", "sprint", "sprints of a few seconds"], ["SPRINT", "sprint", "sprints of a few seconds"]];
-  // Small cards: column 1 distance, time (timer) and elapsed time; column 2 effect, Body Battery and
-  // calories (only the ones with data; the others in the column grow to fill it).
+  // Small cards: column 1 distance, time, calories and durability; column 2 training type, effect,
+  // effort and the averages (only the ones with data; the others in the column grow to fill it).
   const tilesHtml = () => {
     const on = new Set(chartX ? available.map((x) => x.key) : []);
     // Garmin Connect first; without it Garmin's values written in the FIT file (no label, no Body Battery)
@@ -1282,10 +1285,27 @@ async function renderActivity(id, col = null) {
     // Calories: active and total, one small line each
     const calories = stat("Calories", a.calories, `<span class="kv-lines">${active != null ? kv("active", kcal(active), "Active calories: burned by the activity, without the resting ones") : ""}
         ${kv("total", kcal(a.calories), "Total calories: active plus resting")}</span>`, "calories");
-    const colA = [stat("Distance", a.distance_m, km(a.distance_m), "distance_total"), timeCard, calories];
     const kind = workoutOf(a);
+    // Durability (Manual › Fitness › Durability): only for a steady session (Easy, Long) that was
+    // long enough; computed for runs and rides with power by the training type detection
+    const ride = a.category === "ride";
+    const durability = ["easy", "long"].includes(kind) && a.durability_drift != null && a.durability_ef != null
+      ? stat("Durability", "x", `<a class="chart-source tile-source" href="#/manual/fitness/durability" data-tip="Based on Maunder et al. (2021): how it is computed and the source, in the Manual">Maunder et al. (2021)</a>
+        <span class="kv-lines">${kv("drift", `${num(a.durability_drift * 100, 1)} %`, `Heart rate drift: how much less ${ride ? "power" : "speed"} each heartbeat gave in the second half than in the first. Under 5 % = steady, 5–10 % = tiring or hot, over 10 % = much. Lower = more durable.`)}
+        ${kv("efficiency", num(a.durability_ef, 2), `Efficiency: ${ride ? "weighted power per heartbeat (W ÷ bpm)" : "grade-adjusted speed per heartbeat (m/min ÷ bpm)"}. No fixed scale: it depends on the person. Higher = more ${ride ? "power" : "speed"} per beat; compare it with your own similar sessions.`)}</span>`, "heart_rate")
+      : "";
+    // Heart rate recovery (Manual › Fitness › Heart rate recovery): Intervals only, the median
+    // drop 60 s after the work bouts and the usual of similar earlier sessions
+    const hrr = kind === "intervals" && a.hrr_drop != null
+      ? stat("Heart rate recovery", "x", `<a class="chart-source tile-source" href="#/manual/fitness/hrr" data-tip="Based on Daanen et al. (2012): how it is computed and the source, in the Manual">Daanen et al. (2012)</a>
+        <span class="kv-lines hrr-lines" data-tip="${esc(HRR_TIP)}"><span><b>${num(a.hrr_drop, 0)} bpm</b> <small>in 60 s</small></span>
+          <span><small>Median of</small> <b>${num(a.hrr_bouts)}</b> <small>bouts</small></span>
+          <span>${a.hrr_usual != null ? `<small>usual</small> <b>${num(a.hrr_usual, 0)} bpm</b>` : "<small>no similar sessions yet</small>"}</span></span>`, "heart_rate")
+      : "";
+    const extra = durability || hrr; // never both: Easy and Long, or Intervals
+    const colA = [stat("Distance", a.distance_m, km(a.distance_m), "distance_total"), timeCard, calories];
     // Effect: Garmin's primary benefit (from Garmin Connect), then both scores, always visible
-    const effect = te != null || an != null ? stat("Effect", "x", `<span class="effect-lines" data-tip-html="${esc(effectTip)}">
+    const effect = te != null || an != null ? stat("Effect", "x", `<a class="chart-source tile-source" href="#/manual/effect/what" data-tip="What training effect is and how to read it, in the Manual">Garmin's estimate</a><span class="effect-lines" data-tip-html="${esc(effectTip)}">
         <b>${label ? esc(label[0].toUpperCase() + label.slice(1)) : teWord(Math.max(te ?? 0, an ?? 0))}</b>
         <span class="kv-lines">${kv("aerobic", te != null ? num(te, 1) : "–")}${kv("anaerobic", an != null ? num(an, 1) : "–")}${kv("VO2 max", fm.vo2max ? num(fm.vo2max) : null, "VO2 max the watch estimated after the activity, ml/kg/min (Garmin)")}</span></span>`, "aerobic_effect") : "";
     // Load: this app's load of the activity (the one the calendar sums and fitness is built
@@ -1302,8 +1322,8 @@ async function renderActivity(id, col = null) {
       kv("Body Battery", bb != null ? sign(bb) : null, "Change of Body Battery during the activity (Garmin)"),
       kv("Recovery", rec ? `${num(rec / 60)} h` : null, "Recovery time the watch showed after the activity, earlier training included (Garmin)"),
     ].join("");
-    const colB = [
-      kind ? stat("Training type", kind, `<span data-tip="${a.workout_override ? "Chosen in Edit" : "Detected from the activity; Edit changes it"} (Help › Training types)">${esc(workoutLabel(kind))}</span>`, "interval_time") : "",
+    const typeCard = kind ? stat("Training type", kind, `<span data-tip="${a.workout_override ? "Chosen in Edit" : "Detected from the activity; Edit changes it"} (Help › Training types)">${esc(workoutLabel(kind))}</span>`, "interval_time") : "";
+    const restB = [
       effect,
       loadLines ? stat("Effort", "x", `<span class="kv-lines">${loadLines}</span>`, "training_load") : "",
       on.has("speed") ? "" : stat("Average pace", a.distance_m && a.avg_speed, pace(a.avg_speed), "avg_pace"),
@@ -1312,7 +1332,12 @@ async function renderActivity(id, col = null) {
       on.has("cadence") ? "" : stat("Average cadence", a.avg_cadence, cadence(a.avg_cadence, a.category), "avg_cadence"),
       on.has("altitude") ? "" : stat("Total ascent", a.ascent_m, meters(a.ascent_m), "total_ascent") + stat("Total descent", a.descent_m, meters(a.descent_m), "total_descent"),
     ].join("");
-    const a1 = colA.join(""), n = (a1 + colB).match(/stat-card/g)?.length || 0;
+    // Durability or heart rate recovery joins the column with fewer cards: under the calories,
+    // or under the training type
+    const count = (h) => h.match(/stat-card/g)?.length || 0;
+    const toB = extra && count(typeCard + restB) < count(colA.join(""));
+    const colB = typeCard + (toB ? extra : "") + restB;
+    const a1 = colA.join("") + (toB ? "" : extra), n = count(a1 + colB);
     // two cards or fewer: one column; three or four: two columns, half each in order (one
     // column of four squeezed them while the cards beside got the width); more: as above
     if (n <= 2) return `<div class="stat-col">${a1}${colB}</div>`;
@@ -4267,7 +4292,7 @@ async function settingsPeople(el) {
         <td><span class="swatches">${PERSON_COLORS.map((c) =>
           `<button class="swatch ${c === personColor(p, i) ? "active" : ""}" style="background:${c}" data-color="${c}" data-pid="${esc(p.id)}" aria-label="Color ${c}"></button>`).join("")}</span></td>
         <td><input data-label="${esc(p.id)}" value="${esc(p.label)}"></td>
-        <td><select data-sex="${esc(p.id)}" title="The silhouette in Wellbeing › Body">${[["", "–"], ["female", "Female"], ["male", "Male"]].map(([v, l]) =>
+        <td><select data-sex="${esc(p.id)}" title="The silhouette in Wellbeing › Body and the heart rate load">${[["", "–"], ["female", "Female"], ["male", "Male"]].map(([v, l]) =>
           `<option value="${v}" ${v === (p.sex || "") ? "selected" : ""}>${l}</option>`).join("")}</select></td>
         <td><code>${esc(p.id)}</code></td>
         <td class="num">${num(p.activities)}</td>
@@ -4786,7 +4811,7 @@ async function route() {
     else if (section === "segments") await renderSegments(params);
     else if (section === "settings") await renderSettings(parts[1], params);
     else if (section === "ha") await renderHa(parts[1], params);
-    else if (section === "manual") await renderManual(parts[1]);
+    else if (section === "manual") await renderManual(parts[1], parts[2]);
     else if (section === "heatmap") await renderHeatmap(params);
     else if (section === "travels") await renderTravels(parts[1], parts[1] === "day" ? { day: parts[2] } : params);
     else if (section === "calendar") await renderCalendar(params);

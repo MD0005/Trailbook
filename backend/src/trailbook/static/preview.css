@@ -347,6 +347,8 @@ body.fullmap .page-head::after { display: none; } /* the map shows through, noth
 #heat-kpis { margin-top: 8px; width: fit-content; max-width: 100%; }
 #heat-kpis[hidden] { display: none; }
 .switch svg { width: 16px; height: 16px; }
+.check-icon { display: inline-flex; color: var(--muted); }
+.check-icon svg { width: 16px; height: 16px; }
 .switch button { display: inline-flex; align-items: center; }
 
 /* Summary strip (compact KPIs) */
@@ -933,12 +935,15 @@ tr.filters-row .tpick { min-width: 150px; }
 .nx-vbar i { position: absolute; left: -3px; right: -3px; height: 3px; margin-top: -1.5px; border-radius: 1.5px; background: var(--fg); z-index: 3; }
 .nx-vbar s { position: absolute; left: -3px; right: -3px; height: 0; margin-top: -1px; border-top: 2px dashed var(--fg); z-index: 2; }
 .cal-next .nx-fatigue { min-width: 170px; flex: 1 1 170px; }
+.cal-next .nx-pi { min-width: 170px; flex: 1 1 170px; }
+.cal-next .nx-pi-shares { font-size: 11px; margin-top: 2px; }
 .cal-next .nx-fatigue .stat-value small { font-size: 12px; font-weight: 400; color: var(--muted); }
 .cal-next .nx-fatigue .nx-bar { margin: 6px 0 5px; }
 .cal-next .nx-fatigue .nx-bar i { border-radius: 5px; }
 .cal-next .nx-note { color: color-mix(in srgb, var(--plan, #8e44ad) 70%, var(--fg)); }
 /* the panel: a title with the Model badge, the strip under it (no frame of its own, nothing clipped) */
 .nx-head { display: flex; align-items: center; gap: 8px; padding-right: 12px; }
+.chart-source.nx-source { align-self: flex-start; margin: -1px 0 4px; } /* "Based on …" under a tile's label */
 .nx-panel .stat-strip.cal-next { border: 0; border-radius: 0 0 8px 8px; margin: 2px 0 0; overflow: visible; }
 .cal-year { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
 .cal-mini { display: block; color: var(--fg); padding: 8px; border-radius: 8px; }
@@ -1303,6 +1308,21 @@ tr.th-row > td { padding: 4px 8px 16px; }
 @keyframes chart-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 .chart-title { display: inline-flex; align-items: center; gap: 7px; cursor: help; } /* same font as card titles */
 .chart-title > svg:not(.tb-metric-icon) { width: 18px; height: 18px; flex: none; color: var(--muted); }
+/* The study a chart is based on, beside its title: the title's font, small, regular, muted; opens the Manual */
+/* "Based on …" and the other source links: lighter than the descriptions, so they do not read as data */
+.chart-source { font-size: 11px; font-weight: 400; color: color-mix(in srgb, var(--muted) 62%, var(--surface)); text-decoration: none; cursor: pointer; align-self: last baseline; }
+.chart-source:hover { color: var(--accent); text-decoration: underline; }
+/* What the chart shows in the days in view, under it: quiet text, a link to the Manual */
+.chart-summary { display: block; margin: 8px 2px 2px 15px; font-size: 12px; font-weight: 400; line-height: 1.55; color: color-mix(in srgb, var(--muted) 85%, var(--surface)); }
+.charts.no-analysis .chart-summary { display: none; }
+/* a date or a stretch: hovered, it is shown on the charts */
+.sum-at { text-decoration: underline dotted; text-decoration-color: color-mix(in srgb, var(--muted) 55%, transparent); text-underline-offset: 3px; cursor: default; }
+.sum-at:hover { color: var(--fg); text-decoration-color: var(--accent); }
+/* in columns by topic, each under a small title; one under another on a narrow screen */
+.chart-summary.cols { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 6px 28px; }
+.chart-summary-col { display: block; }
+.chart-summary-head { display: block; margin-bottom: 2px; font-size: 11px; font-weight: 500; letter-spacing: .02em; color: var(--muted); }
+@media (max-width: 900px) { .chart-summary.cols { grid-template-columns: minmax(0, 1fr); } }
 /* The side column has one fixed width so every chart is exactly as wide as the others */
 .chart-row { display: grid; grid-template-columns: minmax(0, 1fr) var(--side-w, 112px); gap: 4px; align-items: center; }
 /* The card is the chart's frame; inside it only the plot area is framed on all sides */
@@ -1681,7 +1701,8 @@ a.effort-rec.plain-link:hover { text-decoration: underline; color: var(--accent)
 .man-toc .method-step { text-align: left; align-items: stretch; justify-content: flex-start; border: 0; height: auto; font: inherit; color: inherit; cursor: pointer; }
 .man-toc .method-step b { justify-content: flex-start; }
 .man-toc .method-step:hover { background: color-mix(in srgb, var(--accent) 10%, var(--surface-2)); filter: none; }
-.man-sec { scroll-margin-top: calc(var(--header-h, 52px) + var(--head-h, 56px) + 24px); }
+.man-sec { scroll-margin-top: calc(var(--header-h, 52px) + var(--head-h, 56px) + 24px); transition: box-shadow .4s; }
+.man-sec.man-hit { box-shadow: 0 0 0 2px var(--accent); }
 .man-panel { margin-top: 18px; }
 .man-table { margin-bottom: 16px; }
 .man-table table { table-layout: fixed; width: 100%; } /* tables with % widths; Manual tables are fitted (.man-fit) */
@@ -1725,6 +1746,12 @@ a.effort-rec.plain-link:hover { text-decoration: underline; color: var(--accent)
 .stat-card .kv-lines b { display: inline; font-size: 12.5px; font-weight: 600; padding: 0; color: color-mix(in srgb, var(--fg) 85%, transparent); }
 .kv-lines b small { font-weight: 400; }
 .effect-lines .kv-lines { margin-top: 1px; }
+/* the source under a tile's title: one line, may use the card's right padding, cut with … if
+   the tile is narrower still */
+/* a long tile title (Heart rate recovery) wraps rather than being cut */
+.stat-card .tile-title span { white-space: normal; }
+.stat-card .hrr-lines small { white-space: normal; }
+.stat-card .tile-source { display: block; margin: -2px -12px 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .time-lines { display: flex; flex-direction: column; line-height: 1.25; }
 .time-lines small { font-size: 11px; color: var(--muted); }
 
@@ -2123,6 +2150,10 @@ svg.tile-chart { width: 100%; height: 100%; display: block; }
 .rec-compact .rec-efforts .effort-speed { padding-left: 4px; }
 .rec-curve-tile { display: flex; flex-direction: column; position: relative; }
 .rec-curve-tile .curve-box { flex: 1; min-height: 150px; }
+/* critical speed / power under the curve: "label value" pairs, the source under them */
+.rec-critical { margin-top: 6px; font-size: 12px; line-height: 1.4; }
+.rec-critical small { color: var(--muted); font-size: 11px; }
+.rec-critical .chart-source { display: block; }
 /* a duration / distance curve with the series pills on its right (Statistics › Records): the
    column one width on the page, so the curves end evenly */
 .curve-box > .curve-row { position: absolute; inset: 0; display: flex; gap: 6px; }
@@ -2904,6 +2935,7 @@ td.content-cell:has(.day-parts) { white-space: nowrap; } /* name and its content
 .tr-hit:hover { fill: color-mix(in srgb, var(--fg) 8%, transparent); }
 .tr-svg.marking .tr-col:not(.mark), .tr-svg.only-mode [data-part]:not(.on) { opacity: .18; }
 .tr-col { cursor: pointer; }
+.tr-col > :not(.sl-hit) { pointer-events: none; } /* the bars let the pointer through to the column's hit area, which carries the tooltip */
 .tr-sub { font-size: 9px; fill: var(--muted); }
 .map.tr-map { height: 520px; margin-bottom: 0; } /* as far from the card's bottom as from its sides */
 .tr-days tbody tr { cursor: pointer; }
@@ -3020,3 +3052,5 @@ i.wb-age-now { background: var(--c); } i.wb-age-goal { background: #e8833a; } i.
 .he-syn span { display: inline-flex; align-items: center; gap: 2px; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; font-size: 11px; color: var(--muted); }
 .he-syn button { all: unset; cursor: pointer; padding: 0 2px; font-size: 13px; }
 .he-syn button:hover { color: var(--accent); }
+.pick-item .pick-hint { margin-left: 6px; font-size: 11px; color: var(--muted); }
+.pick-item:disabled { opacity: .55; cursor: default; }

@@ -19,6 +19,7 @@ for example, does not); the session is suggested in an endurance sport (ENDURANC
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from datetime import date, timedelta
 
@@ -35,6 +36,8 @@ LEVELS = ("easy", "moderate", "hard")
 WINDOW_DAYS = 7  # days back (today included)
 PLAN_DAYS = 3  # planned workouts this many days ahead (and today's): what is about to happen
 SPORT_DAYS = 28  # the usual mix of sports
+PI_DAYS = 28  # the polarization index: done sessions of this many days (today included)
+POLARIZED_PI = 2.0  # over this the split is polarized (Treff et al. 2019)
 HARD_MIN_S = 10 * 60  # a day with this much hard time was a hard day
 REST_FORM = -30  # form below this: rest
 TIRED_FORM = -20  # form below this: nothing hard
@@ -79,6 +82,21 @@ def _split(zones_json: str | None) -> list[float] | None:
     return [sum(t[:3]), sum(t[3:5]), sum(t[5:])]
 
 
+def polarization_index(easy: float, moderate: float, hard: float) -> float | None:
+    """Treff et al. (2019): log10(easy ÷ moderate × hard × 100), the shares as fractions; 0 with
+    no hard time, None without time or with more hard than easy time (not valid). No moderate
+    time: 0,01 for it and 0,01 off hard, as in the study."""
+    total = easy + moderate + hard
+    if not total or hard > easy:
+        return None
+    z1, z2, z3 = easy / total, moderate / total, hard / total
+    if not z3:
+        return 0.0
+    if not z2:
+        z2, z3 = 0.01, z3 - 0.01
+    return math.log10(z1 / z2 * z3 * 100) if z3 > 0 else 0.0
+
+
 def _median(xs: list[float]) -> float | None:
     xs = sorted(xs)
     return xs[len(xs) // 2] if xs else None
@@ -97,20 +115,25 @@ def suggest(
         (person_id, (today - timedelta(days=SPORT_DAYS - 1)).isoformat(), today.isoformat()),
     ).fetchall()
     week = [a for a in acts if a["day"] >= first.isoformat()]
+    pi_first = (today - timedelta(days=PI_DAYS - 1)).isoformat()
     done = [0.0, 0.0, 0.0]
+    month = [0.0, 0.0, 0.0]  # done in PI_DAYS, for the polarization index
     hard_days = set()
     cache: dict = {}
     lims_now, by_lims = None, 0  # the latest limits (shown), activities split by them
     by_sport: dict[str, tuple] = {}  # the limits each sport was split by (latest)
-    for a in week:
+    for a in acts:
+        if a["day"] < pi_first:
+            continue
         lims = limits(analysis.activity_thresholds(conn, a, cache))
         sp = _by_limits(conn, a["id"], lims) if lims else None
-        if sp:
+        if sp and a["day"] >= first.isoformat():
             lims_now, by_lims = lims, by_lims + 1
             by_sport[a["category"]] = lims
-        else:
-            sp = _split(a["zones"])
+        sp = sp or _split(a["zones"])
         if sp:
+            month = [x + y for x, y in zip(month, sp, strict=True)]
+        if sp and a["day"] >= first.isoformat():
             done = [x + y for x, y in zip(done, sp, strict=True)]
             if sp[2] >= HARD_MIN_S:
                 hard_days.add(a["day"])
@@ -237,6 +260,7 @@ def suggest(
                     f"{target[k]:.0%}): make {p['name']} on {p['day']} {change}."
                 )
 
+    pi = polarization_index(*month)
     return {
         "model": model, "models": {k: v[0] for k, v in MODELS.items()},
         "target": dict(zip(LEVELS, target, strict=True)),
@@ -255,6 +279,10 @@ def suggest(
         "limits": [round(x) for x in lims_now] if lims_now else None,
         # each sport by its own lactate threshold (a run's and a ride's differ)
         "limits_by_sport": {k: [round(x) for x in v] for k, v in by_sport.items()},
+        "polarization": {"index": round(pi, 2) if pi is not None else None,
+                         "polarized": pi is not None and pi > POLARIZED_PI,
+                         "time": dict(zip(LEVELS, [round(x) for x in month], strict=True)),
+                         "days": PI_DAYS},
         "by_limits": by_lims, "activities": sum(1 for a in week if a["zones"] or a["id"]),
     }  # fmt: skip
 
