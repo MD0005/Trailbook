@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.14
+
+### Added
+- Fitness: a text under Monotony and strain (monotony, strain, notable weeks), and illnesses
+  and injuries from Health under the chart with how high strain was before each.
+- Fitness: a text under Durability: your drift now and in the period, whether heat explains it
+  (the air temperature of each session), indoor against outdoor sessions and the morning HRV.
+  Pointing at a counted group of sessions marks them on the chart.
+
+### Changed
+- Fitness: Durability draws runs and rides as two lines, each with its own median of 5.
+- Fitness: the Durability activity icons open the list of activities, as under Fitness and
+  fatigue; between sessions its tooltip shows the last one with its date.
+- Fitness: the texts under Fitness and Form name an illness behind a break; "Last 7 days"
+  compares the week with your average of the last 6 weeks.
+
+### Fixed
+- Fitness: pointing at a date in a chart text shows the line on every chart, not only the
+  first.
+
 ## 0.2.13
 
 ### Added

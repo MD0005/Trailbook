@@ -81,6 +81,11 @@ Each one: the rules and sources in `MANUAL.md` › Chart summaries, shown before
       mornings with low HRV can mean overreaching, not better form (Le Meur et al. 2014); one
       sentence with Durability only when both get worse in the same weeks.
 
+## Gear
+
+- [ ] **Notes on gear**: a free-text note per device and per piece of equipment (Gear ›
+      Electronics and Equipment), e.g. a repair, a part swapped, where it was bought.
+
 ## To check on real devices
 
 - [ ] Claude Desktop (free plan): install `trailbook.mcpb`, connect, ask a multi-year
