@@ -52,6 +52,7 @@ from . import (
     garminsleep,
     garminweb,
     gear,
+    gearnotes,
     hacards,
     hasensors,
     health,
@@ -69,6 +70,7 @@ from . import (
     room,
     scheduler,
     segments,
+    session,
     sports,
     storage,
     streams,
@@ -1440,6 +1442,17 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
     # Section lines of an interval workout (seconds from the start) for the charts. Only while
     # the activity is Intervals (detected or chosen); nothing is stored, the lines the person
     # moves live in the page.
+    async def activity_session(request: Request):
+        """Facts for the text under the route (session.py; written in summaries.js)."""
+        aid = request.path_params["id"]
+
+        def work():
+            with closing(conn()) as c:
+                _activity_or_404(c, aid)
+                return session.facts(c, aid)
+
+        return JSONResponse(await run_in_threadpool(work))
+
     async def activity_intervals(request: Request):
         aid = request.path_params["id"]
 
@@ -2575,7 +2588,9 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             pid = _single_person(c, request)
             where, params = activity_filters(time_q, "", person=False)
             data = gear.summary(c, pid, where, params)
+            noted = gearnotes.counts(c, pid, "device")
         for d in data["devices"]:
+            d["notes"] = noted.get(d["key"], 0)
             images = (_device_image(p) for p in d.pop("products"))
             d["image"] = next((url for url in images if url), None)
         return JSONResponse(data)
@@ -2589,9 +2604,49 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                 days = [q.get(k) for k in ("from", "to")]
                 if any(d and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) for d in days):
                     raise HTTPException(400, "from and to must be dates (YYYY-MM-DD)")
-                return equipment.summary(c, _single_person(c, request), *days)
+                pid = _single_person(c, request)
+                data = equipment.summary(c, pid, *days)
+                noted = gearnotes.counts(c, pid, "equipment")
+                for item in data["items"]:
+                    item["notes"] = noted.get(item["key"], 0)
+                return data
 
         return JSONResponse(await run_in_threadpool(work))
+
+    # Gear: the notes and service events of a device or an equipment
+    def _gear_note_target(q) -> tuple[str, str]:
+        return str(q.get("kind") or ""), str(q.get("key") or "")
+
+    async def gear_notes_get(request: Request):
+        kind, key = _gear_note_target(request.query_params)
+
+        def work():
+            with closing(conn()) as c:
+                try:
+                    return gearnotes.entries(c, _single_person(c, request), kind, key)
+                except gearnotes.NoteError as exc:
+                    raise HTTPException(400, str(exc)) from None
+
+        return JSONResponse(await run_in_threadpool(work))
+
+    async def gear_notes_add(request: Request):
+        body = await request.json()
+        with closing(conn()) as c:
+            pid = _single_person(c, request)
+            try:
+                note_id = gearnotes.add(
+                    c, pid, str(body.get("kind") or ""), str(body.get("key") or ""),
+                    body.get("day"), body.get("note"),
+                )  # fmt: skip
+            except gearnotes.NoteError as exc:
+                raise HTTPException(400, str(exc)) from None
+        return JSONResponse({"id": note_id})
+
+    async def gear_notes_delete(request: Request):
+        with closing(conn()) as c:
+            if not gearnotes.remove(c, _single_person(c, request), request.path_params["id"]):
+                raise HTTPException(404, "no such note")
+        return JSONResponse({"deleted": True})
 
     async def activity_equipment(request: Request):
         aid = request.path_params["id"]
@@ -3819,6 +3874,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         Route("/api/activities/{id:int}/records", activity_records),
         Route("/api/activities/{id:int}/surface", activity_surface),
         Route("/api/activities/{id:int}/intervals", activity_intervals),
+        Route("/api/activities/{id:int}/session", activity_session),
         Route("/api/activities/{id:int}/weather", activity_weather),
         Route("/api/activities/{id:int}/room", activity_room),
         Route("/api/room", room_get),
@@ -3856,6 +3912,9 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         Route("/api/stats/gear", stats_gear),
         Route("/api/equipment", equipment_get),
         Route("/api/equipment/sensors", equipment_sensors),
+        Route("/api/gear-notes", gear_notes_get),
+        Route("/api/gear-notes", gear_notes_add, methods=["POST"]),
+        Route("/api/gear-notes/{id:int}", gear_notes_delete, methods=["DELETE"]),
         Route("/api/activities/{id:int}/equipment", activity_equipment),
         Route("/api/ha/records", ha_records),
         Route("/api/ha/sensors", ha_sensors),

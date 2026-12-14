@@ -4,7 +4,7 @@
 // its battery; per device a bar over the stretches it was used (several devices can share one
 // line); a table, the last used first, where a device is marked retired: faded and at the
 // bottom there and on the bars, no card. The scale has weigh-ins only, so no card. Header:
-// Time (All time on every visit) and Options (retired devices shown or hidden, lines joined;
+// Time (the last 6 calendar years on every visit, as Statistics) and Options (retired devices shown or hidden, lines joined;
 // remembered per person). Hovering a device anywhere lights its card, bars and row; a click on
 // it opens its activities. Each device keeps one colour. Equipment: equipment.js.
 
@@ -45,6 +45,10 @@ const gearGroups = () => (Array.isArray(UI.data[GEAR_GROUPS]) ? UI.data[GEAR_GRO
 // The Gear page: the part named in the address, else the one used last. Equipment comes from
 // Home Assistant: without it Electronics is the whole page.
 async function renderGearPage(tab, params) {
+  // both parts open on the last STAT_YEARS calendar years, as Statistics (all time with fewer
+  // years of data); All time is kept as `last=all`
+  if (!timeActive(params)) params = { ...params, ...statDefaultTime() };
+  if (!timeActive(params)) params = { ...params, last: "all" };
   if (!APP.ha && !APP.gear && tab === "equipment") APP = await api("info"); // signed in since
   if (!APP.ha && !APP.gear) {
     if (tab === "equipment") location.replace("#/gear/electronics");
@@ -144,7 +148,7 @@ async function renderGear(params, sw) {
   const head = view.querySelector(".page-head");
   bindBadges(head);
   bindGearTabs(head);
-  bindFilterBadges(head, "#/gear/electronics", params);
+  bindFilterBadges(head, "#/gear/electronics", params, { allTime: "all" });
   GEAR_OPTIONS.forEach(([key]) => head.querySelectorAll(`[data-pick="gear-${key}"]`).forEach((b) => b.onclick = () => {
     head.querySelectorAll(`[data-pick="gear-${key}"]`).forEach((o) => { o.classList.toggle("on", o === b); o.setAttribute("aria-checked", o === b); });
     saveUi(GEAR_VIEW, { ...gearView(), [key]: b.dataset.value });
@@ -218,6 +222,7 @@ async function renderGear(params, sw) {
     saveUi(GEAR_RETIRED, off.includes(key) ? off.filter((k) => k !== key) : [...off, key]);
     mark();
   });
+  gnBind(table);
   drawJoin();
   chart();
   mark();
@@ -390,6 +395,7 @@ function gearTable(devices) {
     { key: "types", label: "Activity types", render: types },
     { key: "first", label: "First used", icon: "date", render: (d) => day(d.first) },
     { key: "last", label: "Last used", icon: "date", render: (d) => day(d.last) },
+    { key: "notes", label: "", cls: "actions", render: (d) => gnBadge("device", d, d.key, d.name) },
     { key: "retired", label: "", cls: "actions", render: (d) => `<button class="badge" data-retire="${esc(d.key)}" data-tip="A retired device is faded and listed last, here and in the chart, and has no card on top">Retired</button>` },
   ];
   return tableHtml(columns, devices, {}, devices.length);

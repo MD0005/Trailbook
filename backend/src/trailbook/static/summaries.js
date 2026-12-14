@@ -31,8 +31,9 @@ const SUM_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", 
 
 // Dates and stretches in the text are marked for the chart, which draws a line on a date or
 // shades a stretch while the words are hovered: \uE000d:2026-08-24\uE001words\uE002 (a day) and
-// \uE000r:2026-09-22~2026-09-28\uE001words\uE002 (a stretch). SUM_TOKEN finds them; plain() drops them.
-const SUM_TOKEN = /\uE000([drs]):([^\uE001]*)\uE001([^\uE002]*)\uE002/g;
+// \uE000r:2026-09-22~2026-09-28\uE001words\uE002 (a stretch); t (activity-clock stretches) and l (a link)
+// only in the text under the route. SUM_TOKEN finds them; plain() drops them.
+const SUM_TOKEN = /\uE000([drstl]):([^\uE001]*)\uE001([^\uE002]*)\uE002/g;
 const sumTok = (kind, at, words) => `\uE000${kind}:${at}\uE001${words}\uE002`;
 const sumPlain = (t) => t.replace(SUM_TOKEN, "$3");
 const sumMs = (d) => Date.parse(d + "T00:00:00Z");
@@ -825,4 +826,585 @@ function durabilitySummary(days, acts, first, today) {
   if (sports.some((x) => x.ix.some((i) => x.dots[i] < 0)))
     F.push([28, 3, "A drift below 0 means the second half went easier, often after a slow start; it is no sign of better durability."]);
   return sumCompose(c.marked(F), [[c.now ? sumTok("d", c.end, "Now") : `On ${c.day(c.end)}`, 19], ["In this period", 99]], { softMax: 1050, maxSent: 10 });
+}
+
+// ---- The session (activity page) --------------------------------------------------------
+// The middle column of the text under the route: why the training type is what it is and how
+// near the next one was, the load against your usual, the conditions (helping, hurting or
+// neutral, and what they explain), efficiency against similar sessions, and what the charts
+// show, each stretch a token `t` (seconds of the activity clock, "a~b,c~d") that the page
+// marks on the charts and the map. `x` = facts from /api/activities/<id>/session, `a` = the
+// activity. Rules: MANUAL › Chart summaries › The session.
+const SES_HOT = 22, SES_VERY_HOT = 27, SES_COLD = 0, SES_VERY_COLD = -8, SES_WIND = 20, SES_STRONG_WIND = 30, SES_RAIN = 0.5;
+const SES_IDEAL = { run: [7, 15], ride: [10, 20] }; // °C, where performance is best (Ely et al. 2007 for running)
+const SES_COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+const sesTok = (spans, words) => (spans?.length ? sumTok("t", spans.map(([p, q]) => `${Math.round(p)}~${Math.round(q)}`).join(","), words) : words);
+const sesDay = (d) => `${Number(d.slice(8, 10))} ${SUM_MON[Number(d.slice(5, 7)) - 1]}`;
+const sesA = (w) => (/^([AEIOU]|8|1[18]\b|1[18]-)/i.test(w) ? "an" : "a"); // "an Easy run", "an 11-min block"
+const sesPct = (r) => `${num(Math.abs(r) * 100)} %`;
+const sesPace = (mps) => { const s = Math.round(1000 / mps); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} /km`; };
+const SES_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+const sesWord = (n) => SES_WORDS[n] ?? num(n);
+// 1,5 → "almost twice", 3,1 → "three times"
+const sesTimes = (r) => {
+  const n = Math.round(r), w = n === 2 ? "twice" : `${sesWord(n)} times`;
+  return r < n - 0.1 ? `almost ${w}` : r > n + 0.2 ? `over ${w}` : w;
+};
+// 2:52 h → "almost three hours"; under an hour the minutes
+const sesAbout = (s) => {
+  const h = s / 3600, n = Math.floor(h), f = h - n;
+  if (h < 0.9) return `${num(Math.round(s / 60))} min`;
+  const hrs = (k) => (k === 1 ? "an hour" : `${sesWord(k)} hours`);
+  if (f >= 0.75) return `almost ${hrs(n + 1)}`;
+  if (f >= 0.4 && f < 0.6) return n === 1 ? "an hour and a half" : `${sesWord(n)} and a half hours`;
+  if (f < 0.15) return hrs(n);
+  return n < 2 ? sumHm(s) : `over ${hrs(n)}`;
+};
+// a share in words where it reads naturally: "a third", "half", else "37 %"
+const sesShare = (z) => (z >= 0.3 && z < 0.37 ? "a third" : z >= 0.23 && z < 0.27 ? "a quarter" : z >= 0.47 && z < 0.53 ? "half"
+  : z >= 0.63 && z < 0.7 ? "two thirds" : z >= 0.73 && z < 0.77 ? "three quarters" : sesPct(z));
+function sessionSummary(x, a) {
+  if (!x || !x.kind && !x.conditions) return "";
+  const F = [], key = String(a.id), pick = (k, opts) => sumPick(key + k, opts);
+  const kind = x.kind, w = x.why || {}, R = w.rules || {}, run = x.fam === "run", ride = x.fam === "ride";
+  const label = (k) => (typeof workoutLabel === "function" ? workoutLabel(k) : k);
+  const swim = x.fam === "swim";
+  const what = run ? "run" : ride ? "ride" : swim ? "swim" : "session", whats = run ? "runs" : ride ? "rides" : swim ? "swims" : "sessions";
+  const aKind = kind ? `${sesA(label(kind))} ${label(kind)} ${what}` : what; // "an Easy run"
+  const z3 = w.z3, blkMin = Math.round((w.block_s || 0) / 60), blk = w.block ? [w.block] : null;
+  const H = x.halves, per = ride && H?.power ? "power" : run ? "pace" : "speed";
+  let hard = false; // the type sentence called it hard: a light load then reads "even so"
+  // ---- why this type, and how near the next one was
+  if (kind === "easy" && z3 != null) {
+    const needShare = R.tempo_share || 0.4, needBlock = R.tempo_block_min || 12;
+    const near = z3 >= 0.3 || blkMin >= 9, far = z3 < 0.2 && blkMin < 6, mins = sesTok(blk, `${num(blkMin)} min`);
+    if (z3 < 0.005) F.push([10, 0, pick("ty", [`An easy ${what} all the way: heart rate never got up to tempo.`, `Easy from start to finish: not a minute at tempo heart rate.`])]);
+    else if (far) F.push([10, 0, pick("ty", [`An easy ${what}: only ${sesPct(z3)} of it at tempo heart rate, nowhere near a Tempo.`, `Easy: just ${sesPct(z3)} at tempo heart rate, far from what a Tempo takes.`])]);
+    else if (!near) F.push([10, 0, pick("ty", [`An easy ${what}, though ${sesShare(z3)} of it was at tempo heart rate; the longest stretch there lasted ${mins}.`, `Mostly easy: ${sesShare(z3)} at tempo heart rate, never for longer than ${mins} at a time.`])]);
+    else if (z3 >= needShare && blkMin < needBlock) F.push([10, 0, `Easy, but only just: ${sesShare(z3)} at tempo heart rate is enough for a Tempo, yet the longest stretch there, ${mins}, was ${num(needBlock - blkMin)} min short of the ${num(needBlock)} it takes.`]);
+    else if (blkMin >= needBlock && z3 < needShare) F.push([10, 0, `Easy, but only just: you held tempo heart rate for ${mins} in one go, yet over the whole ${what} it came to ${sesPct(z3)}, short of the ${sesPct(needShare)} a Tempo takes.`]);
+    else if (z3 >= 0.3 && blkMin >= 9) F.push([10, 0, pick("ty", [`Easy, but close to a Tempo: ${sesShare(z3)} at tempo heart rate, the longest stretch ${mins}. A little more of both and it would have counted as one.`, `Nearly a Tempo: ${sesShare(z3)} of it at tempo heart rate, with one stretch of ${mins}; a Tempo takes ${sesPct(needShare)} and ${num(needBlock)} min.`])]);
+    else if (blkMin >= 9) F.push([10, 0, `Easy, though one stretch at tempo heart rate lasted ${mins}, close to the ${num(needBlock)} a Tempo takes; over the whole ${what} it was only ${sesPct(z3)}.`]);
+    else F.push([10, 0, `Easy, though ${sesShare(z3)} of it was at tempo heart rate, close to the ${sesPct(needShare)} a Tempo takes; but never for longer than ${mins} at a time.`]);
+    if (w.long_at_s && w.time_s >= 0.8 * w.long_at_s) F.push([11, 2, `At ${sumHm(w.time_s)} it was ${sumHm(w.long_at_s - w.time_s)} short of counting as a Long.`]);
+  } else if (kind === "long" && w.time_s) {
+    const r = w.usual_time_s ? w.time_s / w.usual_time_s : null;
+    hard = z3 >= 0.3;
+    F.push([10, 0, `A long ${what}, ${sesAbout(w.time_s)}${r ? `: ${sesTimes(r)} your usual` : ""}.`
+      + (hard ? ` But not an easy one, with ${sesShare(z3)} of it at tempo heart rate.` : z3 != null && z3 < 0.1 ? ` ${pick("lg", ["Easy all the way.", "Easy heart rate throughout."])}` : "")]);
+  } else if (kind === "tempo" && z3 != null) {
+    const z4 = w.z4 || 0, need = R.race_share || 0.6, needShare = R.tempo_share || 0.4, needBlock = R.tempo_block_min || 12;
+    const justShare = z3 < needShare + 0.06, justBlock = blkMin < needBlock + 3, bl = sesTok(blk, `${num(blkMin)}-min`);
+    hard = true;
+    F.push([10, 0, (justShare && justBlock ? `Tempo, but only just: ${sesPct(z3)} at tempo heart rate, where it takes ${sesPct(needShare)}, and a ${bl} block, where it takes ${num(needBlock)}. `
+      : justShare ? `Tempo, but only just: ${sesPct(z3)} of the ${what} at tempo heart rate, where it takes ${sesPct(needShare)}, though with one solid ${bl} block. `
+        : justBlock ? `Tempo: ${sesShare(z3)} of the ${what} at tempo heart rate, though the longest stretch, a ${bl} block, only just made the ${num(needBlock)} min it takes. `
+          : `Tempo: ${sesShare(z3)} of the ${what} at tempo heart rate, with one solid ${bl} block. `)
+      + (z4 >= 0.45 ? `Close to a race effort, too: ${sesShare(z4)} at race heart rate, where a race takes ${sesPct(need)}.`
+        : pick("rc", [`A race would need far more at race heart rate: ${sesPct(need)}, against ${sesPct(z4)} here.`, `Well short of a race, which needs ${sesPct(need)} at race heart rate; this had ${sesPct(z4)}.`]))]);
+  } else if (kind === "intervals") {
+    const bs = x.plan?.work?.length >= 2 ? x.plan.work : x.intervals?.bouts || []; // the plan's steps when there is one
+    if (bs.length) {
+      const md = sumMedian(bs.map((b) => b.secs)), work = sumSum(bs.map((b) => b.secs)), len = md >= 90 ? sumHm(md) : `${num(Math.round(md / 5) * 5)} s`;
+      hard = true;
+      F.push([10, 0, pick("ty", [`Intervals: ${sesTok(bs.map((b) => b.span), `${sesWord(bs.length)} bouts`)} of about ${len}, ${sumHm(work)} of hard work in all.`,
+        `${sesTok(bs.map((b) => b.span), `${sumCap(sesWord(bs.length))} hard bouts`)} of about ${len}: ${sumHm(work)} of work.`])]);
+    }
+  } else if (kind === "hills" && w.m_per_km != null) {
+    hard = true;
+    F.push([10, 0, `A hilly ${what}: ${num(w.m_per_km)} m of climbing for every km, ${num(w.ascent_m)} m in all.`]);
+  } else if (kind === "race" && w.z4 != null) {
+    hard = true;
+    F.push([10, 0, `A race effort: ${sesShare(w.z4)} of it at race heart rate, close to your best for the time.`]);
+  } else if (kind === "commute") {
+    F.push([10, 1, x.fam === "foot" ? pick("ty", ["A walk from A to B, so it counts as Commute.", "A walk: Commute, unless you choose another type."])
+      : `A ${what} from A to B${z3 != null && z3 >= 0.005 ? `, with ${sesPct(z3)} at tempo heart rate` : ", easy all through"}.`]);
+  } else if (x.game && ["match", "training", "recreation"].includes(kind) && !x.override) {
+    // team and racket sports: the time hard (85 % of threshold or more) and the average
+    const g = x.game, hd = sesPct(g.hard), av = sesPct(g.avg), ms = sesPct(g.match_share), ea = sesPct(g.easy_avg);
+    F.push([10, 0, kind === "match" ? (g.hard < g.match_share + 0.05 ? `A match, but only just: hard for ${hd} of the time, where a match starts at ${ms}.` : `A match effort: hard for ${hd} of the time, where a match starts at ${ms}.`)
+      : kind === "recreation" ? `A casual game: heart rate averaged only ${av} of your threshold, under the ${ea} that would make it training.`
+        : g.hard >= g.match_share - 0.1 ? `Training, but close to a match: hard for ${hd} of the time, where a match takes ${ms}.`
+          : g.avg < g.easy_avg + 0.04 ? `Training, but only just: heart rate averaged ${av} of your threshold, a little over the ${ea} of a casual game.`
+            : `Training: hard for ${hd} of the time, ${g.hard >= 0.25 ? "short" : "well short"} of the ${ms} a match takes, yet heart rate averaged ${av} of your threshold, too high for a casual game.`]);
+    hard = kind === "match";
+  } else if (x.override) {
+    F.push([10, 2, `You set this one as ${label(kind)}.`]);
+  }
+  if (x.override && x.detected && x.override !== x.detected) F.push([12, 0, `You set it as ${label(x.override)}; by the data alone it would be ${label(x.detected)}.`]);
+  // ---- the effort and its effect: load, Garmin's training load, training effect, VO2 max
+  sesEffort(x, F, hard, pick);
+  // ---- conditions: helping, hurting, neutral
+  const c = x.conditions || {}, t = c.temp, ideal = SES_IDEAL[x.fam] || SES_IDEAL.run;
+  const bad = [], good = [];
+  let heat = false, explain = null;
+  if (c.indoor && x.fam === "swim") { /* a pool: nothing to say about the room */ }
+  else if (c.indoor) F.push([20, 4, pick("in", ["Indoors: no wind, but a warm room with no airflow lifts heart rate.", "Indoors, so steady conditions, though a warm room drives heart rate up."])]);
+  else if (t != null) {
+    const ws = c.wind_speed || 0, rain = Math.max(c.precip || 0, c.rain || 0), deg = `${sumNeg(t, 0)} °C`;
+    const from = c.wind_dir != null ? ` from the ${SES_COMPASS[Math.round(c.wind_dir / 45) % 8]}` : "";
+    if (t >= SES_VERY_HOT) { bad.push(`very hot at ${deg}`); heat = true; }
+    else if (t >= SES_HOT) { bad.push(`hot at ${deg}`); heat = true; }
+    else if (t < SES_VERY_COLD) bad.push(`very cold at ${deg}`);
+    else if (t < SES_COLD) bad.push(`freezing at ${deg}`);
+    if (ws >= SES_STRONG_WIND) bad.push(`a strong wind blew at ${num(ws)} km/h${from}`);
+    else if (ws >= SES_WIND) bad.push(`windy at ${num(ws)} km/h${from}`);
+    if (rain >= SES_RAIN) bad.push("raining");
+    if (t >= ideal[0] && t <= ideal[1] && ws < 12 && !bad.length) good.push(t < 11 ? "Cool" : "Mild");
+    if (bad.length) {
+      const why = heat ? pick("wh", ["heat alone lifts heart rate and costs pace", "in heat the heart works harder for the same pace"])
+        : t < SES_COLD ? "cold muscles and cold air cost a little speed" : rain >= SES_RAIN ? "wet roads and cooling slow you down" : "the wind takes more on the way out than it gives back";
+      F.push([20, 1, pick("cb", [`It was ${sumList(bad)}, and that costs: ${why}.`, `It was ${sumList(bad)}, which works against you: ${why}.`])]);
+      explain = heat ? "the heat" : ws >= SES_WIND ? "the wind" : t < SES_COLD ? "the cold" : "the rain";
+    } else if (good.length) F.push([20, 3, pick("cg", [`${good[0]}, ${deg}, and calm: ideal for ${run ? "running" : ride ? "riding" : "it"}, so the numbers show your real form.`, `Good weather, ${deg} and calm: nothing in it to blame or thank.`])]);
+    else F.push([20, 4, pick("cn", [`${deg}${ws ? `, wind ${num(ws)} km/h` : ""}: the weather made no difference.`, `Ordinary weather, ${deg}: neither help nor hindrance.`])]);
+    if (c.altitude >= 1500) F.push([21, 2, `At about ${num(Math.round(c.altitude / 100) * 100)} m the air holds less oxygen, so expect less ${per} for each heartbeat.`]);
+    // into the wind against with it: only where it cost (slower into it by 4 % or more; else
+    // the terrain decided) and not in intervals (bouts and recoveries mix)
+    const wd = c.wind, cost = wd && wd.speed_head && wd.speed_tail ? 1 - wd.speed_head / wd.speed_tail : 0;
+    if (wd && cost >= 0.04 && ws >= 15 && kind !== "intervals")
+      F.push([22, ws >= SES_WIND ? 1 : 2, `The wind cost you: ${sesTok(wd.head, "into it")}${from} you were ${sesPct(cost)} slower than ${sesTok(wd.tail, "with it")}.`]);
+  }
+  // ---- efficiency against similar sessions, and what explains it
+  const E = ["game", "foot"].includes(x.fam) || kind === "commute" ? null : x.usual?.eff; // stops and play decide there
+  let lower = false;
+  if (E) {
+    const d = E.value / E.median - 1, by = E.by === "power" ? "power" : run ? "pace" : "speed";
+    const hotter = t != null && E.temp != null && t - E.temp >= 6, hillier = w.m_per_km != null && E.m_per_km != null && w.m_per_km >= 1.5 * E.m_per_km + 5;
+    if (d <= -0.03) {
+      lower = true;
+      const base = `You got ${sesPct(d)} less ${by} for each heartbeat than on similar ${whats}`;
+      F.push([30, 1, hotter ? `${base}, which were ${num(t - E.temp)} °C cooler, so the heat explains most of it.`
+        : hillier ? `${base}; this one was hillier, which explains part of it.`
+          : explain ? `${base}; ${explain} explains part of it.`
+            : pick("ef", [`${base}. Not the weather or the hills, so most likely fatigue or an off day.`, `${base}, with no weather or hills to blame: fatigue or an off day.`])]);
+    } else if (d >= 0.03) {
+      const tail = explain ? `, despite ${explain}` : good.length ? ", in good weather" : "";
+      F.push([30, 1, pick("ef", [`A good day: ${sesPct(d)} more ${by} for each heartbeat than on similar ${whats}${tail}.`, `You got ${sesPct(d)} more ${by} for each heartbeat than on similar ${whats}${tail}: a good day.`])]);
+    } else F.push([30, 3, pick("ef", [`Your ${by} for each heartbeat was what it usually is on similar ${whats}.`, `Efficiency as usual for ${sesA(what)} ${what} like this.`])]);
+  }
+  // ---- what the charts show
+  const steady = ["easy", "long", "tempo", "hills", "commute", "race"].includes(kind);
+  let halvesSaid = false;
+  if (x.limit) {
+    const lim = x.limit, prev = (lim.prev || []).filter((p) => p.time_s >= (lim.at ?? a.time_s ?? 0) + 900);
+    const held = prev.filter((p) => p.at == null), last = prev.find((p) => p.at != null);
+    if (lim.at != null) {
+      let cmp = "";
+      if (last) cmp = ` On ${sesDay(last.day)} it came at ${sumHm(last.at)}${last.at < lim.at - 600 ? ", so you lasted longer this time" : last.at > lim.at + 600 ? ", so today it came sooner" : ", about the same"}.`;
+      else if (held.length >= 2) cmp = ` Your last ${sesWord(held.length)} ${whats} of over an hour held up to the finish, so today you tired sooner.`;
+      F.push([40, 1, `${sesTok([lim.span], `From ${sumHm(lim.at)} on you got less ${per} for each heartbeat`)}, and it never came back: ${pick("lm", ["that is where your endurance at this effort ended today", "that is your endurance limit at this effort for now"])}.${cmp}`]);
+      halvesSaid = true;
+    } else if ((a.time_s || 0) >= 5400) {
+      const was = last ? `, unlike on ${sesDay(last.day)}, when it ran out at ${sumHm(last.at)}` : "";
+      F.push([40, 2, `You got the same ${per} for each heartbeat to the end of ${sumHm(a.time_s)}: no sign of your endurance running out${was}.`]);
+      halvesSaid = true;
+    }
+  }
+  if (x.fast_start) {
+    const fs = x.fast_start, paid = H && H.eff[0] && H.eff[1] && H.eff[1] / H.eff[0] - 1 <= -0.04;
+    F.push([42, 1, `You started too fast: heart rate reached your threshold ${sesTok(fs.spans, `in the first ${num(Math.max(1, Math.round(fs.at / 60)))} min`)}, too much for ${aKind}${paid ? `, and ${sesTok([H.second], "the second half")} paid for it` : ""}.`]);
+    if (paid) halvesSaid = true;
+  }
+  if (H && x.fam === "game" && H.hr[0] && H.hr[1] && Math.abs(H.hr[1] - H.hr[0]) >= 8) {
+    const k = H.hr[1] > H.hr[0] ? "second" : "first";
+    F.push([44, 1, `${sesTok([H[k]], `The ${k} half`)} was harder: heart rate ${num(Math.abs(H.hr[1] - H.hr[0]))} bpm higher than in the ${k === "second" ? "first" : "second"}.`]);
+  }
+  if (H && steady && !halvesSaid && H.eff[0] && H.eff[1]) {
+    const de = H.eff[1] / H.eff[0] - 1, dh = H.hr[1] - H.hr[0], sp = H.speed[0] && H.speed[1] ? H.speed[1] / H.speed[0] - 1 : 0;
+    const second = sesTok([H.second], "The second half");
+    if (de <= -0.05) F.push([44, 1, Math.abs(sp) < 0.03 && dh >= 3 ? `${second} was harder${lower ? " still" : ""}: heart rate ${num(dh)} bpm higher at the same ${run ? "pace" : "speed"}${heat ? ", the heat adding to it" : ""}.`
+      : `${second} was harder${lower ? " still" : ""}: ${sesPct(de)} less ${per} for each heartbeat than the first.`]);
+    else if (sp >= 0.03 && de > -0.02) F.push([44, 2, `A negative split: ${sesTok([H.second], "the second half")} was ${sesPct(sp)} faster at the same cost, well paced.`]);
+    else if (kind === "race" && sp <= -0.02) F.push([44, 1, `You slowed down: ${sesTok([H.second], "the second half")} was ${sesPct(sp)} slower than the first.`]);
+    else F.push([44, 4, pick("hv", ["Both halves cost the same: efficiency held.", "Even all the way: the second half cost no more than the first."])]);
+  }
+  // climbs: only where they made most of the time at tempo heart rate, and 5 min or more of it
+  const cl = x.climbs;
+  if (cl && cl.secs >= 300 && cl.share_of_tempo >= 0.5 && ["easy", "long"].includes(kind)) {
+    const on = sesTok(cl.spans, cl.n > 1 ? `${sesWord(cl.n)} climbs` : "one climb");
+    F.push([46, 1, kind === "easy" && z3 >= 0.2 ? `Most of the tempo time came on ${on}, ${sumHm(cl.secs)} of it. Easier on them, and the ${what} would have been clearly easy.`
+      : `Most of the tempo time came on ${on}, not from the pace.`]);
+  }
+  if (x.cadence) {
+    const cd = x.cadence, drop = cd.early - cd.late, sdrop = cd.speed_early && cd.speed_late ? 1 - cd.speed_late / cd.speed_early : 0;
+    const last20 = sesTok([cd.span], "the last 20 min");
+    if (drop >= 4) F.push([48, sdrop >= 0.03 ? 1 : 2, sdrop >= 0.03 ? `In ${last20} your cadence dropped ${num(drop)} steps a minute and pace fell ${sesPct(sdrop)}: your form was tiring, not only your legs.`
+      : `In ${last20} your cadence dropped ${num(drop)} steps a minute at the same pace: longer, heavier strides, a sign of fatigue.`]);
+  }
+  const VI = x.usual?.vi;
+  if (x.surges && x.surges.n >= 5 && VI && VI.value >= 1.08) F.push([50, 1, `Your power was uneven: ${sesTok(x.surges.spans, `${sesWord(x.surges.n)} surges over 120 % of FTP`)} cost more than the average power shows.`]);
+  else if (VI && VI.median && VI.value <= 1.05 && VI.median >= 1.08) F.push([50, 3, pick("vi", ["Your power was much steadier than usual: the cheapest way to ride.", "Very even power, far steadier than on your usual ride: the cheapest way to hold a speed."])]);
+  if (x.stops && (x.stops.n >= 3 || x.stops.secs >= 300) && kind !== "intervals") {
+    const st = x.stops, n = st.n;
+    const stopped = sesTok(st.spans, `You stopped ${n === 1 ? "once" : n === 2 ? "twice" : `${sesWord(n)} times`}`);
+    F.push([52, st.hr_drop >= 10 ? 2 : 3, `${stopped}, ${n === 1 ? "for " : ""}${sumHm(st.secs)}${n > 1 ? " in all" : ""}.`
+      + (st.hr_drop >= 10 ? ` Heart rate came back ${num(st.hr_drop)} bpm lower, so the average makes the ${what} look easier than it was.` : "")]);
+  }
+  if (x.block) {
+    // a creep over 20 bpm is a heart rate dropout or a strap settling, not the effort
+    const b = x.block, even = b.cv <= (b.by === "power" ? 0.08 : 0.05), sure = b.hr_creep != null && b.hr_creep <= 20, creep = sure && b.hr_creep >= 5, held = sure && b.hr_creep <= 1;
+    const bm = `${num(Math.round(b.secs / 60))}-min block`, blockTok = sesTok([b.span], `the ${bm}`), by = b.by === "power" ? "power" : run ? "pace" : "speed";
+    const hr = creep ? `heart rate crept up ${num(b.hr_creep)} bpm: close to the most you can hold that long` : held ? "heart rate stayed put: well within your limit" : "";
+    F.push([54, 1, even ? `You held ${blockTok} evenly${hr ? `, ${creep ? "but" : "and"} ${hr}` : ""}.`
+      : `${sesTok([b.span], `The ${bm}`)} was uneven, your ${by} swinging ${sesPct(b.cv)}${hr ? `, and ${hr}` : ""}.`]);
+    if (b.start_ratio >= 1.05) F.push([55, 2, `It started too fast: ${sesTok([b.start], "the first 5 min")} were ${sesPct(b.start_ratio - 1)} harder than the rest.`]);
+  }
+  // ---- a workout from a plan on the watch: the steps against their targets
+  sesPlan(x, F);
+  // intervals
+  const iv = x.intervals, bs = iv?.bouts || [];
+  if (bs.length >= 3) {
+    const works = bs.map((b) => b.work).filter(Boolean), md = sumMedian(works);
+    const k = Math.min(2, Math.floor(bs.length / 2)), first = bs.slice(0, k), lastB = bs.slice(-k);
+    const fade = first.every((b) => b.work) && lastB.every((b) => b.work) ? sumSum(lastB.map((b) => b.work)) / sumSum(first.map((b) => b.work)) - 1 : 0;
+    const recs = bs.filter((b) => b.rec_s), ratio = recs.length ? sumMedian(recs.map((b) => b.rec_s)) / sumMedian(bs.map((b) => b.secs)) : null;
+    const usual = a.hrr_usual, hrr = iv.hrr;
+    const tired = hrr != null && usual && hrr < 0.8 * usual;
+    if (ratio != null && ratio < 0.5 && !x.plan) F.push([60, 1, `${sesTok(recs.map((b) => b.rec), "The recoveries were short")}, ${ratio < 0.4 ? "a third" : "half"} the length of the bouts${tired ? `, and heart rate dropped only ${num(hrr)} bpm in the minute after them, where it usually drops ${num(usual)}` : ""}${fade <= -0.04 ? `: ${sesTok(lastB.map((b) => b.span), "the last bouts")} started tired and came out ${sesPct(fade)} weaker` : ""}.`]);
+    else if (tired) F.push([60, 1, `${sesTok(recs.map((b) => b.rec), "After the bouts")} heart rate dropped only ${num(hrr)} bpm in a minute, where it usually drops ${num(usual)}: you started the next ones tired${fade <= -0.04 ? `, which is why ${sesTok(lastB.map((b) => b.span), "the last ones")} came out ${sesPct(fade)} weaker` : ""}.`]);
+    else if (fade <= -0.04) F.push([60, 1, `${sesTok(lastB.map((b) => b.span), "The last bouts")} came out ${sesPct(fade)} weaker than ${sesTok(first.map((b) => b.span), "the first")}: the set was at the edge of what you could repeat.`]);
+    else if (hrr != null && usual && hrr >= 1.15 * usual) F.push([60, 2, `Heart rate dropped ${num(hrr)} bpm in the minute after the bouts, more than your usual ${num(usual)}: you recovered quickly.`]);
+    if (iv.cv != null && iv.cv <= 0.03 && fade > -0.04) F.push([62, 2, pick("iv", [`Very evenly paced: the bouts differed by only ${sesPct(iv.cv)}.`, `Well paced: the bouts differed by only ${sesPct(iv.cv)}.`])]);
+    else if (md) {
+      const odd = bs.map((b, i) => [i, b]).filter(([, b]) => b.work && Math.abs(b.work / md - 1) >= 0.06).sort((p, q) => Math.abs(q[1].work / md - 1) - Math.abs(p[1].work / md - 1))[0];
+      if (odd && fade > -0.04) F.push([62, 2, `${sesTok([odd[1].span], `Bout ${num(odd[0] + 1)}`)} stood out, ${sesPct(odd[1].work / md - 1)} ${odd[1].work > md ? "stronger" : "weaker"} than the rest.`]);
+    }
+    const lt = iv.lt, reach = lt ? bs.findIndex((b) => b.hr_peak >= lt) : -1;
+    if (reach >= 2 && sumMedian(bs.map((b) => b.secs)) <= 180) F.push([64, 2, `Heart rate reached your threshold only ${sesTok(bs.slice(reach).map((b) => b.span), `from bout ${num(reach + 1)}`)} on: short bouts need a few repeats before they load the heart.`]);
+    else if (lt && reach < 0) F.push([64, 2, "Heart rate never reached your threshold in the bouts: they trained speed more than the heart."]);
+  }
+  return sumCompose(F, null, { softMax: 1200, maxSent: 12 });
+}
+
+// ---- Before (activity page) ----------------------------------------------------------------
+// The first column of the text under the route: what was true going into the session. The day
+// so far (stress since waking against the usual at those hours, Body Battery), earlier sessions,
+// the night before (a link `l` to it in Sleep), the morning's HRV against its normal range and
+// resting heart rate against the usual, the watch's readiness, the load of the days before, a
+// recent illness or flight, then a verdict: the signs of tiredness, and whether the session
+// (The session's facts) bore them out. `x.before` from /api/activities/<id>/session. Rules:
+// MANUAL › Chart summaries › Before.
+const BEF_SHORT_S = 2400, BEF_LONG_S = 2400; // a night 40 min under or over the usual
+const BEF_RHR_UP = 4; // resting heart rate this many bpm over the usual: a sign
+const BEF_STRESS_UP = 8, BEF_STRESS_DOWN = 4; // stress since waking against the usual
+const BEF_BB_LOW = 30, BEF_READY_LOW = 40, BEF_TSB_TIRED = -15, BEF_TSB_FRESH = 10;
+const BEF_ORD = ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+const befLink = (href, words) => sumTok("l", href, words);
+const befClock = (s) => `${Math.floor(s / 3600)}:${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}`;
+// a gap in words: "half an hour", "an hour", else 50 min / 1:10 h
+const befGap = (s) => (s >= 1500 && s < 2100 ? "half an hour" : s >= 3300 && s < 3900 ? "an hour" : sumHm(s));
+function beforeSummary(x, a) {
+  const b = x?.before;
+  if (!b) return "";
+  const F = [], key = String(a.id) + "b", pick = (k, opts) => sumPick(key + k, opts);
+  const run = x.fam === "run", ride = x.fam === "ride", swim = x.fam === "swim";
+  const what = run ? "run" : ride ? "ride" : swim ? "swim" : "session";
+  const sport = (t) => { const s = typeof typeLabel === "function" ? typeLabel(t) : t; return /^[A-Z][a-z]/.test(s) ? s.toLowerCase() : s; };
+  const signs = []; // [name], the signs of tiredness going in
+  const h = Math.floor(b.clock / 3600), at = befClock(b.clock);
+  const part = h < 5 ? "night" : h < 12 ? "morning" : h < 14 ? "midday" : h < 18 ? "afternoon" : h < 22 ? "evening" : "late-evening";
+  const opener = `${sesA(part)} ${part} ${what} at ${at}`;
+  // ---- the day so far
+  const st = b.stress, bb = b.bb, awake = b.wake != null ? b.clock - b.wake : null;
+  const bbStart = bb?.start != null ? Math.round(bb.start) : null, bbWake = bb?.wake != null ? Math.round(bb.wake) : null;
+  const heavy = st && st.usual != null && st.avg >= st.usual + BEF_STRESS_UP, calm = st && st.usual != null && st.avg <= st.usual - BEF_STRESS_DOWN;
+  const bbLow = bbStart != null && bbStart < BEF_BB_LOW;
+  if (awake != null && awake >= 0 && awake < 7200) F.push([10, 1, `${sumCap(opener)}, only ${sumHm(awake)} after waking${bbStart != null ? `, Body Battery at ${num(bbStart)}` : ""}: the body is still waking up too.`]);
+  else if (heavy) {
+    signs.push("a stressful day");
+    F.push([10, 1, `${h >= 17 ? "At the end of a heavy day" : `A stressful ${part === "late-evening" ? "evening" : part} before it`}: stress averaged ${num(st.avg)} since you woke, where it is usually ${num(st.usual)}${bbStart != null ? `, and Body Battery was down to ${num(bbStart)}${bbWake != null ? ` from ${num(bbWake)} in the morning` : ""}` : ""}.`]);
+  } else if (calm) F.push([10, 1, `${sumCap(opener)}, after a calm day: stress averaged ${num(st.avg)}, ${st.avg <= st.usual - 8 ? "well under" : "under"} your usual ${num(st.usual)}${bbStart != null ? pick("bc", [`, and Body Battery was still at ${num(bbStart)} when you set off`, `, Body Battery ${num(bbStart)} at the start`]) : ""}.`]);
+  else if (st) F.push([10, 2, `${sumCap(opener)}, after an ordinary day${bbStart != null ? `: Body Battery ${num(bbStart)} at the start${bbWake != null && bbWake - bbStart >= 35 ? `, down from ${num(bbWake)} in the morning` : ""}` : ""}.`]);
+  else if (bbStart != null) F.push([10, 2, `${sumCap(opener)}, with Body Battery at ${num(bbStart)}${bbLow ? ", low" : bbStart >= 70 ? ", still high" : ""}${bbWake != null ? ` (${num(bbWake)} in the morning)` : ""}.`]);
+  else F.push([10, 3, `${sumCap(opener)}.`]);
+  if (bbLow && !heavy) signs.push("low Body Battery");
+  // ---- earlier sessions of the day
+  const E = b.earlier || [];
+  if (E.length) {
+    const last = E.at(-1), ago = last.ago_s < 120 ? "right after" : `${sumHm(last.ago_s)} after`;
+    const one = (e) => `${sesA(sumHm(e.time_s))} ${sumHm(e.time_s).replace(" min", "-min")} ${sport(e.type)}${["team", "racket"].includes(e.category) ? " session" : ""}${e.load >= 30 ? ` (load ${num(e.load)})` : ""}`;
+    const total = sumSum(E.map((e) => e.load || 0));
+    if (E.length === 1) F.push([12, 1, pick("ea", [`It came ${ago} ${one(last)}.`, `${sumCap(ago)} ${one(last)} the same day.`])]);
+    else F.push([12, 1, `The ${BEF_ORD[E.length + 1] || `${num(E.length + 1)}th`} session of the day, ${ago} ${one(last)}, with ${E.length === 2 ? `${sesA(sport(E[0].type))} ${sport(E[0].type)}` : `${sesWord(E.length - 1)} more`} before it.`]);
+    if (total >= 50) signs.push("today's earlier sessions");
+  }
+  // ---- the night before
+  const n = b.night;
+  if (n) {
+    const link = (w) => befLink(`#/sleep/night/${b.day}`, `${w} ↗`);
+    const s = n.sleep, u = n.usual, sc = n.score, need = n.need;
+    if (u && (s < u - BEF_SHORT_S || s < 6 * 3600)) {
+      signs.push("a short night");
+      F.push([20, 1, `${link("A short night")} too: ${sumHm(s)}${u > s ? `, ${befGap(u - s)} under your usual` : ""}${need && s < need - 3600 ? ` and well under the ${sumHm(need)} your watch asked for` : ""}.`.replace(" too:", heavy ? " too:" : ":")]);
+    } else if (u && s > u + BEF_LONG_S) F.push([20, 2, sc >= 80 ? `${link("A long, good night")}: ${sumHm(s)}, score ${num(sc)}.` : `${link("A long night")}: ${sumHm(s)}, ${befGap(s - u)} over your usual${sc ? `, score ${num(sc)}` : ""}.`]);
+    else if (sc && sc < 70) { signs.push("a restless night"); F.push([20, 1, `${link("The night before")} was ${sumHm(s)}, about usual, but restless: score ${num(sc)}.`]); }
+    else if (sc >= 85) F.push([20, 2, `${link("A good night")}: ${sumHm(s)}, score ${num(sc)}.`]);
+    else F.push([20, 3, pick("nt", [`${link("The night before")} was ordinary: ${sumHm(s)}${sc ? `, score ${num(sc)}` : ""}.`, `${link("Sleep")} ${sumHm(s)}, about your usual${sc ? `, score ${num(sc)}` : ""}.`])]);
+  }
+  // ---- the morning: HRV and resting heart rate
+  const m = b.morning;
+  if (m) {
+    const hv = m.hrv, from = m.hrv_from, to = m.hrv_to, range = from && to ? `${num(from)}–${num(to)}` : null;
+    const low = hv != null && from != null && hv < from, high = hv != null && to != null && hv > to;
+    const up = m.resting_hr != null && m.rhr_usual != null ? Math.round(m.resting_hr - m.rhr_usual) : null;
+    const rUp = up != null && up >= BEF_RHR_UP;
+    if (low) signs.push("low HRV");
+    if (rUp) signs.push("a raised resting heart rate");
+    if (low && rUp) F.push([30, 0, `Both morning signs were off: HRV ${num(hv)}, under your normal ${range}, and resting heart rate ${num(up)} bpm over your usual.`]);
+    else if (low) F.push([30, 0, `Morning HRV was low: ${num(hv)}, ${m.hrv_low != null && hv < m.hrv_low ? "well " : ""}under your normal ${range}${up >= 2 ? `, and resting heart rate ${num(up)} bpm up` : ""}.`]);
+    else if (rUp) F.push([30, 0, `${hv != null ? `HRV ${num(hv)} was fine, but r` : "R"}esting heart rate was ${num(m.resting_hr)}, ${num(up)} bpm over your usual: often a sign of fatigue, stress or a coming cold.`]);
+    else if (high) F.push([30, 2, `Morning HRV ${num(hv)}, above your normal ${range}: often after a rest, sometimes before a cold.`]);
+    else if (hv != null && range) F.push([30, 2, pick("hv", [`Morning HRV ${num(hv)}, inside your normal ${range}, and resting heart rate ${num(m.resting_hr)}${up != null && up <= -3 ? `, ${num(-up)} bpm under your usual` : ", as usual"}.`, `HRV ${num(hv)}, in your normal range, resting heart rate ${num(m.resting_hr)}: a normal morning.`])]);
+    else if (m.resting_hr != null && up != null) F.push([30, 3, `Resting heart rate ${num(m.resting_hr)}${up <= -3 ? `, ${num(-up)} bpm under your usual` : ", as usual"}.`]);
+  }
+  // ---- the watch's readiness
+  const r = b.ready;
+  if (r && r.ready != null) {
+    if (r.ready < BEF_READY_LOW) { signs.push("low readiness"); F.push([34, 1, `Your watch put readiness at ${num(r.ready)}, low${r.recovery_h >= 12 ? `, with ${num(r.recovery_h)} h of recovery still to go` : ""}.`]); }
+    else if (r.recovery_h >= 24) F.push([34, 2, `Your watch still counted ${num(r.recovery_h)} h of recovery, readiness ${num(r.ready)}.`]);
+    else if (r.ready >= 75) F.push([34, 3, `Readiness ${num(r.ready)}: your watch saw you as ready.`]);
+  }
+  // ---- the days before
+  const f = b.form;
+  if (f) {
+    const y = f.yesterday || 0, hardY = f.ctl && y >= Math.max(1.5 * f.ctl, 60), s = f.streak || 0;
+    const row = s >= 2 ? `the ${BEF_ORD[s + 1] || `${num(s + 1)}th`} training day in a row` : "";
+    if (hardY) { signs.push("yesterday's heavy session"); F.push([40, 1, `The day after a heavy session (load ${num(y)})${row ? `, ${row}` : ""}.`]); }
+    else if (!y && f.tsb >= 5) F.push([40, 2, pick("rs", ["After a rest day you came in fresh.", "A rest day before it: you came in fresh."])]);
+    else if (s >= 3) F.push([40, 2, `${sumCap(row)}.`]);
+    if (f.tsb != null && f.tsb <= BEF_TSB_TIRED) { signs.push("fatigue from the days before"); F.push([42, 1, `You came in carrying fatigue: form ${sumNeg(f.tsb, 0)}.`]); }
+    else if (f.tsb >= BEF_TSB_FRESH + 5 && y) F.push([42, 3, `Well rested from the days before: form ${num(f.tsb)}.`]);
+  }
+  // ---- illness, travel
+  const ill = b.illness;
+  if (ill) {
+    const name = ill.title ? ` (${ill.title})` : "", end = ill.end_date;
+    signs.push("a recent illness");
+    if (!end || end >= b.day) F.push([44, 0, `During an illness${name}: training now slows the recovery.`]);
+    else {
+      const d = Math.round((Date.parse(b.day) - Date.parse(end)) / 86400000);
+      F.push([44, 0, `Only ${d === 1 ? "a day" : `${num(d)} days`} after your illness${name} ended: the body may still be catching up.`]);
+    }
+  }
+  if (b.flight_km >= 500) { signs.push("the flight"); F.push([46, 1, `${num(b.flight_km)} km of flying in the two days before: travel tires more than it seems.`]); }
+  // ---- verdict, and whether the session bore it out
+  const hasBody = n || m || (r && r.ready != null);
+  const Ef = ["game", "foot"].includes(x.fam) || x.kind === "commute" ? null : x.usual?.eff;
+  const d = Ef ? Ef.value / Ef.median - 1 : null, per = Ef?.by === "power" ? "power" : run ? "pace" : "speed";
+  const perLim = ride && x.halves?.power ? "power" : run ? "pace" : "speed"; // as The session says it
+  const lim = x.limit?.at != null ? x.limit.at : null;
+  if (signs.length) {
+    const lead = signs.length === 1 ? `One sign of tiredness going in: ${signs[0]}` : `${sumCap(sesWord(signs.length))} signs of tiredness going in: ${sumList(signs)}`;
+    const after = d != null && d <= -0.03 ? `, and the ${what} showed it: ${sesPct(d)} less ${per} for each heartbeat than usual`
+      : lim != null ? `, and the ${what} showed it: your endurance ran out after ${sumHm(lim)}`
+        : d != null && d >= 0.03 ? `, yet the ${what} went well: ${sesPct(d)} more ${per} for each heartbeat than usual` : "";
+    F.push([50, 0, `${lead}${after}.`]);
+  } else if (hasBody) {
+    // what The session puts the lower efficiency down to: the heat, the hills, else the session
+    const t = x.conditions?.indoor ? null : x.conditions?.temp, mk = x.why?.m_per_km;
+    const cause = t != null && Ef?.temp != null && t - Ef.temp >= 6 ? "the heat" : mk != null && Ef?.m_per_km != null && mk >= 1.5 * Ef.m_per_km + 5 ? "the hills" : `the ${what} itself`;
+    F.push([50, 1, d != null && d <= -0.03 ? `Everything pointed to a good ${what}, so the ${sesPct(d)} less ${per} for each heartbeat came from ${cause}, not from how rested you were.`
+      : lim != null ? `Everything pointed to a good ${what}, so the early drop in ${perLim} for each heartbeat was not about how rested you were.`
+        : d != null && d >= 0.03 ? `Well rested, and it showed: ${sesPct(d)} more ${per} for each heartbeat than usual.`
+          : pick("vd", [`Everything pointed to a good ${what}.`, "Well rested going in."])]);
+  }
+  return sumCompose(F, null, { softMax: 1100, maxSent: 10 });
+}
+
+// ---- After (activity page) -----------------------------------------------------------------
+// The third column of the text under the route: what the session did and what followed. The
+// effort (this app's load and Garmin's training load against the usual of the type), the effect
+// (training effect against the type and the usual, VO2 max), new records (the page's best
+// efforts), the rest of the day, the night after (a link to it), the next morning's HRV and
+// resting heart rate against the usual change after such sessions, the second morning, the
+// watch's recovery time against what the mornings showed, what came next, form. `x.after` from
+// /api/activities/<id>/session, `a` = the activity. Rules: MANUAL › Chart summaries › After.
+const AFT_LABEL = { AEROBIC_BASE: "base", TEMPO: "tempo", LACTATE_THRESHOLD: "threshold work", VO2MAX: "VO2 max work",
+  ANAEROBIC_CAPACITY: "anaerobic work", SPEED: "speed work", RECOVERY: "recovery", NO_BENEFIT: "little effect" };
+// what each type should bring: the labels that fit it
+const AFT_FITS = { easy: ["AEROBIC_BASE", "RECOVERY"], long: ["AEROBIC_BASE", "TEMPO"], commute: ["RECOVERY", "AEROBIC_BASE"],
+  tempo: ["TEMPO", "LACTATE_THRESHOLD"], intervals: ["VO2MAX", "ANAEROBIC_CAPACITY", "LACTATE_THRESHOLD", "SPEED"],
+  race: ["LACTATE_THRESHOLD", "VO2MAX", "TEMPO", "ANAEROBIC_CAPACITY"] };
+const AFT_HARD = ["tempo", "intervals", "race", "hills", "match"];
+const AFT_EFFORTS = { 1609.34: "mile", 21097.5: "half marathon", 42195: "marathon" };
+const aftClock = (s) => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), q = String(s % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${q}` : `${m}:${q}`; };
+// new all-time records of this activity, as the Best efforts tile shows them (runs and rides)
+function aftRecords(a, what, t) {
+  const ride = a.category === "ride";
+  if (!ride && a.category !== "run") return null;
+  const higher = (e) => ["longest", "within", "power", "speed", "ascent", "grade"].includes(e.kind);
+  const shown = (e) => ["pace", "ride", "longest", "within", "ascent", "grade"].includes(e.kind) || (ride && e.kind === "speed") || (ride && e.kind === "power" && [1200, 3600].includes(e.key));
+  const recs = (a.best_efforts || []).filter((e) => shown(e) && e.prev && e.record_activity === a.id
+    && (higher(e) ? e.value > e.prev.value + 0.05 : e.value < e.prev.value - 0.05));
+  if (!recs.length) return null;
+  const dist = (e) => AFT_EFFORTS[e.key] || `${num(e.key / 1000)} km`;
+  const name = (e) => (["pace", "ride"].includes(e.kind) ? `fastest ${dist(e)}` : e.kind === "longest" ? `longest ${what}` : e.kind === "within" ? (e.key === 720 ? "Cooper test" : "farthest hour")
+    : e.kind === "speed" ? "best minute of speed" : e.kind === "power" ? (e.key === 1200 ? "best 20-min power" : "best hour of power") : e.kind === "ascent" ? "most climbing" : "steepest km");
+  const val = (e, v) => (["pace", "ride"].includes(e.kind) ? aftClock(v) : ["longest", "within"].includes(e.kind) ? `${num(v / 1000, 2)} km` : e.kind === "speed" ? `${num(v * 3.6, 1)} km/h`
+    : e.kind === "power" ? `${num(v)} W` : e.kind === "ascent" ? `${num(v)} m` : `${num(v, 1)} %`);
+  const gap = (e) => { const d = Math.abs(e.value - e.prev.value);
+    return ["pace", "ride"].includes(e.kind) ? `${d < 60 ? `${num(Math.round(d))} s` : aftClock(d)} quicker` : `${val(e, d)} more`; };
+  const weather = t != null && (t >= SES_HOT || t < SES_COLD) ? `, despite ${sumNeg(t, 0)} °C` : "";
+  if (recs.length === 1) { const e = recs[0]; return `Your ${name(e)} yet: ${val(e, e.value)}, ${gap(e)} than on ${sesDay(e.prev.start_time_utc.slice(0, 10))}${weather}.`; }
+  if (recs.length === 2) return `Two records${weather}: your ${name(recs[0])}, ${val(recs[0], recs[0].value)}, and ${name(recs[1])}, ${val(recs[1], recs[1].value)}.`;
+  const fast = recs.filter((e) => ["pace", "ride"].includes(e.kind)), rest = recs.filter((e) => !["pace", "ride"].includes(e.kind));
+  const parts = [...(fast.length ? [`your fastest ${sumList(fast.map((e) => (AFT_EFFORTS[e.key] ? AFT_EFFORTS[e.key] : num(e.key / 1000))))}${fast.every((e) => !AFT_EFFORTS[e.key]) ? " km" : ""}`] : []), ...rest.map((e) => `the ${name(e)}`)];
+  return `${sumCap(sesWord(recs.length))} records${weather}: ${sumList(parts)}.`;
+}
+function afterSummary(x, a) {
+  const f = x?.after;
+  if (!f) return "";
+  const F = [], key = String(a.id) + "a", pick = (k, opts) => sumPick(key + k, opts);
+  const kind = x.kind, run = x.fam === "run", ride = x.fam === "ride", swim = x.fam === "swim";
+  const what = run ? "run" : ride ? "ride" : swim ? "swim" : "session", whats = run ? "runs" : ride ? "rides" : swim ? "swims" : "sessions";
+  const label = (k) => (typeof workoutLabel === "function" ? workoutLabel(k) : k);
+  const aKind = kind ? `${sesA(label(kind))} ${label(kind)} ${what}` : `${sesA(what)} ${what}`, kinds = kind ? `${label(kind)} ${whats}` : whats;
+  const sport = (t, cat) => { const s = typeof typeLabel === "function" ? typeLabel(t) : t; return (/^[A-Z][a-z]/.test(s) ? s.toLowerCase() : s) + (["team", "racket"].includes(cat) ? " session" : ""); };
+  // a hard session the same day (before or after) explains the next morning
+  const earlierHard = (x.before?.earlier || []).find((e) => (e.load || 0) >= 50);
+  const laterHard = (f.later || []).find((l) => l.day === f.day && (l.load || 0) >= 50), other = earlierHard || laterHard;
+  // ---- records
+  const rec = aftRecords(a, what, x.conditions?.indoor ? null : x.conditions?.temp);
+  if (rec) F.push([30, 0, rec]);
+  // ---- the rest of the day
+  const later = (f.later || []).filter((l) => l.day === f.day);
+  const st = f.stress_after, bbBed = f.bb_bed;
+  if (later.length) F.push([40, 2, `Later that day: ${sumList(later.map((l) => `${sesA(sumHm(l.time_s))} ${sumHm(l.time_s).replace(" min", "-min")} ${sport(l.type, l.category)}${l.load >= 30 ? ` (load ${num(l.load)})` : ""}`))}.`]);
+  if (st >= 40) F.push([42, 1, `The rest of the day was hard: stress averaged ${num(st)} until bedtime${bbBed != null && bbBed <= 25 ? `, and you went to bed with Body Battery at ${num(bbBed)}` : ""}.`]);
+  else if (bbBed != null && bbBed <= 20) F.push([42, 1, `You went to bed with Body Battery at ${num(bbBed)}, low.`]);
+  // ---- the night after
+  const n = f.night, link = (w) => befLink(`#/sleep/night/${sesNext(f.day)}`, `${w} ↗`);
+  let shortNight = false;
+  if (n) {
+    const s = n.sleep, u = n.usual, sc = n.score;
+    if (u && (s < u - BEF_SHORT_S || s < 6 * 3600)) { shortNight = true; F.push([50, 1, `${link("A short night after")}: ${sumHm(s)}${u > s ? `, ${befGap(u - s)} under your usual` : ""}${sc ? `, score ${num(sc)}` : ""}.`]); }
+    else if (u && s > u + BEF_LONG_S) F.push([50, 2, `${link("A long night after")}: ${sumHm(s)}, ${befGap(s - u)} over your usual${sc ? `, score ${num(sc)}` : ""}.`]);
+    else if (sc && sc < 70) F.push([50, 1, `${link("The night after")} was restless: ${sumHm(s)}, score ${num(sc)}.`]);
+    else if (sc >= 85) F.push([50, 2, `${link("A good night after")}: ${sumHm(s)}, score ${num(sc)}.`]);
+    else F.push([50, 3, pick("nt", [`${link("The night after")} was ordinary: ${sumHm(s)}${sc ? `, score ${num(sc)}` : ""}.`, `${link("Sleep after")} ${sumHm(s)}, about your usual${sc ? `, score ${num(sc)}` : ""}.`])]);
+  } else if (f.pending) F.push([50, 0, "The night after is not in yet."]);
+  // ---- the next morning, against the usual change after such sessions
+  const m0 = f.m0, m1 = f.m1, m2 = f.m2, ru = f.rhr_usual;
+  let dip = false, costly = false, cheap = false;
+  if (m1 && m1.hrv != null) {
+    const hv = m1.hrv, from = m1.hrv_from, to = m1.hrv_to, range = from && to ? `${num(from)}–${num(to)}` : null;
+    const d = m0?.hrv != null ? hv - m0.hrv : null, up = m1.resting_hr != null && ru != null ? Math.round(m1.resting_hr - ru) : null;
+    const cu = f.hrv_cost?.n >= 3 ? f.hrv_cost.usual : null, worse = d != null && cu != null && d <= cu - 3;
+    const rhr = up >= 4 ? `, and resting heart rate was ${num(up)} bpm up` : up >= 2 ? `, resting heart rate ${num(up)} bpm up` : "";
+    const low = from != null && hv < from;
+    dip = low || up >= 4;
+    costly = (low && (worse || d <= -3)) || (shortNight && low);
+    if (low) F.push([60, 0, `${d != null && d >= 0 ? `Next morning HRV was still low: ${num(hv)}` : `Next morning HRV fell to ${num(hv)}`}, ${m0?.hrv_from != null && m0.hrv < m0.hrv_from ? "further " : ""}under your normal ${range}${rhr}${worse && !other ? `: more than your ${kinds} usually cost` : ""}.`]);
+    else if (to != null && hv > to) F.push([60, 2, `Next morning HRV ${num(hv)}, above your normal range${rhr}.`]);
+    else if (d != null && d >= 2 && !(up >= 4)) { cheap = true; F.push([60, 1, `Next morning HRV was ${num(hv)}, in range and up from ${num(m0.hrv)}${rhr}: ${pick("ch", [`a cheap ${what} for the body`, "it cost the body little"])}.`]); }
+    else if (d != null && d <= -3) F.push([60, 1, `Next morning HRV dipped to ${num(hv)}, from ${num(m0.hrv)}, but stayed in range${rhr}.`]);
+    else F.push([60, 2, `Next morning HRV ${num(hv)}, in your normal range${up >= 4 ? `, though resting heart rate was ${num(up)} bpm up` : rhr}.`]);
+  }
+  // ---- the second morning, when the first showed a dip
+  let back = null;
+  if (m1 && !dip) back = 1;
+  if (dip && m2 && m2.hrv != null) {
+    const low2 = m2.hrv_from != null && m2.hrv < m2.hrv_from, up2 = m2.resting_hr != null && ru != null && m2.resting_hr - ru >= 4;
+    if (!low2 && !up2) { back = 2; F.push([62, 1, `By the second morning HRV was back at ${num(m2.hrv)}${m2.resting_hr != null ? ` and resting heart rate at ${num(m2.resting_hr)}` : ""}: recovered in two days.`]); }
+    else { back = 3; costly = true; F.push([62, 1, `Two days later it was still ${low2 ? `${num(m2.hrv)}, under range` : `up: resting heart rate ${num(m2.resting_hr)}`}: the ${what} took more than two days to absorb.`]); }
+  }
+  // ---- the watch's recovery time against what the mornings showed, and what came next
+  const rh = f.rec_h, nx = (f.later || []).find((l) => l.day > f.day);
+  const watch = !(rh >= 12 && back) ? "" : back === 1 ? (rh >= 30 ? `The watch asked for ${num(rh)} h, more than the body needed` : `The watch asked for ${num(rh)} h, and the next morning agreed`)
+    : back === 2 ? (rh >= 36 ? `The watch's ${num(rh)} h was about right` : `The watch asked for ${num(rh)} h, but the body needed about two days`)
+      : rh <= 48 ? `The watch's ${num(rh)} h was too short` : `The watch's ${num(rh)} h was about right`;
+  let next = "", early = false;
+  if (nx) {
+    const days = Math.round((Date.parse(nx.day) - Date.parse(f.day)) / 86400000), gapH = (days * 86400 + nx.start - f.end) / 3600;
+    const when = days === 1 ? "the next day" : `${sesWord(days)} days later`, hardNx = AFT_HARD.includes(nx.kind);
+    early = !!(rh && gapH < rh && (hardNx || (nx.load || 0) >= 60));
+    next = `your next session, ${sesA(sumHm(nx.time_s))} ${sumHm(nx.time_s).replace(" min", "-min")} ${sport(nx.type, nx.category)}${hardNx ? ` (${label(nx.kind)})` : ""}, came ${when}${early ? (watch ? ", before they were over" : `, before the watch's ${num(rh)} h were over`) : ""}`;
+  }
+  if (watch || next) F.push([64, early || back > 1 ? 1 : 3, `${watch ? `${watch}${next ? `; ${next}` : ""}` : sumCap(next)}.`]);
+  // ---- form, and the cost
+  const fm = f.form;
+  if (fm && fm.after != null && fm.after <= BEF_TSB_TIRED && (fm.before ?? 0) > BEF_TSB_TIRED) F.push([80, 2, `It left you carrying fatigue: form ${sumNeg(fm.after, 0)} the next day.`]);
+  if (costly && other) F.push([90, 1, `With the ${sport(other.type, other.category)} ${other === earlierHard ? "before it" : "later that day"}, the day cost more than usual.`]);
+  else if (costly) F.push([90, 1, kind ? `It cost more than ${aKind} usually does.` : "It cost the body more than usual."]);
+  else if (cheap && rec) F.push([90, 2, "The records cost you nothing."]);
+  return sumCompose(F, null, { softMax: 1200, maxSent: 11 });
+}
+const sesNext = (d) => { const t = new Date(`${d}T12:00:00Z`); t.setUTCDate(t.getUTCDate() + 1); return t.toISOString().slice(0, 10); };
+
+// The effort and the effect of a session (The session, orders 14–17): this app's load and Garmin's
+// training load against the usual of the type, Body Battery, the training effect against what the
+// type should bring and against the usual, VO2 max. `hard`: the type sentence already called it hard.
+function sesEffort(x, F, hard, pick) {
+  const f = x.after || {}, U = f.usual || {}, kind = x.kind, run = x.fam === "run", ride = x.fam === "ride", swim = x.fam === "swim";
+  const what = run ? "run" : ride ? "ride" : swim ? "swim" : "session", whats = run ? "runs" : ride ? "rides" : swim ? "swims" : "sessions";
+  const label = (k) => (typeof workoutLabel === "function" ? workoutLabel(k) : k);
+  const aKind = kind ? `${sesA(label(kind))} ${label(kind)} ${what}` : `${sesA(what)} ${what}`, kinds = kind ? `${label(kind)} ${whats}` : whats;
+  const sport = (t, cat) => { const s = typeof typeLabel === "function" ? typeLabel(t) : t; return (/^[A-Z][a-z]/.test(s) ? s.toLowerCase() : s) + (["team", "racket"].includes(cat) ? " session" : ""); };
+  const L = x.usual?.load, G = f.gload, Gu = U.gload, gr = G && Gu ? G / Gu : null;
+  const earlierHard = (x.before?.earlier || []).find((e) => (e.load || 0) >= 50);
+  // Garmin's training load (its own scale) against what the same type usually gets from it
+  const gTxt = G != null && G >= 10 ? `Garmin's training load was ${num(G)}${Gu ? (gr >= 1.6 ? `, ${sesTimes(gr)} what your ${kinds} usually get (${num(Gu)})` : `, where your ${kinds} usually get ${num(Gu)}`) : ""}${gr >= 1.6 && earlierHard ? `: the ${sport(earlierHard.type, earlierHard.category)} before it still showed` : ""}` : "";
+  if (L && L.median && kind) {
+    const rel = L.value / L.median, v = num(L.value), m = num(L.median);
+    const head = L.rank <= 0.1 || rel <= 0.6 ? (hard ? `Even so, the load was light for ${aKind}: ${v}, where yours usually reach ${m}`
+      : `Light for ${aKind}: load ${v}, ${rel <= 0.6 ? "about half" : `${sesPct(1 - rel)} under`} your usual ${m}`)
+      : L.rank >= 0.9 || rel >= 1.4 ? pick("ld", [`A heavy one: load ${v}, where your ${kinds} usually reach ${m}`, `One of your heaviest ${kinds}: load ${v} against your usual ${m}`])
+        : rel <= 0.85 ? `A smaller load than usual: ${v} against ${m}` : rel >= 1.15 ? `A bigger load than usual: ${v} against ${m}` : null;
+    if (head) F.push([14, hard || gr >= 1.6 ? 1 : 2, `${head}${gTxt ? `. ${gTxt}` : ""}.`]);
+    else F.push([14, gr >= 1.6 ? 1 : 3, `Load ${v}, about your usual for ${aKind}${gTxt ? `. ${gTxt}` : ""}.`]);
+  } else if (gTxt) F.push([14, 2, `${gTxt}.`]);
+  if (f.bb != null && U.bb != null && f.bb <= -15 && f.bb <= 1.5 * U.bb) F.push([15, 2, `Body Battery fell ${num(-f.bb)}, more than the ${num(-U.bb)} it usually does.`]);
+  if (f.te != null) {
+    const lw = AFT_LABEL[f.label], fits = AFT_FITS[kind], tu = U.te, d = tu != null ? f.te - tu : null;
+    const cmp = d == null ? "" : d >= 0.4 ? `, above your usual ${num(tu, 1)}` : d <= -0.4 ? `, under the ${num(tu, 1)} your ${kinds} usually bring` : `, about your usual ${num(tu, 1)}`;
+    const good = lw && fits && fits.includes(f.label), off = lw && fits && !good;
+    const fit = good && (AFT_HARD.includes(kind) || kind === "long") ? `, as ${aKind} should be` : "";
+    const miss = off ? (["easy", "commute"].includes(kind) ? `: more than ${aKind} needs` : `: less than ${aKind} aims for`) : "";
+    const an = f.an != null && f.an >= 2 ? `, with real anaerobic work (${num(f.an, 1)})` : f.an != null && f.an < 0.5 && U.an >= 1 ? ", and no anaerobic work" : "";
+    F.push([16, off ? 1 : 2, `Aerobic effect ${num(f.te, 1)}${lw ? `, ${lw}` : ""}${fit}${cmp}${an}${miss}.`]);
+  }
+  if (f.vo2 && f.vo2_prev && Math.abs(f.vo2 - f.vo2_prev) >= 0.5) F.push([17, 2, `VO2 max ${f.vo2 > f.vo2_prev ? "rose" : "fell"} from ${num(f.vo2_prev, f.vo2_prev % 1 ? 1 : 0)} to ${num(f.vo2, f.vo2 % 1 ? 1 : 0)}.`]);
+}
+
+// A workout run from a plan on the watch (The session, orders 12,5–12,6, after the type): the work steps against their
+// target range, then the recoveries against theirs. `x.plan` from /api/activities/<id>/session.
+function sesPlan(x, F) {
+  const P = x.plan;
+  if (!P || !P.work?.length) return;
+  const run = x.fam === "run", W = P.work, R = P.rec || [], n = W.length, by = P.by;
+  const one = (v) => (by === "hr" ? num(v) : by === "power" ? num(v) : by === "speed" ? (run ? sesPace(v).replace(" /km", "") : num(v * 3.6, 1)) : num(v));
+  const unit = by === "hr" ? " bpm" : by === "power" ? " W" : by === "speed" ? (run ? " /km" : " km/h") : run ? " spm" : " rpm";
+  const range = (lo, hi) => (by === "speed" && run ? `${one(hi)}–${one(lo)}` : `${one(lo)}–${one(hi)}`) + unit;
+  const span = (vals) => { const lo = Math.min(...vals), hi = Math.max(...vals); return one(lo) === one(hi) ? `${one(lo)}${unit}` : by === "speed" && run ? `${one(hi)}–${one(lo)}${unit}` : `${one(lo)}–${one(hi)}${unit}`; };
+  const what = by === "hr" ? "heart rate" : by === "power" ? "power" : by === "speed" ? (run ? "pace" : "speed") : "cadence";
+  const low = by === "speed" && run ? "slower" : "lower", high = by === "speed" && run ? "faster" : "higher";
+  const hit = (b) => b.in >= 0.6, short = (b) => !hit(b) && b.under >= b.over, over = (b) => !hit(b) && b.over > b.under;
+  const T = (bs, w) => sesTok(bs.map((b) => b.span), w);
+  // Intervals already counted the bouts (from the plan's steps): here only the targets
+  const head = `${x.kind === "intervals" && n >= 2 ? `The plan set ${T(W, "them")}` : `From a plan: ${T(W, `${sesWord(n)} work step${n > 1 ? "s" : ""}`)}`} at ${range(W[0].lo, W[0].hi)}${R.length ? `, recoveries at ${range(R[0].lo, R[0].hi)}` : ""}`;
+  const inAll = sumSum(W.map((b) => b.in * b.secs)) / sumSum(W.map((b) => b.secs));
+  const firstHit = W.findIndex(hit), late = firstHit >= 1 && W.slice(firstHit).every(hit);
+  const S = W.filter(short), O = W.filter(over);
+  let verdict;
+  if (W.every(hit)) verdict = `you held it: ${sesPct(inAll)} of the work time inside the target`;
+  else if (!W.some(hit) && S.length === n) verdict = `${what} stayed under the target in every step, at ${span(W.map((b) => b.avg))}`;
+  else if (!W.some(hit) && O.length === n) verdict = `${what} went over the target in every step, at ${span(W.map((b) => b.avg))}`;
+  else if (late && W.slice(0, firstHit).every(short)) verdict = `${what} reached the target only ${T(W.slice(firstHit), `from step ${num(firstHit + 1)}`)} on; ${T(W.slice(0, firstHit), firstHit === 1 ? "the first" : `the first ${sesWord(firstHit)}`)} averaged ${span(W.slice(0, firstHit).map((b) => b.avg))}`;
+  else {
+    const bits = [`${sesWord(W.filter(hit).length)} of ${sesWord(n)} on target`];
+    if (S.length) bits.push(`${T(S, S.length === 1 ? `step ${num(W.indexOf(S[0]) + 1)}` : `${sesWord(S.length)}`)} ${low} (${span(S.map((b) => b.avg))})`);
+    if (O.length) bits.push(`${T(O, O.length === 1 ? `step ${num(W.indexOf(O[0]) + 1)}` : `${sesWord(O.length)}`)} ${high} (${span(O.map((b) => b.avg))})`);
+    verdict = sumList(bits);
+  }
+  F.push([12.5, 0, `${head}: ${verdict}.`]);
+  // the recoveries: did they bring it down to the plan's rest
+  if (R.length >= 2) {
+    const hiR = R[0].hi, never = R.filter((r) => r.reach_s == null), slow = R.filter((r) => r.reach_s != null && r.reach_s > r.secs / 2);
+    const above = R.filter((r) => r.over >= 0.4);
+    if (by === "hr" && never.length >= R.length / 2) F.push([12.6, 1, `${T(never, never.length === R.length ? "The recoveries never brought it" : `${sumCap(sesWord(never.length))} of the recoveries never brought it`)} under the ${num(hiR)} ceiling: it stayed at ${span(never.map((r) => r.low))} at best, so the next steps started above the plan's rest.`]);
+    else if (by === "hr" && above.length >= R.length / 2) F.push([12.6, 1, `${T(above, "The recoveries")} brought heart rate under ${num(hiR)} only ${slow.length >= above.length / 2 ? "late" : "for a while"}: it averaged ${span(above.map((r) => r.avg))}, above the plan's rest.`]);
+    else if (by !== "hr" && above.length >= R.length / 2) F.push([12.6, 1, `${T(above, "The recoveries")} were harder than planned: ${span(above.map((r) => r.avg))} against ${range(R[0].lo, hiR)}.`]);
+    else if (R.every((r) => r.in + r.under >= 0.8)) F.push([12.6, 3, `${T(R, "The recoveries")} stayed as easy as planned.`]);
+  }
 }

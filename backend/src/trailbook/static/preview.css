@@ -1321,8 +1321,12 @@ tr.th-row > td { padding: 4px 8px 16px; }
 /* in columns by topic, each under a small title; one under another on a narrow screen */
 .chart-summary.cols { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 6px 28px; }
 .chart-summary-col { display: block; }
+.act-brief .chart-summary { margin: 0; font-size: 13px; } /* the text under the route: a card of its own */
+.act-brief .chart-summary.cols.mid-wide { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr); } /* The session runs longest */
+.act-brief .sum-link { color: inherit; text-decoration: underline dotted; text-underline-offset: 2px; } /* the night before ↗ */
+.act-brief .sum-link:hover { color: var(--accent); }
 .chart-summary-head { display: block; margin-bottom: 2px; font-size: 11px; font-weight: 500; letter-spacing: .02em; color: var(--muted); }
-@media (max-width: 900px) { .chart-summary.cols { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 900px) { .chart-summary.cols, .act-brief .chart-summary.cols.mid-wide { grid-template-columns: minmax(0, 1fr); } }
 /* The side column has one fixed width so every chart is exactly as wide as the others */
 .chart-row { display: grid; grid-template-columns: minmax(0, 1fr) var(--side-w, 112px); gap: 4px; align-items: center; }
 /* The card is the chart's frame; inside it only the plot area is framed on all sides */
@@ -3055,3 +3059,34 @@ i.wb-age-now { background: var(--c); } i.wb-age-goal { background: #e8833a; } i.
 .he-syn button:hover { color: var(--accent); }
 .pick-item .pick-hint { margin-left: 6px; font-size: 11px; color: var(--muted); }
 .pick-item:disabled { opacity: .55; cursor: default; }
+
+/* Gear › notes and service of a device or an equipment (gearnotes.js) */
+button.gn-icon.on { color: var(--accent); }
+.gn-dialog { width: min(760px, calc(100vw - 32px)); padding: 0; overflow: hidden; border-radius: 14px; }
+.gn-dialog > * { margin-left: 20px; margin-right: 20px; }
+.gn-dialog .wo-head { margin: 0; padding: 16px 20px; gap: 10px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
+.gn-dialog .wo-head h3 { margin: 0; font-size: 15px; }
+.gn-head-icon { display: inline-flex; color: var(--accent); }
+.gn-head-icon svg { width: 18px; height: 18px; }
+.gn-dialog .wo-head .hint { margin-left: auto; }
+.gn-list { max-height: 50vh; overflow: auto; margin-top: 8px; margin-bottom: 8px; }
+.gn-list .hint { padding: 18px 0; text-align: center; }
+.gn-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.gn-table th, .gn-table td { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.gn-table th { position: sticky; top: 0; background: var(--surface); font-weight: 600; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.gn-table tbody tr:last-child td { border-bottom: 0; }
+.gn-table tbody tr:hover td { background: var(--surface-2); }
+.gn-table td.num { white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.gn-table th:nth-child(2), .gn-table th:nth-child(3) { text-align: right; }
+.gn-table td:first-child { white-space: nowrap; font-weight: 600; }
+.gn-table td.actions { width: 1%; padding-left: 0; }
+.gn-text { white-space: pre-wrap; word-break: break-word; }
+.gn-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+.gn-add input[type=text] { flex: 1 1 200px; min-width: 0; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); font: inherit; }
+.gn-add input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.gn-add .badge { height: 30px; box-sizing: border-box; }
+.gn-date { display: inline-flex; align-items: center; gap: 6px; padding-top: 0; padding-bottom: 0; line-height: 1; }
+.gn-date > span { line-height: 1; }
+.gn-date input { border: 0; padding: 0; margin: 0; height: 100%; background: transparent; color: inherit; font: inherit; line-height: 1; }
+.gn-error { color: var(--danger, #c0392b); margin-top: 8px; }
+.gn-dialog .wo-foot { margin-top: 14px; margin-bottom: 16px; }

@@ -1434,6 +1434,7 @@ async function renderActivity(id, col = null) {
         ${badgeHtml("route-km", "Markers", kmOn ? `Every ${routeKmStep(a)} km` : "None", { panel: `<div class="opt-panel">${pickList("route-km", [["off", "None"], ...routeKmSteps(a).map((k) => [String(k), `Every ${k} km`])], kmOn ? String(routeKmStep(a)) : "off")}</div>`, right: true })}</div></div>
       <div class="route-wrap"><div id="route-map" class="map"></div>
         <div class="route-overlays">${a.indoor ? `<div class="route-weather" data-room hidden></div>` : ""}${a.activity_type?.startsWith("virtual_") ? `<div class="route-virtual" data-tip="Virtual: ridden or run on a trainer or treadmill in an app; the route is the app's.">Virtual</div>` : ""}<div class="route-weather" data-weather hidden></div><div class="route-legend" id="route-legend" hidden></div></div></div></div>` : ""}
+    ${col ? "" : `<div class="card act-brief" data-brief hidden></div>`}
     ${chartsBox}
     ${PAIR ? "" : (a.segments || []).map((s, k) => segmentCardHtml(a, s, k)).join("") /* a pair has no segment pages */}
     ${lapsCard}
@@ -1715,6 +1716,46 @@ async function renderActivity(id, col = null) {
     applySurface(); // the map data may be here already
   };
   if (!col) mountCharts();
+  // The text under the route (summaries.js › sessionSummary): the stretches it names, pointed
+  // at, light up on the charts and the map.
+  const brief = root.querySelector("[data-brief]");
+  if (brief) {
+    api(`activities/${id}/session`).then((x) => {
+      // the columns: Before (the day, the night, the morning), The session and After
+      const cols = [["Before", typeof beforeSummary === "function" ? beforeSummary(x, a) : ""],
+        ["The session", typeof sessionSummary === "function" ? sessionSummary(x, a) : ""],
+        ["After", typeof afterSummary === "function" ? afterSummary(x, a) : ""]].filter(([, t]) => t);
+      if (!cols.length || !brief.isConnected) return;
+      const html = (text) => esc(text).replace(/\uE000([drstl]):([^\uE001]*)\uE001([^\uE002]*)\uE002/g, (m, k, at, words) =>
+        (k === "t" ? `<span class="sum-at" data-t="${at}">${words}</span>` : k === "l" ? `<a class="sum-link" href="${at}">${words}</a>` : words));
+      brief.innerHTML = `<div class="chart-summary cols${cols.length === 3 ? " mid-wide" : ""}" style="--n:${cols.length}">${cols.map(([title, t]) => `<span class="chart-summary-col"><span class="chart-summary-head">${title}</span>${html(t)}</span>`).join("")}</div>`;
+      brief.hidden = false;
+      const spans = (at) => {
+        const t = chartX?.time;
+        if (!t) return null;
+        return at.split(",").map((p) => {
+          const [s0, s1] = p.split("~").map(Number);
+          const i0 = Math.max(0, t.findIndex((v) => v >= s0));
+          let i1 = t.length - 1;
+          while (i1 > i0 && t[i1] > s1) i1--;
+          return [i0, i1];
+        });
+      };
+      brief.addEventListener("mouseover", (e) => {
+        const at = e.target.closest(".sum-at[data-t]");
+        if (!at) return;
+        const r = spans(at.dataset.t);
+        charts?.highlight(r);
+        route?.highlight?.(r);
+      });
+      brief.addEventListener("mouseout", (e) => {
+        const at = e.target.closest(".sum-at[data-t]");
+        if (!at || at.contains(e.relatedTarget)) return;
+        charts?.highlight(null);
+        route?.highlight?.(null);
+      });
+    }).catch(() => {});
+  }
   if (track) {
     route.charts = charts;
     const draw = () => drawActivityRoute(route);
@@ -4017,6 +4058,10 @@ async function settingsGeneral(el, tab = "general") {
       <h3>Storage</h3>
       <div class="hint">Size of files stored and records in the database.</div>
       <div data-storage-body>${loaderHtml()}</div>
+    </div>
+    <div class="card gen-card">
+      <h3>Version</h3>
+      <div>Trailbook ${esc((APP || await api("info")).version)}</div>
     </div>`;
 
   const reload = () => {

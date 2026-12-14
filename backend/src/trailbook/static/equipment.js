@@ -89,7 +89,7 @@ async function renderEquipment(sw, params = {}) {
   const head = view.querySelector(".page-head");
   bindBadges(head);
   bindGearTabs(head);
-  bindFilterBadges(head, "#/gear/equipment", params);
+  bindFilterBadges(head, "#/gear/equipment", params, { allTime: "all" });
   const [data, found] = await Promise.all([api("equipment?" + new URLSearchParams({ person: CURRENT, ...(window ? { from: window[0], to: window[1] } : {}) })), api("equipment/sensors?" + new URLSearchParams({ person: CURRENT }))]);
   const loader = view.querySelector(".page-loader");
   if (!loader || !head.isConnected) return; // another page meanwhile
@@ -127,6 +127,7 @@ async function renderEquipment(sw, params = {}) {
   const linked = view.querySelector(".gear-span");
   if (linked) gearLink(linked);
   gearLink(table.tBodies[0]);
+  gnBind(table);
   redraw = () => {
     if (!table.isConnected) return;
     const retired = new Set(items.filter((d) => d.retired).map((d) => d.key));
@@ -162,6 +163,7 @@ function eqTable(items) {
     { key: "types", label: "Activity types", render: (d) => `<span class="gear-types">${d.types.map((t) => `<span data-tip="${esc(`${typeLabel(t.type)}: ${gearCount(t.activities)}`)}">${typeIcon(t.type)}</span>`).join("")}</span>` },
     { key: "first", label: "First used", icon: "date", render: (d) => day(d.first) },
     { key: "last", label: "Last used", icon: "date", render: (d) => day(d.last) },
+    { key: "notes", label: "", cls: "actions", render: (d) => gnBadge("equipment", d, d.key, d.label) },
   ];
   return tableHtml(columns, items, {}, items.length);
 }

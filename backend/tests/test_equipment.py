@@ -494,3 +494,32 @@ def test_garmin_numbers_win_over_a_sensor_with_the_same_gear(tmp_path, ha):
     assert bike["sources"] == ["ha", "garmin"] and shoes["sources"] == ["ha"]
     # the gear a sensor already brings is not offered again
     assert [o["entity"] for o in equipment.garmin_options(c, "ann", {"a"})] == ["gear:z"]
+
+
+def test_notes_and_service_of_an_equipment(tmp_path, ha):
+    c = _conn(tmp_path)
+    c.commit()
+    c.close()
+    client = TestClient(create_app(tmp_path / "t.db"), client=("172.30.32.2", 50000))
+    url = "/api/gear-notes?person=ann"
+    body = {"kind": "equipment", "key": "sensor.shoes", "day": "2000-01-01", "note": " New laces "}
+    assert client.post(url, json=body).status_code == 200
+    assert client.post(url, json={**body, "day": "2999-01-01", "note": "Later"}).status_code == 200
+    assert client.post(url, json={**body, "day": "soon"}).status_code == 400
+    assert client.post(url, json={**body, "note": "  "}).status_code == 400
+    assert client.post(url, json={**body, "kind": "other"}).status_code == 400
+    data = client.get(f"{url}&kind=equipment&key=sensor.shoes").json()
+    first, last = data["items"]
+    assert data["unit"] == "km" and first["note"] == "New laces"
+    # before every activity: all the use is "since"; after all of it: none
+    assert first["at"] + first["since"] == pytest.approx(data["now"], abs=0.11)
+    assert first["since"] > 0 and last["since"] == 0 and last["at"] == data["now"]
+    shoes = [
+        i
+        for i in client.get("/api/equipment?person=ann").json()["items"]
+        if i["key"] == "sensor.shoes"
+    ]
+    assert shoes[0]["notes"] == 2
+    assert client.delete(f"/api/gear-notes/{first['id']}?person=ann").status_code == 200
+    assert client.delete(f"/api/gear-notes/{first['id']}?person=ann").status_code == 404
+    assert len(client.get(f"{url}&kind=equipment&key=sensor.shoes").json()["items"]) == 1

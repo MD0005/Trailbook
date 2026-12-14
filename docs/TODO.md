@@ -71,7 +71,8 @@ Each one: the rules and sources in `MANUAL.md` › Chart summaries, shown before
 
 - [ ] **Activity assessment**: one text on the activity page from all its data (load, zones,
       drift, heart rate recovery, weather, the usual of similar sessions) together with the
-      sleep before it and the sleep after it (and the HRV of both mornings).
+      sleep before it and the sleep after it (and the HRV of both mornings). Before, The session and
+      After are done (the text under the route).
 - [ ] **VO2 max, FTP and lactate threshold in one**: a single text over the three markers (and
       critical speed / power), whether they move together and with fitness, what leads.
 - [ ] **HRV with resting heart rate** (Wellbeing): days under the usual range, against the load

@@ -1124,6 +1124,19 @@ MIGRATIONS: list[str] = [
     ALTER TABLE activities ADD COLUMN hrr_bouts INTEGER;
     ALTER TABLE activities ADD COLUMN hrr_bout_s REAL;
     """,
+    # v70 — Gear: a person's notes and service events of a device (Electronics) or of an
+    # equipment (gearnotes.py); `gear` is `device:<key>` or `equipment:<entity>`
+    """
+    CREATE TABLE gear_notes (
+        id         INTEGER PRIMARY KEY,
+        person_id  TEXT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+        gear       TEXT NOT NULL,
+        day        TEXT NOT NULL,
+        note       TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX gear_notes_gear ON gear_notes(person_id, gear, day);
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

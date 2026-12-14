@@ -610,3 +610,37 @@ def test_walk_steps_and_climbing():
     efforts = {(e[0], e[1]): e[2] for e in analysis.analyse(a, ch, analysis.Thresholds()).efforts}
     assert efforts[("steps", 0)] == pytest.approx(2200, abs=10)  # 20 min x 110, the pause left out
     assert efforts[("climb", 0)] > 50 and efforts[("grade", 1000)] == pytest.approx(4, abs=0.5)
+
+
+def test_session_facts(tdb):
+    """The facts under the route: why the type, the usual, the halves (session.py)."""
+    from starlette.testclient import TestClient
+
+    from trailbook import api, session, workout
+
+    path, c = tdb
+    analysis.backfill(c)
+    workout.backfill(c)
+    c.commit()
+    aid = c.execute("SELECT id FROM activities WHERE start_time_utc LIKE '2026-01-06%'").fetchone()[
+        0
+    ]
+    f = session.facts(c, aid)
+    assert f["fam"] == "run" and f["kind"] == f["detected"]
+    assert 0 <= f["why"]["z3"] <= 1 and f["why"]["time_s"] == 3600
+    assert f["halves"]["second"][0] == f["halves"]["mid"]  # stretches in seconds of the clock
+    assert f["conditions"]["indoor"] is False and "temp" not in f["conditions"]  # no weather
+    b = f["before"]  # going in: no Garmin data here, so the hour, the earlier sessions, the load
+    assert b["day"] == "2026-01-06" and b["clock"] == 9 * 3600  # 08:00 UTC + 1 h
+    assert b["earlier"] == [] and b["form"]["yesterday"] > 0 and b["form"]["streak"] == 1
+    assert "night" not in b and b["illness"] is None and b["flight_km"] is None
+    assert f["plan"] is None  # no workout from a plan on the watch
+    af = f["after"]  # what followed: no Garmin data, so the later sessions and the form
+    assert (
+        af["day"] == "2026-01-06" and af["te"] is None and af["usual"]["n"] == 1
+    )  # the run the day before
+    assert af["later"] == [] and af["m1"] is None  # the next run is weeks later
+    assert af["form"]["after"] is not None and af["pending"] is False
+    with TestClient(api.create_app(path)) as client:
+        assert client.get(f"/api/activities/{aid}/session").json()["kind"] == f["kind"]
+        assert client.get("/api/activities/99999/session").status_code == 404

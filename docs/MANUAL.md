@@ -548,6 +548,15 @@ takes longer.
 
 ## Gear › Equipment (Home Assistant app, or the Garmin Connect sign-in)
 
+- **Notes and service** (wrench badge in the table, Electronics and Equipment alike): one list
+  of entries per device or equipment, each a date (chosen when adding, today by default) and a
+  text; a service is just an entry. The window shows, oldest first, the date, the use up to
+  that day, the use since and the text. Use is time for a device (the time of the activities
+  it recorded) and kilometres for an equipment (the paired activities); use since = the use
+  of the activities after that day, use up to the day = the total now minus that. Equipment
+  total is the one in the table (Garmin or Home Assistant), so entries older than the data
+  show the part Trailbook cannot see as use up to the day.
+
 - **Time filter**: like Gear › Electronics. With a period, distance, activities, time, types and use are only those of the paired activities in it; the limit is not shown and equipment not used in the period is left out.
 - **Garmin gear**: with the sign-in (Settings › Data sources) Options › Add also lists the gear
   of your Garmin Connect account (shoes, bikes, other); add it by hand. If a Home Assistant
@@ -1055,6 +1064,95 @@ rules, not AI: the same days always give the same text).
   rule; a drift below 0 explained once). Under 5 sessions of each sport: "too few to read a
   trend". One session is never a finding: drift is noisy. Temperatures are the hourly weather
   of the place (Activity › Weather), not the watch's sensor, which the wrist warms.
+- **Before** (activity page, the first column of the card under Route; `session.before`):
+  what was true going into the session, against the person's own usual of the 28 days before.
+  - **The day so far:** the hour; stress from waking to the start against the usual at those
+    hours (a stressful day 8 points over it, calm 4 under), Body Battery at waking and in the
+    hour before the start (low under 30); "only N after waking" within 2 h of the night's end.
+  - **Earlier sessions** of the day, how long ago the last one ended; 50 load or more in them
+    counts as a sign.
+  - **The night before** (the night that ended this morning; ↗ opens it in Sleep): short 40 min
+    under the usual or under 6 h, also against the need the watch gave; long 40 min over;
+    restless with a score under 70.
+  - **The morning:** HRV against its normal range (Garmin's baseline), resting heart rate 4 bpm
+    or more over the usual; the watch's readiness (low under 40) and the recovery time left.
+  - **The days before:** a heavy yesterday (load 1,5 × fitness and 60 or more), days in a row,
+    form (tired from −15, rested from 15), an illness in the last 14 days, 500 km or more of
+    flights in the 2 days before.
+  - **Verdict:** the signs of tiredness counted, and whether the session bore them out: its
+    efficiency 3 % under or over similar sessions, or the durability limit (The session).
+- **After** (activity page, the third column; `session.after`): what followed the session,
+  against the person's sessions of the same sport and type in the 365 days before.
+  - **Records:** new all-time bests of the activity as the Best efforts tile shows them, with
+    what they beat and when; the heat (22 °C) or frost named.
+  - **The rest of the day:** later sessions, stress from the end to bed (hard from 40), Body
+    Battery going to bed (low under 20).
+  - **The night after** (↗ opens it in Sleep) as in Before; not in yet until it is fetched.
+  - **The next mornings:** HRV against its normal range and against this morning, resting heart
+    rate 4 bpm over the usual; the change of HRV to the next morning against its usual change
+    after the same type (3 lower = more than usual). After a dip, the second morning: recovered
+    within 48 h, or not (Stanley et al. 2013: after hard aerobic work HRV comes back within
+    24–48 h, later after harder work).
+  - **The watch's recovery time** against when the mornings came back, in one sentence with the
+    next session and whether a hard one (or 60 load) came before that time was over; form
+    falling to −15.
+  - **The cost:** more than usual when HRV fell under its range and further than after such
+    sessions, stayed low the second morning, or followed a short night; a hard session the same
+    day takes the blame.
+
+- **The session** (activity page, a card under Route; facts from `/api/activities/<id>/session`,
+  `session.py`; the middle of three planned columns: Before · The session · After). Everything
+  against the person's own: heart rate as a share of the sport's threshold HR, "usual" = the
+  median of their earlier sessions of the same sport and type in the last 365 days.
+  - **Type, and how near the next one was**, from the rules of the type detection: Easy with
+    the share at tempo heart rate (90 % of threshold) and the longest block against Tempo's 40 %
+    with 12 min (far: under 20 % and 6 min; close: 30 % or a 9-min block, saying what was
+    missing), a few minutes short of a Long (from 80 % of its time); Long as × the usual time,
+    "a hard long one" with 30 % at tempo; Tempo against a race (60 % at 95 %); Intervals: bouts,
+    their length and the work; Hills: m per km; team and racket sports: the share of the time
+    hard (85 % of threshold or more, a match from 45 %) and the average (casual under 70 %),
+    near the next type within 10 points of the share or 4 of the average; a type set by hand
+    against the detected one.
+  - **Effort** (`session.after`): this app's load against the usual of the type (light under
+    60 % or the lightest 10 %, heavy from 1,4 × or the heaviest 10 %), Garmin's training load (its own scale) against
+    what the same type usually gets from it; 1,6 × or more after a hard session earlier that day
+    is put down to it. Body Battery falling 15 or more and 1,5 × the usual.
+  - **Effect:** Garmin's aerobic training effect and its label against what the type should
+    bring (Easy and Commute: base or recovery; Tempo: tempo or threshold; Intervals: VO2 max,
+    anaerobic, threshold or speed; Race and Long as well) and against the usual (0,4 apart);
+    anaerobic effect from 2; VO2 max changing by 0,5 or more.
+  - **A workout from a plan** (`session.plan`; laps with a target from the watch's workout,
+    warm-up and cool-down left out): work steps = the band with the highest target, the rest
+    recoveries. Per step the share of the time in, over and under the range (heart rate from
+    the second minute of a step, as it lags; power and speed as 10-s means); a step is on
+    target from 60 % in it. Then the recoveries: whether heart rate came under their ceiling,
+    and how late, or for power and speed whether they were harder than planned.
+  - **Load** against the usual of the type: the heaviest or lightest 10 %, else × or % of it.
+  - **Conditions** (the activity's weather): unfavourable — hot from 22 °C (very from 27),
+    freezing under 0 (very under −8), wind from 20 km/h (strong from 30), rain from 0,5 mm/h —
+    with what it costs; ideal — runs 7–15 °C, rides 10–20 °C (Ely et al. 2007) and calm under
+    12 km/h: "the numbers show your form"; else neutral, low priority. Over 1 500 m: less oxygen.
+    Into the wind against with it (stretches of 2 min or more heading within 60° of the wind,
+    wind from 15 km/h): only where it cost 4 % or more, not in intervals.
+  - **Efficiency** (pace per heartbeat for runs, power per heartbeat for rides with power, else
+    speed) against similar sessions (same type, ±25 % time, 3 or more; not for commutes, walks
+    and team sports): 3 % or more apart, with the cause — they were 6 °C or more cooler, this
+    one hillier (1,5 × their m/km + 5), the weather — or "not the weather or the hills".
+  - **The charts** (each stretch named lights up on the charts and the map): the durability
+    limit (sessions of an hour or more: the second from which the 10-min mean efficiency stays
+    5 % under that of the 20 min after the warm-up, for 80 % of the rest), against the person's
+    last 5 Easy and Long sessions of an hour or more; a fast start (heart rate at the threshold
+    in the first 10 min of an Easy or Long); the halves (5 % less efficiency, or heart rate up
+    3 bpm at the same pace; a negative split; a race's positive split); climbs, only where they
+    made most of the time at tempo heart rate and 5 min or more of it; running cadence down 4 or more a minute in the last 20 min; power
+    varying (normalized ÷ average) 8 % or more with 5 surges over 120 % of FTP, or very even;
+    stops (3 or more, or 5 min) and how much lower heart rate restarted; a Tempo or race block:
+    even or not (30-s means within 8 % for power, 5 % for speed), heart rate creeping 5 bpm or
+    more, a first 5 min 5 % harder; intervals: short recoveries (under half the bout), heart
+    rate falling under 80 % of the usual in the minute after the bouts, the last bouts 4 %
+    weaker than the first, a bout standing out by 6 %, heart rate reaching the threshold only
+    from bout 3 in bouts of 3 min or less.
+
 - **On the chart.** Each date and stretch the text names is underlined with dots: pointing at
   a date shows that day on the charts (the line and its values), pointing at a stretch (a rise
   or drop of the line, a break, a week, the last 7 days) shades its days, pointing at a group of

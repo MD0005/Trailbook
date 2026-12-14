@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.15
+
+### Added
+- Activity: a text in three columns under the route: Before (the day, the night before, the
+  morning's HRV and readiness, the days before), The session (why the type, load and training
+  effect against your usual, conditions, what the charts show) and After (records, the rest
+  of the day, the night after, the next two mornings, the watch's recovery time, the cost).
+  Pointing at a named stretch marks it on the charts and the map; ↗ opens the night in Sleep.
+- Activity: a workout run from a plan on the watch is checked step by step against its
+  targets, recoveries included.
+- Gear: notes and service entries for each device and equipment (wrench badge in the table),
+  with the use up to that day and since.
+
+### Changed
+- Gear: Electronics and Equipment open on the last 6 years, as Statistics.
+
 ## 0.2.14
 
 ### Added
