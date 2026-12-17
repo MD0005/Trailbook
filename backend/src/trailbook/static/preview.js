@@ -219,7 +219,7 @@ const metricIcon = (key, size = 20) => {
 };
 // FIT files that are not activities (Settings › Imported): FIT file type → metric icon.
 const FIT_TYPE_ICON = {
-  sleep: "sleep", hrv: "hrv", respiration: "respiration_rate", skin_temperature: "temperature",
+  sleep: "sleep", hrv: "hrv", metrics: "watch", skin_temperature: "temperature",
   health_snapshot: "heart_rate", blood_pressure: "heart_rate", weight: "weight",
   monitoring_a: "steps", monitoring_b: "steps", monitoring_daily: "steps",
   totals: "distance_total", activity_summary: "distance_total", workout: "interval_time",

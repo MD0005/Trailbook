@@ -184,10 +184,10 @@ def test_devices_and_persons_api(client):
 def test_files_sort_and_column_filters(client):
     cl, _ = client
     items = cl.get("/api/import/files?sort=recorded&dir=asc").json()["items"]
-    assert [i["fit_type"] for i in items] == ["sleep", "hrv", "monitoring_b"]
+    assert [i["fit_type"] for i in items] == ["sleep", "metrics", "monitoring_b"]
     items = cl.get("/api/import/files?sort=recorded&dir=desc").json()["items"]
-    assert [i["fit_type"] for i in items] == ["monitoring_b", "hrv", "sleep"]
-    assert cl.get("/api/import/files?content=hrv").json()["total"] == 1
+    assert [i["fit_type"] for i in items] == ["monitoring_b", "metrics", "sleep"]
+    assert cl.get("/api/import/files?content=metrics").json()["total"] == 1
     assert cl.get("/api/import/files?file=bob").json()["total"] == 1
     assert cl.get("/api/import/files?person=alice&status=skipped").json()["total"] == 2
     assert cl.get("/api/import/files?fit=sn222").json()["total"] == 1

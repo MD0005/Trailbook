@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.16
+
+### Added
+- Stress & recovery: a text under the HRV chart in three columns — what lowers your HRV (hard
+  days, late sessions, flights, short sleep), how it comes back, and what is happening lately
+  with the likely cause and what you can change. Analysis in the header hides it.
+- Sleep, HRV, heart rate, breathing and Pulse Ox from the watch's FIT files of a Garmin export
+  fill the days Garmin Connect has nothing of: the sleep pages, Stress & recovery, the activity
+  text and the MCP.
+- A Garmin Connect night without curves takes them from the watch's files; the night's times
+  say where it came from when pointed at.
+
 ## 0.2.15
 
 ### Added

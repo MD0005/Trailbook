@@ -48,8 +48,10 @@ async function renderWellbeing(tab, params) {
     : `<div class="opt-panel">${goalRow("steps", "Step goal", "Steps a day; dots and Goal met follow it", "a day")}
       ${goalRow("floors", "Floor goal", "Floors a day; empty: no goal", "a day")}
       ${goalRow("intensity", "Intensity goal", "Intensity minutes a week", "min")}</div>`;
+  // Analysis (Stress & recovery): the text under the HRV chart, as on Fitness
+  const analysis = TAB.analysis ?? true;
   const badges = tab === "movement" || tab === "body" ? badgeHtml("wb-x", "X-axis", xList.find(([k]) => k === x)[1], { panel: `<div class="opt-panel">${pickList("wb-x", xList, x)}</div>` })
-    + badgeHtml("wb-options", "Options", "", { panel: optionsPanel }) : "";
+    + badgeHtml("wb-options", "Options", "", { panel: optionsPanel }) : `<button class="badge ${analysis ? "on" : ""}" data-wanalysis>Analysis</button>`;
   const sw = switchHtml("wbtab", WB_TABS.map(([k, l, icon]) => [k, `${icon()}<span>${l}</span>`]), tab);
   view.innerHTML = `${pageHead("Wellbeing", timeBadge(params) + badges, sw)}<div class="charts" data-wb><div class="page-loader">${loaderHtml()}</div></div>`;
   const head = view.querySelector(".page-head");
@@ -59,6 +61,14 @@ async function renderWellbeing(tab, params) {
     location.hash = `#/wellbeing/${b.dataset.value}` + (Object.keys(chosen).length ? "?" + new URLSearchParams(chosen) : "");
   });
   const box = view.querySelector("[data-wb]");
+  box.classList.toggle("no-analysis", tab === "recovery" && !analysis);
+  const toggle = head.querySelector("[data-wanalysis]");
+  if (toggle) toggle.onclick = () => {
+    const on = !toggle.classList.contains("on");
+    TAB.analysis = on;
+    toggle.classList.toggle("on", on);
+    box.classList.toggle("no-analysis", !on);
+  };
   const { types, workouts, ...q } = filterQuery(params);
   if (tab === "recovery") {
     const data = await api("wellbeing/recovery?" + new URLSearchParams({ person: CURRENT, ...q }));

@@ -441,7 +441,8 @@ agree.
   the balanced range, amber outside, red when low); a column of weeks or months is judged by its
   average. The baseline is a pale band, Garmin's 7-day average a line. Pills, top down by value:
   Highest, 7-day avg, Avg, Lowest, then Out of balance (marks those nights) and Baseline (in the
-  colour of the band, which it shows alone).
+  colour of the band, which it shows alone). Under it the chart summary in three columns (MANUAL ›
+  Chart summaries › HRV); a dip or stretch named in it marks those days on every chart.
 - **Resting heart rate** (220 px): dots and a smoothed trend (the fit of the weight trend); pills
   Highest, Avg, Lowest, Trend (the line alone).
 - **Additional series** (HRV and resting heart rate, the badge of Body's weight chart): Training

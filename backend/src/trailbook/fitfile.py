@@ -35,11 +35,12 @@ FILE_TYPE_NAMES = {
     34: "segment",
     35: "segment_list",
     40: "exd_configuration",
-    44: "hrv",  # Garmin-specific types observed in exports
-    49: "sleep",
-    68: "skin_temperature",
-    73: "respiration",
-    79: "health_snapshot",
+    # Garmin-specific types observed in exports, named after what they hold (fitwellness.py)
+    44: "metrics",  # VO2 max (max_met_data) and undocumented training values
+    49: "sleep",  # sleep stages, sleep assessment, naps
+    68: "hrv",  # overnight HRV every 5 min and the HRV status
+    73: "skin_temperature",  # the night's skin temperature and its deviation
+    79: "health_snapshot",  # sleep disruptions
 }
 
 # Further per-second record fields kept as streams when the file has them (watch dependent).

@@ -251,6 +251,8 @@ def first_day(ctx: Ctx, pid: str) -> date:
                 UNION ALL SELECT MIN(day) FROM garmin_sleep WHERE person_id = :p
                 UNION ALL SELECT MIN(day) FROM garmin_web_data
                     WHERE person_id = :p AND kind = 'sleep'
+                UNION ALL SELECT MIN(w.day) FROM fit_wellness w JOIN files f ON f.id = w.file_id
+                    WHERE f.person_id = :p AND w.kind IN ('sleep', 'hrv', 'hr', 'rhr')
                 UNION ALL SELECT MIN(substr(ts, 1, 10)) FROM garmin_weights WHERE person_id = :p
                 UNION ALL SELECT MIN(q.day) FROM daily_parts q JOIN files f ON f.id = q.file_id
                     WHERE f.person_id = :p
@@ -506,12 +508,9 @@ def file_group(fit_type: str | None) -> str | None:
     """The data group of a stored file by its FIT type; None: not known."""
     if fit_type in ("activity", "course", "workout"):
         return "activities"
-    if fit_type in ("sleep", "hrv", "skin_temperature"):
+    if fit_type in ("sleep", "hrv", "skin_temperature", "health_snapshot"):
         return "sleep"
-    if fit_type and (
-        fit_type.startswith("monitoring")
-        or fit_type in ("weight", "health_snapshot", "respiration")
-    ):
+    if fit_type and (fit_type.startswith("monitoring") or fit_type in ("weight", "metrics")):
         return "fitness"
     return None
 

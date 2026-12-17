@@ -207,6 +207,14 @@ def cmd_scan(conn, args) -> int:
 
             importer.backfill_watch(conn, root, uploads_dir, progress=watch_progress)
             importer.backfill_body(conn, root, uploads_dir)
+
+            def wellness_progress(i, total):
+                jobs.write_progress(
+                    conn, state="running", phase="wellness", started_at=started, done=i,
+                    total=total,
+                )  # fmt: skip
+
+            importer.backfill_wellness(conn, root, uploads_dir, progress=wellness_progress)
             importer.backfill_metrics(conn, root, uploads_dir, progress=watch_progress)
             importer.backfill_calibration(conn)
             importer.fix_utc_offsets(conn)

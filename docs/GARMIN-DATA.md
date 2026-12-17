@@ -210,9 +210,27 @@ a downsampled series — a set number of points — and fewer channels.)*
 
 ## 2. Lifestyle (wellness)
 
-In FIT these come from wellness files (monitoring, sleep, HRV status, metrics), which
-Trailbook skips today; they are available in a Garmin bulk export or from the watch, not
-through the activity download.
+In FIT these come from wellness files (monitoring, sleep, HRV status, metrics), available in
+a Garmin bulk export or from the watch, not through the activity download. Trailbook stores
+what is listed below (`fit_wellness`, `fitwellness.py`), apart from Garmin Connect's data:
+
+| FIT type | What it holds (messages) | Stored |
+|---|---|---|
+| 49 sleep | `event` 74 start / stop of the sleep, `sleep_level` at the end of each stretch (awake, light, deep, REM; the first stretch starts at the start event), `sleep_assessment` (all the scores as numbers, awakenings, stress), `nap_event`; no local offset (undocumented 273 and 521, which pair a UTC time in field 253 with the local one, are not in every file): the day's other files give it | sleep, nap |
+| 68 hrv | `hrv_value` every 5 min overnight, `hrv_status_summary` (last night's average and 5-min high, weekly average, baseline, status) | hrv |
+| 73 skin_temperature | `skin_temp_overnight` (nightly value, deviation, 7-day deviation); undocumented 397: a value each minute, not stored | skin |
+| 79 health_snapshot | `sleep_disruption_overnight_severity`, `sleep_disruption_severity_period` | disruption |
+| 44 metrics | `max_met_data` (VO2 max per sport, calibrated or not) in about one file of 40; many undocumented messages (training status, load) not stored | vo2max |
+| 32 monitoring_b | `monitoring` heart rate each minute (`timestamp_16`), `respiration_rate`, `spo2_data`, `monitoring_hr_data` (resting heart rate); steps, floors and stress go to `daily_parts`; the undocumented fields 2–4 of `stress_level` (likely Body Battery in 3) are not stored | hr, resp, spo2, rhr |
+| 41, 57, 58, segment_list | sport profiles, device settings and zones, sensors | — |
+
+Checked against Garmin Connect for the days in both (July 2026): the same sleep start and
+end to the second, the same stage totals to the second, the same HRV night average and status,
+resting heart rate (`current_day_resting_heart_rate`) within 1 bpm. The score parts as
+Garmin's words: Excellent from 90, Good from 80, Fair from 60 match, except restlessness,
+which Garmin Connect rates a band higher (81 and 85 Excellent, 77 Good). `recovery` is the
+part Garmin Connect calls stress. The night's averages from the minute readings: heart rate
+and breathing within 1, Pulse Ox 1–2 % below Garmin's.
 
 ### 2.1 Daily activity
 

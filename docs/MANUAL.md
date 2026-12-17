@@ -723,10 +723,24 @@ the days that have them; stress as the average of the days' averages.
 
 ## Sleep
 
-Everything comes from Garmin Connect; nothing is computed from the watch's files. A night belongs
-to the day you wake up, and times are the watch's local time. The Garmin key's night is used;
-for a day it has none, the night of the optional Garmin Connect sign-in is shown (such a night may
-lack the heart rate, HRV and Body Battery curves, which come from the key).
+Everything comes from Garmin Connect. A night belongs to the day you wake up, and times are the
+watch's local time. The Garmin key's night is used; for a day it has none, the night of the
+optional Garmin Connect sign-in is shown (such a night may lack the heart rate, HRV and Body
+Battery curves, which come from the key).
+
+- **Nights from the watch's files**: a day Garmin Connect has nothing of (before its data starts)
+  is read from the sleep, HRV and monitoring files of a Garmin export; a day is never taken from
+  both. A night of Garmin Connect without curves (Garmin keeps them only for months) keeps its
+  numbers and takes the missing curves from the watch: heart rate, breathing and Pulse Ox during
+  its sleep, the stages and HRV only when the watch has the same night (start and end within
+  15 minutes). The heart rate by hour takes the watch's curve the same way. The night page says
+  where a night came from when you point at its times. A night of the files has no sleep need
+  and no Body Battery. The watch rates the score's parts as numbers; they become Garmin's words at
+  Excellent from 90, Good from 80, Fair from 60 (restlessness from 80, 70 and 60, as Garmin
+  Connect rates the same nights), and the stage shares are the stage's time against the time
+  asleep. The night's heart rate, breathing and Pulse Ox are the average, lowest and highest
+  of the watch's minute readings during the sleep (Pulse Ox comes out 1–2 % below Garmin's).
+  The resting heart rate is the watch's value of that day.
 
 - **Sleep score** (0–100) and the ratings of its parts are Garmin's. Garmin gives the parts only as
   words, so a line has four heights: Poor 1, Fair 2, Good 3, Excellent 4. Poor ends right after
@@ -771,7 +785,9 @@ lack the heart rate, HRV and Body Battery curves, which come from the key).
 ## Wellbeing › Stress & recovery
 
 Everything comes from Garmin Connect. A night belongs to the day you wake up; days are the watch's
-local days.
+local days. A day Garmin Connect has nothing of takes HRV with its baseline, the resting heart
+rate and the heart rate by hour from the watch's files (see Sleep); Body Battery and stress
+stay empty there.
 
 - **Averaging**: a column is a day up to 60 days, a week (Monday to Sunday) up to 52 of them, then
   a month. Every value is the average of the days in it that have it; HRV, the baseline, resting
@@ -976,7 +992,7 @@ A changed threshold recomputes all of the person's activities. The ⚠ on the Fi
 resting HR default or HR max from the recordings (not accepted with *Use estimate*), or a
 year using watch values more than 365 days away.
 
-### Chart summaries (Fitness and fatigue, Form, Monotony and strain, Durability)
+### Chart summaries (Fitness and fatigue, Form, Monotony and strain, Durability, HRV)
 
 A few sentences under each of these charts about the days in view (Time filter and zoom),
 written in the browser from the chart's own data and the period's activities (`summaries.js`;
@@ -1161,6 +1177,39 @@ rules, not AI: the same days always give the same text).
   **Analysis** in the header hides the texts.
 - **Wording.** Several phrasings for the sentences that come nearly every time, chosen by the
   period, so a different period reads differently and the same one the same.
+- **HRV** (Wellbeing › Stress & recovery, under the HRV chart; from 14 nights with HRV in the
+  period). Not a reading of the chart but what lowers this person's HRV, how it comes back and
+  what is happening now, with the likely cause and what can be changed. A night is low when its
+  HRV is under Garmin's balanced range. The patterns are learnt from up to two years of nights
+  up to the period's end (from 60 nights; before that the text says it needs about two months)
+  and each is told only when it holds: both groups 10 nights or more and the first low at
+  least 10 points more often (flights: 6 nights, 20 points). A hard day has a training load of
+  50 or more, a rest day under 20. **What lowers it**: the night after a hard day against after
+  a rest day (and whether one rest day brings it back); hard sessions ending after a clock hour
+  (18, 19, 20 or 21: the one that splits them most) against earlier ones; the night before or
+  after a flight of 500 km or more; a night an hour or more shorter than the median of the 30
+  before, or else half an hour longer. When training does not show, the text says a low night
+  points elsewhere. **How it comes back**: how often a low night after training is gone by the
+  next one (from 8 such nights, told when 60 % or more); a low night with no training before
+  it lasting 0,5 nights longer on average; dips with resting heart rate up 3 bpm or more over
+  the median of the 30 days before lasting a night longer than the others (both signs together
+  are the clearer warning, HRV alone a weaker one: Buchheit 2014, Front Physiol 5:73); the
+  waking weekday after a hard day with the most and the fewest low nights (12 nights each, 25
+  points apart; midweek against the weekend reads as something outside training adding up).
+  **Lately** (the period ends within 7 days of today): the last 30 nights against the highest
+  month of the 7 before (or the lowest, when it rose) when 2 ms and 6 % apart; the cause from
+  what changed against that month: training load 20 % up or 15 % down, the median sleep 20
+  minutes shorter, 2 000 km of flights, an illness logged; with none of these, the same months
+  a year before low 1,25 × as often as the rest makes the season the likely cause, else
+  something outside the data. While it falls, the advice is the person's own strongest lever:
+  ending hard sessions before the hour that matters (when two or more in the last month ended
+  later), or easy days. **In this period** (or under Lately): the longest and the latest dip
+  (two low nights or more, at most one night between), each read with the patterns that hold:
+  an illness, vaccination or procedure, a late session, a hard day, a flight, a short night,
+  resting heart rate rising with it; a dip of 4 nights or more is longer than training explains
+  when this person's low nights after training are usually gone the next night. Over more than
+  366 days: the months among the two lowest of every year. **Analysis** in the header hides
+  the text.
 
 ## Durability (activity page tiles, Fitness › Durability)
 

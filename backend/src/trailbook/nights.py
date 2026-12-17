@@ -1,6 +1,7 @@
 """Wellbeing › Sleep: the nights of one person as Garmin Connect gave them (garmin_sleep, see
-garminsleep; where that has none, the summary of the optional sign-in). A night belongs to the
-day of waking up. Clock times are the watch's local time, as seconds from the midnight that
+garminsleep; where that has none, the summary of the optional sign-in). A day Garmin Connect
+has nothing of is read from the watch's own files (fitrecords). A night belongs to the day of
+waking up. Clock times are the watch's local time, as seconds from the midnight that
 starts that day (negative: the evening before)."""
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ import sqlite3
 from bisect import bisect_right
 from datetime import UTC, date, datetime, timedelta
 
-from . import garminsleep, garminweb
+from . import fitrecords, garminsleep, garminweb
 
 AROUND = 30  # nights before and after one night, for comparison on its page
 
@@ -89,27 +90,48 @@ def night(day: str, item: dict) -> dict | None:
     return out
 
 
-def records(conn: sqlite3.Connection, person_id: str, kind: str, start: str, end: str):
+def _connect_days(conn: sqlite3.Connection, person_id: str, start: str, end: str) -> set:
+    """The days start … end Garmin Connect has anything of (the API key or the sign-in's
+    nights): the watch's files fill only the others."""
+    return {
+        day
+        for (day,) in conn.execute(
+            """SELECT day FROM garmin_sleep WHERE person_id = ? AND day BETWEEN ? AND ?
+               UNION SELECT day FROM garmin_web_data
+               WHERE person_id = ? AND kind = 'sleep' AND day BETWEEN ? AND ?""",
+            (person_id, start, end, person_id, start, end),
+        )
+    }
+
+
+def records(
+    conn: sqlite3.Connection, person_id: str, kind: str, start: str, end: str, curves: bool = True
+):
     """(day, Garmin's answer) of one kind (garminsleep.KINDS), days start … end, oldest first.
-    A day whose sleep the API key has no night for is taken from the Garmin Connect sign-in."""
+    A day whose sleep the API key has no night for is taken from the Garmin Connect sign-in,
+    a day Garmin Connect has nothing of from the watch's files (fitrecords; `curves` False:
+    without their heart rate and HRV readings)."""
     rows = conn.execute(
         """SELECT day, data FROM garmin_sleep
            WHERE person_id = ? AND kind = ? AND day BETWEEN ? AND ? ORDER BY day""",
         (person_id, kind, start, end),
     )
-    if kind != "sleep":
-        for day, blob in rows:
-            yield day, garminsleep.decode(blob)
-        return
     found = {day: garminsleep.decode(blob) for day, blob in rows}
-    web = conn.execute(
-        """SELECT day FROM garmin_web_data
-           WHERE person_id = ? AND kind = 'sleep' AND day BETWEEN ? AND ?""",
-        (person_id, start, end),
-    ).fetchall()
-    for (day,) in web:
-        if day not in found or night(day, found[day]) is None:
-            if item := _web_summary(conn, person_id, day):
+    if kind == "sleep":
+        web = conn.execute(
+            """SELECT day FROM garmin_web_data
+               WHERE person_id = ? AND kind = 'sleep' AND day BETWEEN ? AND ?""",
+            (person_id, start, end),
+        ).fetchall()
+        for (day,) in web:
+            if day not in found or night(day, found[day]) is None:
+                if item := _web_summary(conn, person_id, day):
+                    found[day] = item
+    if kind in fitrecords.KINDS:
+        covered = _connect_days(conn, person_id, start, end)
+        found_in_files = fitrecords.records(conn, person_id, kind, start, end, curves)
+        for day, item in found_in_files.items():
+            if day not in covered:
                 found[day] = item
     yield from sorted(found.items())
 
@@ -131,43 +153,56 @@ def _rows(conn: sqlite3.Connection, person_id: str, start: str, end: str):
 
 def nights(conn: sqlite3.Connection, person_id: str, start: str, end: str) -> list[dict]:
     """The nights of the days start … end, oldest first, each with `skin`: how far the skin
-    temperature was from the person's own usual, °C (the optional sign-in only; else None)."""
+    temperature was from the person's own usual, °C (the optional sign-in or the watch's
+    files; else None)."""
     skin = {
         day: answer.get("avgSkinTempDeviationC")
         for day, answer in garminweb.records(conn, person_id, "sleep", start, end)
     }
     out = []
-    for n, _ in _rows(conn, person_id, start, end):
-        v = skin.get(n["day"])
+    for n, item in _rows(conn, person_id, start, end):
+        v = skin.get(n["day"], item.get("avgSkinTempDeviationC"))
         n["skin"] = v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
         out.append(n)
     return out
 
 
 def _next_night(conn, person_id: str, op: str, day: str, order: str) -> str | None:
-    """The first day `op` (< or >) `day`, in `order`, that has a night from either source."""
-    days = conn.execute(
-        f"""SELECT day FROM garmin_sleep WHERE person_id = ? AND kind = 'sleep' AND day {op} ?
-            UNION SELECT day FROM garmin_web_data
-            WHERE person_id = ? AND kind = 'sleep' AND day {op} ?
-            ORDER BY day {order}""",  # noqa: S608 (fixed words)
-        (person_id, day, person_id, day),
-    )
-    return next((d for (d,) in days if night(d, _record(conn, person_id, d, "sleep"))), None)
+    """The first day `op` (< or >) `day`, in `order`, that has a night from any source."""
+    days = {
+        d
+        for (d,) in conn.execute(
+            f"""SELECT day FROM garmin_sleep WHERE person_id = ? AND kind = 'sleep' AND day {op} ?
+                UNION SELECT day FROM garmin_web_data
+                WHERE person_id = ? AND kind = 'sleep' AND day {op} ?""",  # noqa: S608
+            (person_id, day, person_id, day),
+        )
+    } | fitrecords.days(conn, person_id, "sleep", op, day)
+    ordered = sorted(days, reverse=order == "DESC")
+    return next((d for d in ordered if night(d, _record(conn, person_id, d, "sleep"))), None)
 
 
 def first_day(conn: sqlite3.Connection, person_id: str) -> str | None:
     return _next_night(conn, person_id, ">", "", "ASC")
 
 
-def _record(conn, person_id: str, day: str, kind: str) -> dict:
+def _record(conn, person_id: str, day: str, kind: str, files: bool = True) -> dict:
+    """Garmin's answer of one kind for a day; `files`: from the watch's files when Garmin
+    Connect has nothing of the day."""
     row = conn.execute(
         "SELECT data FROM garmin_sleep WHERE person_id = ? AND day = ? AND kind = ?",
         (person_id, day, kind),
     ).fetchone()
     item = garminsleep.decode(row[0]) if row else {}
     if kind == "sleep" and night(day, item) is None:
-        return _web_summary(conn, person_id, day) or item
+        item = _web_summary(conn, person_id, day) or item
+    if (
+        files
+        and not item
+        and kind in fitrecords.KINDS
+        and not _connect_days(conn, person_id, day, day)
+    ):
+        return fitrecords.records(conn, person_id, kind, day, day).get(day, {})
     return item
 
 
@@ -200,21 +235,22 @@ def _to_the_edges(points: list, start_ms: float, end_ms: float) -> list:
 
 class _Curves:
     """The heart rate and Body Battery of the nights: Garmin gives them by calendar day, and
-    a night starts the day before."""
+    a night starts the day before. `files`: a night of the watch's files may take the evening
+    from them too, one of Garmin Connect never does (no night of two sources)."""
 
     def __init__(self, conn: sqlite3.Connection, person_id: str):
         self.conn, self.person_id, self.seen = conn, person_id, {}
 
-    def points(self, day: str, kind: str, name: str) -> list:
+    def points(self, day: str, kind: str, name: str, files: bool = True) -> list:
         eve = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
         out = []
         for d in (eve, day):
-            if (d, kind) not in self.seen:
-                series = _record(self.conn, self.person_id, d, kind).get(name) or []
-                self.seen[d, kind] = [
+            if (d, kind, files) not in self.seen:
+                series = _record(self.conn, self.person_id, d, kind, files).get(name) or []
+                self.seen[d, kind, files] = [
                     (r[0], r[1]) for r in series if isinstance(r, list) and len(r) > 1
                 ]
-            out += self.seen[d, kind]
+            out += self.seen[d, kind, files]
         return out
 
 
@@ -312,12 +348,52 @@ def _body(answer: dict) -> dict:
     return {"skin": skin if ok else None, "restless": restless}
 
 
+def _from_files(conn, person_id: str, day: str, item: dict, zero: float, curves: dict) -> bool:
+    """A night of Garmin Connect without some curve takes it from the watch's files: the minute
+    readings (heart rate, breathing, Pulse Ox) during its sleep, the stages and HRV only from
+    the same night of the watch (fitrecords.same_night). True when any came."""
+    span = _span(item)
+    if not span:
+        return False
+    offset = item["sleepStartTimestampLocal"] - span[0]
+    start, end = span[0] // 1000, span[1] // 1000
+
+    def local(t: float) -> int:
+        return round((t * 1000 + offset - zero) / 1000)
+
+    filled = False
+    missing = [k for k in ("hr", "resp", "spo2") if not curves[k]]
+    for key, points in fitrecords.minutes(conn, person_id, day, missing, start, end).items():
+        if points:
+            curves[key], filled = [[local(t), v] for t, v in points], True
+    if curves["stages"] and curves["hrv"]:
+        return filled
+    watch = fitrecords.same_night(conn, person_id, day, span)
+    if not watch:
+        return filled
+    if not curves["stages"]:
+        curves["stages"] = [
+            [local(max(a, start)), local(min(b, end)), level]
+            for a, b, level in watch["stages"]
+            if min(b, end) > max(a, start)
+        ]
+    if not curves["hrv"]:
+        hrv = fitrecords.records(conn, person_id, "hrv", day, day).get(day) or {}
+        curves["hrv"] = [
+            [local(t), r["hrvValue"]]
+            for r in hrv.get("hrvReadings") or []
+            if start <= (t := _utc_ms(r["readingTimeGMT"]) / 1000) <= end
+        ]
+    return filled or bool(curves["stages"] or curves["hrv"])
+
+
 def detail(
     conn: sqlite3.Connection, person_id: str, day: str, neighbours: int = AROUND
 ) -> dict | None:
     """Everything of one night: its summary, the curves over it (heart rate, HRV, Body
     Battery), HRV against the baseline, Body Battery gained, and up to `neighbours` nights
-    before and after it."""
+    before and after it. `source`: garmin, fit (the watch's files) or garmin+fit (Garmin
+    Connect's night with curves of the files)."""
     item = _record(conn, person_id, day, "sleep")
     head = night(day, item) if item else None
     if head is None:
@@ -336,12 +412,15 @@ def detail(
     kept = _Curves(conn, person_id)
     if span:
         offset = item["sleepStartTimestampLocal"] - span[0]
-        heart = kept.points(day, "heart_rate", "heartRateValues")
+        fit = item.get("source") == "fit"
+        heart = kept.points(day, "heart_rate", "heartRateValues", fit)
         curves["hr"] = _window(heart, *span, offset - zero)
-        battery = kept.points(day, "body_battery", "bodyBatteryValuesArray")
+        battery = kept.points(day, "body_battery", "bodyBatteryValuesArray", fit)
         curves["battery"] = _window(_to_the_edges(battery, *span), *span, offset - zero)
     if web := garminweb.record(conn, person_id, "sleep", day):
         curves.update(_web_curves(web, day))
+    elif item.get("source") == "fit":
+        curves.update(fitrecords.night_curves(item, zero, conn, person_id, day))
     hrv = _record(conn, person_id, day, "hrv")
     readings = [
         (_utc_ms(r["readingTimeGMT"]), r.get("hrvValue"), r.get("readingTimeLocal"))
@@ -351,6 +430,7 @@ def detail(
     curves["hrv"] = [
         [round((_utc_ms(local) - zero) / 1000), v] for _, v, local in readings if _num(v)
     ]
+    mixed = item.get("source") != "fit" and _from_files(conn, person_id, day, item, zero, curves)
     summary = hrv.get("hrvSummary") or {}
     base = summary.get("baseline") or {}
     own = _record(conn, person_id, day, "day")
@@ -376,22 +456,36 @@ def detail(
             (date.fromisoformat(day) + far).isoformat(),
         )
     }  # fmt: skip
-    none = {"skin": None, "restless": None}
+
+    def body(d: str, summary_of: dict) -> dict:
+        if d in bodies:
+            return bodies[d]
+        skin = summary_of.get("avgSkinTempDeviationC") if summary_of.get("source") else None
+        return {"skin": skin, "restless": None}
+
     others = []
     for other, summary_of in [*before, *after]:
         window = _span(summary_of)
         heart = [
-            v for t, v in kept.points(other["day"], "heart_rate", "heartRateValues")
+            v for t, v in kept.points(
+                other["day"], "heart_rate", "heartRateValues", summary_of.get("source") == "fit"
+            )
             if window and _num(v) and window[0] <= t <= window[1]
         ]  # fmt: skip
+        if not heart and window and summary_of.get("source") != "fit":  # the watch's minutes
+            found = fitrecords.minutes(
+                conn, person_id, other["day"], ("hr",), window[0] // 1000, window[1] // 1000
+            )
+            heart = [v for _, v in found["hr"]]
         others.append({
             **{k: other[k] for k in keys},
-            **bodies.get(other["day"], none),
+            **body(other["day"], summary_of),
             "hr_low": min(heart, default=None), "hr_high": max(heart, default=None),
         })  # fmt: skip
     return {
         **head,
-        **bodies.get(day, none),
+        **body(day, item),
+        "source": "garmin+fit" if mixed else item.get("source") or "garmin",
         "curves": curves,
         "resting": resting or _num(own.get("restingHeartRate")),
         "hrv": {

@@ -1408,3 +1408,208 @@ function sesPlan(x, F) {
     else if (R.every((r) => r.in + r.under >= 0.8)) F.push([12.6, 3, `${T(R, "The recoveries")} stayed as easy as planned.`]);
   }
 }
+
+// ---- HRV and resting heart rate (Wellbeing › Stress & recovery) ---------------------------
+// The text under the HRV chart: what lowers this person's HRV, how it comes back, and what is
+// happening in the chosen period, with the likely cause and what can be changed. A night is low
+// when its HRV is under Garmin's balanced range. The patterns are learnt from up to two years
+// of nights up to the period's end (f.nights: recovery.hrv_facts) and each is told only when it
+// holds for this person; the period's own stretches are then read with them.
+// docs/MANUAL.md › Chart summaries › HRV.
+const HRV_MIN_NIGHTS = 14, HRV_LEARN_MIN = 60, HRV_GROUP_MIN = 10, HRV_GAP = 0.1, HRV_HARD = 50, HRV_REST = 20;
+const HRV_FLIGHT_KM = 500, HRV_RHR_UP = 3, HRV_LONG_DAYS = 366;
+const HRV_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+function hrvSummary(f, from, to) {
+  const H = (f?.nights || []).filter((n) => n.hrv != null && n.from != null && n.day <= to);
+  const P = H.filter((n) => n.day >= from);
+  if (P.length < HRV_MIN_NIGHTS) return "";
+  const F = [], pick = (k, o) => sumPick(`${from}${to}hrv${k}`, o);
+  const low = (n) => n.hrv < n.from, share = (g) => g.filter(low).length / g.length;
+  const by = Object.fromEntries(H.map((n) => [n.day, n]));
+  const shift = (d, k) => new Date(sumMs(d) + k * 86400000).toISOString().slice(0, 10);
+  const years = from.slice(0, 4) !== to.slice(0, 4);
+  const lab = (d) => `${sesDay(d)}${years ? " " + d.slice(0, 4) : ""}`;
+  const span = (a, b) => (a === b ? lab(a) : a.slice(0, 7) === b.slice(0, 7) ? `${Number(a.slice(8, 10))}–${lab(b)}` : `${lab(a)} – ${lab(b)}`);
+  const pct = (x) => `${num(Math.round(x * 100))} %`;
+  // 0,33 → "one night in three"; half and more as words
+  const often = (x) => (x >= 0.7 ? "most nights" : x >= 0.45 ? "half the nights" : x < 0.1 ? "hardly ever" : `one night in ${sesWord(Math.round(1 / x))}`);
+  // two shares side by side: in words when the words differ, else in per cent
+  const pair = (a, b) => (often(a) !== often(b) && a >= 1.5 * b ? [often(a), often(b)] : [`${pct(a)} of the time`, pct(b)]);
+  const clock = (h) => `${h}:00`;
+  const outOf = (k, n) => (n > 12 ? `${num(k)} times out of ${num(n)}` : `${sesWord(k)} times out of ${sesWord(n)}`);
+  const learn = H.length >= HRV_LEARN_MIN;
+  // a pattern holds when both groups are large enough and the first is low clearly more often
+  const test = (yes, no, min = HRV_GROUP_MIN, gap = HRV_GAP) => {
+    if (yes.length < min || no.length < min) return null;
+    const a = share(yes), b = share(no);
+    return a - b >= gap ? { a, b, n: yes.length, k: yes.filter(low).length } : null;
+  };
+
+  // ---- what lowers it
+  const hardDay = (n) => n.load1 >= HRV_HARD, restDay = (n) => n.load1 < HRV_REST;
+  const train = learn && test(H.filter(hardDay), H.filter(restDay));
+  const rebound = H.filter((n) => n.load2 >= HRV_HARD && restDay(n));
+  const evening = (() => { // the clock hour after which a hard session lowers it most
+    if (!learn) return null;
+    const hard = H.filter((n) => n.hard);
+    let best = null;
+    for (const h of [18, 19, 20, 21]) {
+      const t = test(hard.filter((n) => n.hard.hour >= h), hard.filter((n) => n.hard.hour < h));
+      if (t && (!best || t.a - t.b > best.a - best.b)) best = { ...t, h };
+    }
+    return best;
+  })();
+  const flights = f.flights || {}, flew = (d) => (flights[d] || 0) >= HRV_FLIGHT_KM;
+  const flight = (() => { // the night before a flight (an early start) or the one after it
+    if (!learn) return null;
+    const pre = test(H.filter((n) => flew(n.day)), H.filter((n) => !flew(n.day)), 6, 0.2);
+    const post = test(H.filter((n) => flew(shift(n.day, -1))), H.filter((n) => !flew(shift(n.day, -1))), 6, 0.2);
+    return pre && (!post || pre.a >= post.a) ? { ...pre, when: "before" } : post ? { ...post, when: "after" } : null;
+  })();
+  const slept = H.filter((n) => n.sleep != null && n.sleep_usual != null);
+  const shortN = (n) => n.sleep <= n.sleep_usual - 3600, longN = (n) => n.sleep >= n.sleep_usual + 1800;
+  const short = learn && test(slept.filter(shortN), slept.filter((n) => !shortN(n)));
+  const longer = !short && learn && (() => { const t = test(slept.filter((n) => !longN(n)), slept.filter(longN)); return t && { a: t.b, b: t.a }; })();
+
+  if (train) {
+    const back = rebound.length >= HRV_GROUP_MIN && share(rebound) <= train.b + 0.02;
+    const [x, y] = pair(train.a, train.b);
+    F.push([11, 0, `Training shows in your HRV the next night: after a hard day it was under your range ${x}, after a rest day ${y}${back ? "; one rest day after it is enough to bring it back" : ""}.`]);
+  } else if (learn && H.filter(hardDay).length >= HRV_GROUP_MIN && H.filter(restDay).length >= HRV_GROUP_MIN) {
+    F.push([11, 1, "Training barely shows in your HRV: after a hard day it was low about as often as after a rest day, so a low night points elsewhere."]);
+  }
+  if (evening) F.push([12, 0, `${train && evening.a - evening.b >= train.a - train.b ? "When you train matters more than how much: h" : "H"}ard sessions that ended after ${clock(evening.h)} left it low ${pct(evening.a)} of the time, earlier ones ${pct(evening.b)}.`]);
+  if (flight) F.push([13, 0, `Flights cost you a night: the night ${flight.when} one was low ${outOf(flight.k, flight.n)}${flight.when === "before" ? " — an early start and travel nerves, probably" : ""}.`]);
+  if (short) { const [x, y] = pair(short.a, short.b); F.push([14, 1, `Short sleep shows too: after a night an hour or more shorter than usual it was low ${x}, otherwise ${y}.`]); }
+  else if (longer) { const [x, y] = pair(longer.b, longer.a); F.push([14, 1, `Sleep helps: after nights half an hour longer than usual it was low ${x}, otherwise ${y}.`]); }
+
+  // ---- how it comes back
+  const runs = []; // stretches of low nights in a row, by what came before the first
+  for (const n of H) {
+    if (!low(n)) continue;
+    const prev = by[shift(n.day, -1)];
+    if (prev && low(prev)) continue;
+    let k = 1;
+    while (by[shift(n.day, k)] && low(by[shift(n.day, k)])) k++;
+    const up = H.filter((m) => m.day >= n.day && m.day < shift(n.day, k) && m.rhr != null && m.rhr_usual != null);
+    runs.push({ n, k, trained: hardDay(n), rested: restDay(n), rhr: up.length ? up.some((m) => m.rhr >= m.rhr_usual + HRV_RHR_UP) : null });
+  }
+  const avg = (g) => g.reduce((s, r) => s + r.k, 0) / g.length;
+  const rT = runs.filter((r) => r.trained), rR = runs.filter((r) => r.rested);
+  if (learn && rT.length >= 8) {
+    const gone = rT.filter((r) => r.k === 1).length;
+    if (gone >= rT.length * 0.6) F.push([21, 0, `A low night after training is usually gone by the next one (${outOf(gone, rT.length)}).`]);
+    if (rR.length >= 8 && avg(rR) >= avg(rT) + 0.5) {
+      const week = rR.filter((r) => r.k >= 7).length;
+      F.push([22, 0, `A low night with no training before it lasts longer — ${num(avg(rR), 1)} nights on average${week ? `, ${week === 1 ? "once" : week === 2 ? "twice" : sesWord(week) + " times"} a week or more` : ""}: those point to something other than training, such as an illness, stress or travel.`]);
+    }
+  }
+  const rU = runs.filter((r) => r.rhr === true), rN = runs.filter((r) => r.rhr === false);
+  if (learn && rU.length >= 4 && rN.length >= 4 && avg(rU) >= avg(rN) + 1) F.push([23, 1, `When resting heart rate rose with it, the dip lasted ${num(avg(rU), 1)} nights against ${num(avg(rN), 1)}: both signs together are the one to take seriously.`]);
+  if (learn) { // the waking weekday after a hard day
+    const days = HRV_DAYS.map((name, i) => [name, H.filter((n) => hardDay(n) && new Date(sumMs(n.day)).getUTCDay() === i), i]).filter(([, g]) => g.length >= 12);
+    if (days.length >= 4) {
+      const s = days.map(([name, g, i]) => [name, share(g), i]).sort((x, y) => y[1] - x[1]);
+      const [hi, lo] = [s[0], s.at(-1)];
+      if (hi[1] - lo[1] >= 0.25) F.push([24, 1, `${hi[0]} is your weak spot: after a training day its HRV was low ${often(hi[1]) === "half the nights" ? "on half the nights" : often(hi[1])}, ${lo[0]}'s ${often(lo[1])}${hi[2] >= 2 && hi[2] <= 5 && [0, 1, 6].includes(lo[2]) ? " — something outside training probably adds up during the week" : ""}.`]);
+    }
+  }
+
+  // ---- this period: the trend and its likely cause, the stretches read with the patterns
+  const last = H.at(-1), today = new Date().toISOString().slice(0, 10);
+  const lately = sumDays(to, today) <= 7 && sumDays(last.day, to) <= 7;
+  const mean = (g, k = "hrv") => g.reduce((s, n) => s + n[k], 0) / g.length;
+  const months = {};
+  for (const n of H) (months[n.day.slice(0, 7)] ||= []).push(n);
+  const recent = H.filter((n) => sumDays(n.day, last.day) < 30);
+  let said = false, seasonSaid = false;
+  if (lately && recent.length >= 15) {
+    const cand = Object.entries(months).filter(([m, g]) => g.length >= 15 && m < recent[0].day.slice(0, 7) && sumDays(`${m}-01`, last.day) <= 210);
+    const now = mean(recent);
+    const peak = cand.reduce((x, c) => (!x || mean(c[1]) > mean(x[1]) ? c : x), null);
+    const trough = cand.reduce((x, c) => (!x || mean(c[1]) < mean(x[1]) ? c : x), null);
+    const fell = peak && mean(peak[1]) - now >= Math.max(2, 0.06 * now), rose = !fell && trough && now - mean(trough[1]) >= Math.max(2, 0.06 * now);
+    if (fell || rose) {
+      said = true;
+      const [m, g] = fell ? peak : trough, since = `${m}-01`;
+      const S = recent, B = g, start = recent[0].day; // what changed: the last 30 nights against that month
+      const moon = SUM_MONTHS[Number(m.slice(5, 7)) - 1], gone = share(recent);
+      const what = `${fell ? "fallen" : "risen"} since ${moon}, from ${num(mean(g), 1)} to ${num(now, 1)} ms`;
+      const tail = fell && gone >= 0.4 ? `, with ${gone >= 0.5 ? "more than half" : "four in ten"} of the last 30 nights under your range` : "";
+      F.push([31, 0, `Your HRV has ${sumTok("r", `${since}~${last.day}`, what)}${tail}`]);
+      // what changed against the two months before
+      const why = [], not = [];
+      const ld = mean(S, "load1") / Math.max(1, mean(B, "load1"));
+      const sl = (g) => { const v = g.filter((n) => n.sleep).map((n) => n.sleep).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : null; };
+      const sS = sl(S), sB = sl(B);
+      const km = Object.entries(flights).filter(([d]) => d >= shift(start, -2)).reduce((s, [, k]) => s + k, 0);
+      const ill = (f.health || []).filter((h) => h.type === "illness" && (h.end || h.day) >= shift(start, -2));
+      if (fell) {
+        if (ld >= 1.2) why.push("as your training rose"); else if (ld <= 0.85) not.push("you trained less"); else not.push("you trained as before");
+        if (sS && sB && sS <= sB - 1200) why.push("on shorter sleep"); else if (sS && sB) not.push("slept as usual");
+        if (km >= 2000) why.push(`with ${num(km)} km of flights`);
+        if (ill.length) why.push(`during “${ill.at(-1).title}”`);
+      } else {
+        if (ld <= 0.85) why.push("as your training eased"); if (sS && sB && sS >= sB + 1200) why.push("with longer sleep");
+      }
+      // the season: the same months a year before were low more often than the rest of the year
+      const prev = (mm) => months[`${Number(mm.slice(0, 4)) - 1}${mm.slice(4)}`];
+      const season = fell ? [...new Set(recent.map((n) => n.day.slice(0, 7)))].map(prev).filter(Boolean) : [];
+      const then = season.flat(), rest = H.filter((n) => sumDays(n.day, start) > 0 && !then.includes(n));
+      const yearAgo = then.length >= 20 && rest.length >= 60 && share(then) >= 1.25 * share(rest);
+      const named = season && season.length ? sumList(season.map((g) => SUM_MONTHS[Number(g[0].day.slice(5, 7)) - 1])) : "";
+      if (why.length) F[F.length - 1][2] += ` ${sumList(why)}.`;
+      else F[F.length - 1][2] += not.length ? ` — while ${sumList(not)}, so training does not explain it.` : ".";
+      seasonSaid = fell && !why.length && yearAgo;
+      if (fell && !why.length) F.push([32, 0, yearAgo ? `The same happened last ${named}, so the season is a likely cause; a cold you did not log would look the same.`
+        : "Nothing in your data explains it: stress, work or an illness you did not log are the likely causes."]);
+      const late = evening && recent.filter((n) => n.hard && n.hard.hour >= evening.h);
+      if (fell && late && late.length >= 2) F.push([33, 0, `Until it is back in range, the clearest thing you can change is ending hard sessions before ${clock(evening.h)} — ${sesWord(late.length)} ended later in the last month.`]);
+      else if (fell && train) F.push([33, 0, "Until it is back in range, keep the day before an important session easy: that is what brings yours back."]);
+    }
+  }
+  // the period's stretches of two low nights or more (one night between allowed)
+  const groups = [];
+  for (const n of P.filter(low)) {
+    const g = groups.at(-1);
+    if (g && sumDays(g.at(-1).day, n.day) <= 2) g.push(n); else groups.push([n]);
+  }
+  const D = groups.filter((g) => g.length >= 2);
+  const quick = rT.length >= 8 && rT.filter((r) => r.k === 1).length >= rT.length * 0.6;
+  const reads = (g) => {
+    const n = g[0], why = [], nights = sumDays(n.day, g.at(-1).day) + 1;
+    const up = g.some((m) => m.rhr != null && m.rhr_usual != null && m.rhr >= m.rhr_usual + HRV_RHR_UP);
+    const tok = sumTok("r", `${n.day}~${g.at(-1).day}`, span(n.day, g.at(-1).day));
+    const ill0 = (f.health || []).find((h) => h.type === "illness" && h.day <= g.at(-1).day && (h.end || h.day) >= shift(n.day, -2));
+    if (quick && nights >= 4 && !ill0) // longer than training explains for this person
+      return `${tok} lasted ${sesWord(nights)} nights — longer than training explains, since yours is usually back the next night${up ? "; with resting heart rate up as well, an illness or stress is the likelier cause" : ""}.`;
+    const ill = (f.health || []).find((h) => h.type === "illness" && h.day <= g.at(-1).day && (h.end || h.day) >= shift(n.day, -2));
+    const shot = (f.health || []).find((h) => h.type !== "illness" && h.day >= shift(n.day, -2) && h.day <= g.at(-1).day);
+    if (ill) why.push(`during “${ill.title}”`);
+    if (shot) why.push(`after the ${shot.type} “${shot.title}”`);
+    if (evening && n.hard && n.hard.hour >= evening.h) why.push(`after a session that ended at ${n.hard.at}`);
+    else if (train && hardDay(n)) why.push("after a hard day");
+    if (flight && (flight.when === "before" ? g.some((m) => flew(m.day)) : g.some((m) => flew(shift(m.day, -1))))) why.push(`around a flight`);
+    if (short && n.sleep != null && n.sleep_usual != null && shortN(n)) why.push(`after a short night (${sumHm(n.sleep)})`);
+    if (why.length) return `${tok} came ${sumList(why)}${up ? ", and resting heart rate rose with it" : ""}.`;
+    if (restDay(n)) return `${tok} came with no training before it${up ? " and with resting heart rate up — the pair that points to an illness or stress rather than training" : " — the kind that points to something other than training"}.`;
+    return `${tok} has no clear cause in your data${up ? ", but resting heart rate rose with it — worth watching" : learn ? ": nothing that usually lowers yours came before it" : ""}.`;
+  };
+  if (sumDays(from, to) <= HRV_LONG_DAYS && D.length) {
+    const longest = D.reduce((x, g) => (g.length > x.length ? g : x));
+    const told = [...new Set([longest, D.at(-1)])].sort((x, y) => x[0].day.localeCompare(y[0].day));
+    told.forEach((g, i) => F.push([35 + i * 0.1, said ? 2 : 0, reads(g)]));
+  }
+  if (!said && !D.length && P.filter(low).length <= 1) F.push([31, 0, `HRV stayed in your range ${P.some(low) ? "but for one night" : "every night"} of this period: nothing pulled it down.`]);
+  if (sumDays(from, to) > HRV_LONG_DAYS) { // over years: the months that come back low
+    const ys = {};
+    for (const n of P) ((ys[n.day.slice(0, 4)] ||= {})[Number(n.day.slice(5, 7)) - 1] ||= []).push(n);
+    const tops = Object.values(ys).map((ms) => Object.entries(ms).filter(([, g]) => g.length >= 15).sort((x, y) => share(y[1]) - share(x[1])).slice(0, 2).map(([k]) => Number(k))).filter((t) => t.length);
+    const again = tops.length >= 2 ? tops[0].filter((k) => tops.slice(1).every((t) => t.includes(k))) : [];
+    if (again.length && !seasonSaid) F.push([34, 1, `Your HRV is low most often in ${sumList(again.map((k) => SUM_MONTHS[k]))}, ${tops.length === 2 ? "in both years" : "year after year"}: a seasonal pattern, such as colds or less daylight, rather than training.`]);
+  }
+  if (!learn) F.push([11, 1, "Too few nights yet to learn what lowers your HRV: that takes about two months of them."]);
+  if (f.first && sumDays(from, f.first) > 30) F.push([10, 0, `Your watch's HRV starts on ${lab(f.first)}, so this covers the time since.`]);
+  return sumCompose(F, [["What lowers it", 19], ["How it comes back", 29], [lately ? "Lately" : "In this period", 39]], { softMax: 1300, maxSent: 12 });
+}

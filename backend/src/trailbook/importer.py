@@ -21,6 +21,7 @@ from . import (
     db,
     explorer,
     fitfile,
+    fitwellness,
     geo,
     sports,
     strava,
@@ -853,6 +854,8 @@ def _import_file(
         _store_monitoring(conn, file_id, data)
     if file_type == fitfile.FILE_TYPE_WEIGHT:
         _store_body(conn, file_id, data)
+    if file_type in fitwellness.TYPES:
+        _store_wellness(conn, file_id, data)
     if file_type is not None and file_type != fitfile.FILE_TYPE_ACTIVITY:
         return _set_status(
             conn,
@@ -977,6 +980,56 @@ def backfill_body(
         except Exception:  # a missing file: tried again on the next run
             continue
         _store_body(conn, r["id"], data)
+    return len(rows)
+
+
+WELLNESS_VERSION = 2  # files.wellness_version: the wellness values of the file were read
+# (2: a sleep file without a local offset keeps none)
+
+
+def _store_wellness(conn: sqlite3.Connection, file_id: int, data: bytes) -> None:
+    """Nights, HRV, skin temperature, sleep disruptions, VO2 max and the day's heart rate,
+    respiration and SpO2 of a skipped FIT file (fitwellness.py); the file stays `skipped`. A
+    file that cannot be read adds nothing, and nothing of Garmin Connect's data is touched."""
+    try:
+        rows = fitwellness.parse(data)
+    except Exception:  # the SDK raises a variety of exception types
+        rows = []
+    conn.execute("BEGIN")
+    try:
+        conn.execute("DELETE FROM fit_wellness WHERE file_id = ?", (file_id,))
+        conn.executemany(
+            "INSERT OR REPLACE INTO fit_wellness (file_id, day, kind, data) VALUES (?, ?, ?, ?)",
+            [(file_id, d, k, json.dumps(v, separators=(",", ":"))) for d, k, v in rows],
+        )
+        conn.execute(
+            "UPDATE files SET wellness_version = ? WHERE id = ?", (WELLNESS_VERSION, file_id)
+        )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def backfill_wellness(
+    conn: sqlite3.Connection, root: Path | None, uploads_dir: Path | None = None, progress=None
+) -> int:
+    """Read the wellness values of the files skipped before they were stored."""
+    names = sorted({fitfile.file_type_name(t) for t in fitwellness.TYPES})
+    rows = conn.execute(
+        f"""SELECT id, rel_path, zip_member FROM files
+            WHERE status = 'skipped' AND wellness_version < ?
+              AND skip_reason IN ({",".join("?" * len(names))}) ORDER BY id""",
+        (WELLNESS_VERSION, *names),
+    ).fetchall()
+    for i, r in enumerate(rows):
+        try:
+            data = read_file_bytes(root, r["rel_path"], r["zip_member"] or "", uploads_dir)
+        except Exception:  # a missing file: tried again on the next run
+            continue
+        _store_wellness(conn, r["id"], data)
+        if progress and i % 50 == 0:
+            progress(i, len(rows))
     return len(rows)
 
 

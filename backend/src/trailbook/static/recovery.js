@@ -550,6 +550,26 @@ function rcReadinessChart(card, ctx) {
 
 // ---- the page ---------------------------------------------------------------------------
 
+// The text under the HRV chart (summaries.js › hrvSummary), in its columns; a date or stretch
+// named in it marks those days on every chart while pointed at.
+function rcSummary(el, text, ctx) {
+  const html = (t) => esc(t).replace(SUM_TOKEN, (m, kind, at, words) => {
+    const [a, b = a] = at.split("~");
+    return `<span class="sum-at" data-from="${a}" data-to="${b}">${words}</span>`;
+  });
+  const cols = Array.isArray(text);
+  el.classList.toggle("cols", cols);
+  el.style.setProperty("--n", cols ? text.length : 1);
+  el.innerHTML = cols ? text.map((c) => `<span class="chart-summary-col"><span class="chart-summary-head">${esc(c.title)}</span>${html(c.text)}</span>`).join("") : html(text);
+  if (!text.length) { el.remove(); return; }
+  el.addEventListener("mouseover", (e) => {
+    const at = e.target.closest(".sum-at");
+    if (at) ctx.mark([{ from: at.dataset.from, to: at.dataset.to }]);
+    else ctx.rest();
+  });
+  el.addEventListener("mouseleave", () => ctx.rest());
+}
+
 function recoveryPage(box, data, redraw) {
   const has = {
     hrv: data.days.some((d) => d.hrv != null), rhr: data.days.some((d) => d.resting_hr != null),
@@ -572,7 +592,7 @@ function recoveryPage(box, data, redraw) {
   box.innerHTML = order.map((k) => `<div class="card sl-card" data-rc="${k}">
     <div class="card-head"><h3 class="chart-title" data-sl-title></h3><span class="spacer"></span>${head[k] || ""}</div>
     <div class="chart-row" style="--side-w:${SL_SIDE}px"><div class="sl-plot"></div><div class="chart-stats"></div></div>
-    ${k === "hm" ? `<div class="rc-legend" data-rc-legend></div>` : ""}</div>`).join("");
+    ${k === "hm" ? `<div class="rc-legend" data-rc-legend></div>` : ""}${k === "hrv" ? `<div class="chart-summary"></div>` : ""}</div>`).join("");
   const card = (k) => box.querySelector(`[data-rc="${k}"]`);
   bindBadges(box);
   document.onclick = () => view.querySelectorAll(".badge-panel").forEach((p) => { p.hidden = true; });
@@ -616,6 +636,7 @@ function recoveryPage(box, data, redraw) {
     for (const k of order) charts[k](card(k), ctx);
   };
   paint();
+  if (order.includes("hrv")) rcSummary(card("hrv").querySelector(".chart-summary"), hrvSummary(data.hrv_facts, data.from, data.to), ctx);
   if (order.includes("hrv") && typeof heBriefMarks === "function") heBriefMarks(data.from, data.to).then((h) => { if (h.length && box.isConnected) { ctx.health = h; drawn = null; paint(); } });
   const ro = new ResizeObserver(() => { if (!box.isConnected || !card(order[0])?.isConnected) { ro.disconnect(); return; } paint(); });
   ro.observe(box);

@@ -1137,6 +1137,29 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX gear_notes_gear ON gear_notes(person_id, gear, day);
     """,
+    # v71 — three Garmin file types were named after the wrong content: 44 holds metrics (VO2
+    # max), 68 the overnight HRV, 73 the skin temperature (fitfile.FILE_TYPE_NAMES). Wellness
+    # values of skipped FIT files (fitwellness.py): nights, HRV, skin temperature, sleep
+    # disruptions, VO2 max and the day's heart rate, respiration and SpO2 from monitoring files.
+    # Kept apart from Garmin Connect's data, which they never replace; `wellness_version`: the
+    # file was read (importer.backfill_wellness for files skipped before).
+    """
+    UPDATE files SET fit_type = 'metrics' WHERE fit_type = 'hrv';
+    UPDATE files SET skip_reason = 'metrics' WHERE skip_reason = 'hrv';
+    UPDATE files SET fit_type = 'hrv' WHERE fit_type = 'skin_temperature';
+    UPDATE files SET skip_reason = 'hrv' WHERE skip_reason = 'skin_temperature';
+    UPDATE files SET fit_type = 'skin_temperature' WHERE fit_type = 'respiration';
+    UPDATE files SET skip_reason = 'skin_temperature' WHERE skip_reason = 'respiration';
+    CREATE TABLE fit_wellness (
+        file_id     INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+        day         TEXT NOT NULL,           -- local day, a night: the day of waking
+        kind        TEXT NOT NULL,           -- fitwellness.KINDS
+        data        TEXT NOT NULL,           -- JSON, times in seconds UTC (Unix)
+        PRIMARY KEY (file_id, day, kind)
+    );
+    CREATE INDEX fit_wellness_day ON fit_wellness(kind, day);
+    ALTER TABLE files ADD COLUMN wellness_version INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

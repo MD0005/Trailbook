@@ -6,21 +6,20 @@ then extend the MCP (SPEC §12e) with it.
 ## Data not imported yet
 
 Sleep, HRV, Body Battery, heart rate and Pulse Ox from Garmin Connect are stored
-(`garmin_sleep`), shown on the sleep pages and read by the MCP. Sleep FIT files of older exports
-are not read.
+(`garmin_sleep`), shown on the sleep pages and read by the MCP. The FIT files of older exports
+fill the days before (`fitrecords.py`).
 
 The files are kept (`files.status = 'skipped'`), so they can be read later without a new
 download. The MCP lists metrics not imported at all as unavailable (`mcp.metrics.UNAVAILABLE`);
 `inspect_fit` already decodes the raw files.
 
-- [ ] Review everything skipped: FIT file types `sleep`, `hrv`, `health_snapshot`,
-      `skin_temperature`, `respiration`, unnamed types, and unused fields of activity and
-      monitoring files; the unused fields of Garmin Connect's daily summary (Body Battery
-      charged / drained, stress durations, hydration goal). Reference: `GARMIN-DATA.md`.
-- [ ] Sleep and HRV from FIT files, for installs without a Garmin Connect key.
-- [ ] Skin temperature from FIT files (today only from the Garmin Connect sign-in).
-- [ ] Monitoring files: resting heart rate, heart rate and intensity minutes for installs
-      without a Garmin Connect key (today only from the daily summary).
+- [x] Review everything skipped (GARMIN-DATA.md › 2. Lifestyle): nights, HRV, skin
+      temperature, sleep disruptions, VO2 max and the day's heart rate, respiration, SpO2 and
+      resting heart rate of the FIT files are stored (`fit_wellness`). Not wanted: the unused
+      fields of activity files and of Garmin Connect's daily summary.
+- [x] Show the stored FIT values where Garmin Connect has none (Sleep, Stress & recovery, the
+      activity text, MCP), the sleep stage chart and the sleep scores included. VO2 max not
+      needed: the activity files give it.
 - [ ] Name the source device per daily value (a change of watch visible per metric, not only
       per monitoring file).
 
@@ -69,13 +68,13 @@ first and check it against real results (races, tests), not only Garmin's estima
 
 Each one: the rules and sources in `MANUAL.md` › Chart summaries, shown before it is built.
 
-- [ ] **Activity assessment**: one text on the activity page from all its data (load, zones,
+- [x] **Activity assessment**: one text on the activity page from all its data (load, zones,
       drift, heart rate recovery, weather, the usual of similar sessions) together with the
-      sleep before it and the sleep after it (and the HRV of both mornings). Before, The session and
-      After are done (the text under the route).
+      sleep before it and the sleep after it (and the HRV of both mornings): Before, The session
+      and After under the route (MANUAL › Chart summaries).
 - [ ] **VO2 max, FTP and lactate threshold in one**: a single text over the three markers (and
       critical speed / power), whether they move together and with fitness, what leads.
-- [ ] **HRV with resting heart rate** (Wellbeing): days under the usual range, against the load
+- [x] **HRV with resting heart rate** (Wellbeing): days under the usual range, against the load
       before them, illnesses (Health) and travels; the two moving apart.
 - [ ] **Heart rate recovery** (Fitness): a text on the Durability model (runs and rides apart,
       the median of 5, temperature, morning HRV, groups of sessions on hover); a faster drop on
@@ -84,8 +83,9 @@ Each one: the rules and sources in `MANUAL.md` › Chart summaries, shown before
 
 ## Gear
 
-- [ ] **Notes on gear**: a free-text note per device and per piece of equipment (Gear ›
-      Electronics and Equipment), e.g. a repair, a part swapped, where it was bought.
+- [x] **Notes on gear**: a free-text note per device and per piece of equipment (Gear ›
+      Electronics and Equipment), e.g. a repair, a part swapped, where it was bought: Notes and
+      service, a wrench badge in both tables.
 
 ## To check on real devices
 

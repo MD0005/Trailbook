@@ -552,6 +552,12 @@ function sleepList(box, data, params) {
 
 // ---- the page of one night -----------------------------------------------------------------
 
+// Where a night came from, when not from Garmin Connect alone (pointing at its times)
+const SL_SOURCE = {
+  fit: "From the watch's sleep file.",
+  "garmin+fit": "Score and times from Garmin Connect, curves from the watch's files.",
+};
+
 async function renderSleepNight(day) {
   const { night } = await api(`wellbeing/sleep/${encodeURIComponent(day || "")}?` + new URLSearchParams({ person: CURRENT }));
   const back = backFrom("night", "#/sleep/list", "Sleep list");
@@ -560,7 +566,7 @@ async function renderSleepNight(day) {
     return;
   }
   view.innerHTML = `${back}<div class="night-page">
-    <div class="page-head"><h2 class="tb-activity-name">${slMoon(24)}<span>${wbDayLabel(night.day)}</span><span class="head-date">${slClock(night.start)} – ${slClock(night.end)}</span></h2><span class="spacer"></span>
+    <div class="page-head"><h2 class="tb-activity-name">${slMoon(24)}<span>${wbDayLabel(night.day)}</span><span class="head-date"${SL_SOURCE[night.source] ? ` data-tip="${SL_SOURCE[night.source]}"` : ""}>${slClock(night.start)} – ${slClock(night.end)}</span></h2><span class="spacer"></span>
       ${prevNextHtml(night.prev && slHref(night.prev), night.next && slHref(night.next), "night")}</div>
     <div class="night-tiles">${slNightTiles(night)}</div>
     <div class="night-rows charts" data-charts></div></div>`;
