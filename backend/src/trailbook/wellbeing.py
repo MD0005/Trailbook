@@ -81,9 +81,9 @@ def body_rows(conn: sqlite3.Connection, person_id: str, start: str, end: str) ->
         (person_id, start, after),
     ).fetchall()
     # one weigh-in from a scale file and from Garmin Connect (the same minute) counts once:
-    # the file's values, Garmin's where the file has none
+    # Garmin Connect's values, the file's where Garmin has none
     out: dict[str, dict] = {}
-    for r in [*files, *api]:
+    for r in [*api, *files]:
         key = r["ts"][:16]
         row = out.setdefault(key, {"ts": r["ts"], "day": r["ts"][:10], **dict.fromkeys(keys)})
         for k in keys:

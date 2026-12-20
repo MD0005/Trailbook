@@ -1,6 +1,7 @@
 """GPX / TCX files and Strava exports (synthetic files, no personal data)."""
 
 import gzip
+import io
 import zipfile
 from datetime import UTC, datetime
 
@@ -359,3 +360,62 @@ def test_transport_cycling_run_is_a_ride():
     p = trackfile.parse(gpx(sport="running"))
     strava.apply(p, row, from_file_only=True)  # a run both in the file and on Strava
     assert (p.category, p.activity_type) == ("ride", "ride")
+
+
+def garmin_export(path, *files, name="UploadedFiles_0-_Part1.zip"):
+    """A Garmin account export: the watch's files in a ZIP inside the ZIP, JSON beside it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    inner = io.BytesIO()
+    with zipfile.ZipFile(inner, "w") as zf:
+        for n, data in enumerate(files):
+            zf.writestr(f"{n}.fit", data)
+        zf.writestr("notes.txt", "x")
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("DI_CONNECT/DI-Connect-Wellness/1_sleepData.json", "[]")
+        zf.writestr(f"DI_CONNECT/DI-Connect-Uploaded-Files/{name}", inner.getvalue())
+        zf.writestr("DI_CONNECT/DI-Connect-Uploaded-Files/damaged.zip", b"not a zip")
+    return path
+
+
+def test_garmin_account_export_with_zips_inside(conn, tmp_path):
+    add_person(conn)
+    path = garmin_export(tmp_path / "uploads/alice/e.zip", make_fit(49), make_fit(32))
+    queued, r = import_upload(conn, tmp_path, "e.zip", None)
+    assert (queued, r.skipped, r.errors) == (2, 2, 0)
+    # only the watch's files are kept, so every later reader finds them
+    base = "DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_0-_Part1.zip"
+    with zipfile.ZipFile(path) as zf:
+        assert zf.namelist() == [f"{base}/0.fit", f"{base}/1.fit"]
+    assert [p.name for p in path.parent.iterdir()] == ["e.zip"]
+    # an export with nothing to read is not kept
+    empty = garmin_export(tmp_path / "uploads/alice/none.zip")
+    assert import_upload(conn, tmp_path, "none.zip", None)[0] == 0 and not empty.exists()
+
+
+def test_garmin_account_export_only_fills_gaps(conn, tmp_path, monkeypatch):
+    """An activity downloaded from Garmin Connect stays as it is, a deleted one stays deleted."""
+    add_person(conn)
+    import_upload(conn, tmp_path, "garmin-7.gpx", gpx())
+    conn.execute(
+        """INSERT INTO garmin_activities (person_id, activity_id, status, file_rel, fetched_at)
+           VALUES ('alice', 7, 'downloaded', '@uploads/alice/garmin-7.gpx', '')"""
+    )
+    before = tuple(conn.execute("SELECT * FROM activities").fetchone())
+    garmin_export(tmp_path / "uploads/alice/e.zip", watch_fit(monkeypatch))
+    _, r = import_upload(conn, tmp_path, "e.zip", None)
+    assert (r.imported, r.duplicates) == (0, 1)
+    assert tuple(conn.execute("SELECT * FROM activities").fetchone()) == before
+
+    conn.execute("DELETE FROM garmin_activities")
+    importer.delete_activity(conn, conn.execute("SELECT id FROM activities").fetchone()[0])
+    garmin_export(tmp_path / "uploads/alice/again.zip", watch_fit(monkeypatch) + b" ")
+    _, r = import_upload(conn, tmp_path, "again.zip", None)
+    assert (r.imported, r.skipped) == (0, 1)
+    assert conn.execute("SELECT COUNT(*) FROM activities").fetchone()[0] == 0
+
+
+def test_garmin_account_export_adds_a_missing_activity(conn, tmp_path, monkeypatch):
+    add_person(conn)
+    garmin_export(tmp_path / "uploads/alice/e.zip", watch_fit(monkeypatch))
+    _, r = import_upload(conn, tmp_path, "e.zip", None)
+    assert r.imported == 1

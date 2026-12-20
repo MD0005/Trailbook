@@ -6,9 +6,13 @@
 
 const GN_WRENCH = svg(`<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>`);
 
-// The badge of a row; `d.notes`: how many entries it has (marked when it has some).
+const gnTip = (n) => (n ? `${num(n)} ${n === 1 ? "entry" : "entries"}: notes and service` : "Notes and service");
+const gnCount = (n) => `<sup class="gn-count">${n ? num(n) : ""}</sup>`;
+
+// The badge of a row; `d.notes`: how many entries it has (marked, with their number at the top
+// right, when it has some).
 const gnBadge = (kind, d, key, name) => `<button class="icon gn-icon${d.notes ? " on" : ""}" data-gn-kind="${kind}" data-gn-key="${esc(key)}" data-gn-name="${esc(name)}"
-  data-tip="${d.notes ? `${num(d.notes)} ${d.notes === 1 ? "entry" : "entries"}: notes and service` : "Notes and service"}" aria-label="Notes and service">${GN_WRENCH}</button>`;
+  data-tip="${gnTip(d.notes)}" aria-label="Notes and service">${GN_WRENCH}${gnCount(d.notes)}</button>`;
 
 const gnUse = (kind, v) => (v == null ? "–" : kind === "device" ? hours(v) : eqKm(v));
 
@@ -71,9 +75,10 @@ async function gnOpen(kind, key, name, badge) {
   dlg.querySelector("[data-gn-save]").onclick = save;
   dlg.querySelector("[data-gn-note]").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
   dlg.addEventListener("close", () => {
-    // the badge shows whether there are entries
+    // the badge shows how many entries there are
     badge.classList.toggle("on", count > 0);
-    badge.dataset.tip = count ? `${num(count)} ${count === 1 ? "entry" : "entries"}: notes and service` : "Notes and service";
+    badge.dataset.tip = gnTip(count);
+    badge.querySelector(".gn-count").outerHTML = gnCount(count);
   });
   dlg.showModal();
   await draw();

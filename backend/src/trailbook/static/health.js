@@ -267,6 +267,8 @@ function heOverview(box, data, cat, params) {
     if (rc) heResultChart(rc, eligible);
   };
   draw();
+  const count = box.querySelector("[data-he-count]");
+  cardResize(count, () => TAB.heCountH || HE_COUNT_H, (h) => { TAB.heCountH = h; heCountChart(count, data.entries, params); }, 120, 640);
   heDentalRow(box, teethHtml, () => { const rc = box.querySelector("[data-he-res]"); if (rc) heResultChart(rc, eligible); });
   heCouple(box);
   if (window.heResize) window.removeEventListener("resize", window.heResize);
@@ -287,10 +289,13 @@ function heColumns(lo, hi, max) {
   return { step, list, unit: { 1: "day", 7: "week", 30: "month", 365: "year" }[step] };
 }
 
+// heights of the two big charts until the grip on the card's bottom edge changes them (this visit)
+const HE_COUNT_H = 220, HE_RESULT_H = 260;
+
 function heCountChart(card, entries, params) {
   const plot = card.querySelector(".chart-plot-box");
   const { lo, hi } = heRange(entries, params);
-  const L = 28, R = 4, B = 34, T = 8, H = 220, W = Math.max(280, plot.clientWidth), pw = W - L - R, ph = H - T - B;
+  const L = 28, R = 4, B = 34, T = 8, H = TAB.heCountH || HE_COUNT_H, W = Math.max(280, plot.clientWidth), pw = W - L - R, ph = H - T - B;
   const page = heColumns(lo, hi, Math.max(8, Math.floor(pw / 4)));
   const cols = page.list.map((b) => {
     const inside = entries.filter((e) => e.date >= b.from && e.date <= b.to);
@@ -299,7 +304,7 @@ function heCountChart(card, entries, params) {
     const label = page.step === 1 ? wbDayLabel(b.from) : page.step === 7 ? `Week ${wbWeekNo(b.from)} ${b.from.slice(0, 4)}` : page.step === 30 ? `${WB_MONTHS[+b.from.slice(5, 7) - 1]} ${b.from.slice(0, 4)}` : b.from.slice(0, 4);
     return { ...b, label, n, total: inside.length, ids: inside.map((e) => e.id).join(" ") };
   });
-  const top = Math.max(1, ...cols.map((c) => c.total)), step = Math.max(1, Math.ceil(niceStep(top / 5))), max = Math.ceil(top / step) * step;
+  const top = Math.max(1, ...cols.map((c) => c.total)), step = Math.max(1, Math.ceil(niceStep(top / Math.max(2, Math.round(ph / 36))))), max = Math.ceil(top / step) * step;
   const Y = (v) => T + ph - (v / max) * ph, cw = pw / cols.length, every = Math.max(1, Math.ceil((page.step === 1 ? 46 : 34) / cw));
   let body = "", year = null;
   for (let v = 0; v <= max; v += step) body += `<line class="wb-row-line" x1="${L}" x2="${L + pw}" y1="${Y(v)}" y2="${Y(v)}"/><text class="wb-tick" x="${L - 5}" y="${Y(v)}" text-anchor="end" dominant-baseline="central">${num(v)}</text>`;
@@ -472,9 +477,15 @@ function heResultChart(card, eligible) {
     <div class="chart-row" style="--side-w:88px"><div class="chart-plot-box"></div><div class="chart-stats"></div></div>`;
   bindBadges(card);
   card.querySelectorAll('[data-pick="he-param"]').forEach((b) => b.onclick = () => { TAB.heParam = b.dataset.value; heResultChart(card, eligible); });
+  heResultPlot(card, cur);
+  cardResize(card, () => TAB.heResultH || HE_RESULT_H, (h) => { TAB.heResultH = h; heResultPlot(card, cur); }, 120, 640);
+}
+
+// The plot and its stats alone: the card's header and grip stay while the height is dragged.
+function heResultPlot(card, cur) {
   const plot = card.querySelector(".chart-plot-box");
   const pts = cur.points, vals = pts.map((p) => p.v);
-  const L = 52, R = 10, T = 8, B = 28, H = 260, W = Math.max(280, plot.clientWidth), pw = W - L - R, ph = H - T - B;
+  const L = 52, R = 10, T = 8, B = 28, H = TAB.heResultH || HE_RESULT_H, W = Math.max(280, plot.clientWidth), pw = W - L - R, ph = H - T - B;
   const lims = pts.flatMap((p) => [p.lo, p.hi]).filter((v) => v != null);
   let vmin = Math.min(...vals, ...lims), vmax = Math.max(...vals, ...lims);
   const pad = (vmax - vmin || Math.abs(vmax) || 1) * 0.12;

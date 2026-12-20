@@ -1,10 +1,12 @@
 """The values of the watch's own FIT files (`fit_wellness`, see fitwellness) in the shape of
 Garmin Connect's answers (garminsleep), for the days Garmin Connect has nothing of: the night
-(`sleep`), the overnight HRV (`hrv`) and the day's heart rate (`heart_rate`). nights.records
-takes them only for such a day, so a day is always read whole from one source.
+(`sleep`), the overnight HRV (`hrv`) and the day's heart rate and Body Battery
+(`heart_rate`, `body_battery`). nights.records takes them only for such a day, so a day is read
+whole from one source; a curve Garmin Connect does not have is filled apart: of the night in
+nights.detail, of the day in recovery.hours (`by_hour`).
 
 Each record carries `source: "fit"`. What Garmin Connect has and the files do not (the sleep
-need, Body Battery, the ideal range of a score part) is left out.
+need, the Body Battery gained, the ideal range of a score part) is left out.
 """
 
 from __future__ import annotations
@@ -13,9 +15,9 @@ import json
 import sqlite3
 from bisect import bisect_left, bisect_right
 from datetime import UTC, date, datetime, timedelta
-from itertools import accumulate
+from itertools import accumulate, groupby
 
-KINDS = ("sleep", "hrv", "heart_rate")
+KINDS = ("sleep", "hrv", "heart_rate", "body_battery")
 # sleep_level of the files -> the stage numbers of Garmin's sleep levels (0 deep, 1 light,
 # 2 REM, 3 awake)
 STAGES = {"deep": 0, "light": 1, "rem": 2, "awake": 3}
@@ -253,6 +255,44 @@ def _heart_rate(rows: dict, day: str, curves: bool = True) -> dict | None:
     }
 
 
+def _body_battery(rows: dict, day: str, curves: bool = True) -> dict | None:
+    times, values = _day_series(rows, day, "bb")
+    if not times:
+        return None
+    points = [[t * 1000, v] for t, v in zip(times, values, strict=True)]
+    return {"source": "fit", "bodyBatteryValuesArray": points}
+
+
+def by_hour(
+    conn: sqlite3.Connection, person_id: str, kind: str, start: str, end: str, without
+) -> dict[str, list]:
+    """{day: the 24 averages of its local hours (None: no reading)} of a minute series (hr, bb,
+    stress) of the days start … end that are not in `without`. Read a day at a time: years of
+    minutes never sit in memory together."""
+    offsets = _rows(conn, person_id, OFFSET_FROM, start, end)
+    found = conn.execute(
+        """SELECT w.day, w.data FROM fit_wellness w JOIN files f ON f.id = w.file_id
+           WHERE f.person_id = ? AND w.kind = ? AND w.day BETWEEN ? AND ?
+           ORDER BY w.day, w.file_id""",
+        (person_id, kind, start, end),
+    )
+    out = {}
+    for day, parts in groupby(found, key=lambda r: r[0]):
+        if day in without:
+            continue
+        rows = {(day, kind): [json.loads(text) for _, text in parts]}
+        times, values = _day_series(rows, day, kind)
+        zero = datetime.fromisoformat(day).replace(tzinfo=UTC).timestamp() - _offset(offsets, day)
+        edges = [bisect_left(times, zero + h * 3600) for h in range(25)]
+        hours = [
+            round(sum(values[a:b]) / (b - a), 1) if b > a else None
+            for a, b in zip(edges, edges[1:], strict=False)
+        ]
+        if any(v is not None for v in hours):
+            out[day] = hours
+    return out
+
+
 def records(
     conn: sqlite3.Connection, person_id: str, kind: str, start: str, end: str, curves: bool = True
 ) -> dict:
@@ -264,9 +304,15 @@ def records(
         "sleep": ("sleep", "nap", "disruption", "skin", "hr", "resp", "spo2", *OFFSET_FROM),
         "hrv": ("hrv", *OFFSET_FROM),
         "heart_rate": ("hr", "rhr", *OFFSET_FROM) if curves else ("rhr", *OFFSET_FROM),
+        "body_battery": ("bb", *OFFSET_FROM),
     }[kind]
     rows = _rows(conn, person_id, tuple(set(wanted)), _eve(start), end)
-    make = {"sleep": _sleep, "hrv": _hrv, "heart_rate": _heart_rate}[kind]
+    make = {
+        "sleep": _sleep,
+        "hrv": _hrv,
+        "heart_rate": _heart_rate,
+        "body_battery": _body_battery,
+    }[kind]
     out = {}
     for day in sorted({key[0] for key in rows if start <= key[0] <= end}):
         if (item := make(rows, day, curves)) is not None:
@@ -277,8 +323,8 @@ def records(
 def minutes(
     conn: sqlite3.Connection, person_id: str, day: str, kinds, start: int, end: int
 ) -> dict[str, list]:
-    """{kind: [(unix s, value), …]} of minute series (hr, resp, spo2) between start and end of
-    the night that ends on `day` (its evening and its day)."""
+    """{kind: [(unix s, value), …]} of minute series (hr, resp, spo2, stress, bb) between start
+    and end of the night that ends on `day` (its evening and its day)."""
     rows = _rows(conn, person_id, tuple(kinds), _eve(day), day)
     return {k: _series(rows, (_eve(day), day), k, start, end) for k in kinds}
 
@@ -295,9 +341,9 @@ def same_night(conn: sqlite3.Connection, person_id: str, day: str, span_ms) -> d
 
 
 def night_curves(item: dict, midnight_ms: float, conn, person_id: str, day: str) -> dict:
-    """The stages, respiration and SpO2 of a night from the files, in the night's local seconds
-    from its midnight, as nights.detail draws them: stages [[from, to, level]], resp and spo2
-    [[time, value]]."""
+    """The stages, respiration, SpO2 and stress of a night from the files, in the night's local
+    seconds from its midnight, as nights.detail draws them: stages [[from, to, level]], the
+    others [[time, value]]."""
     off = item.get("offset") or 0
     start, end = item["sleepStartTimestampGMT"] // 1000, item["sleepEndTimestampGMT"] // 1000
     zero = midnight_ms / 1000
@@ -305,8 +351,9 @@ def night_curves(item: dict, midnight_ms: float, conn, person_id: str, day: str)
     def local(t: float) -> int:
         return round(t + off - zero)
 
-    rows = _rows(conn, person_id, ("resp", "spo2"), _eve(day), day)
+    kinds = ("resp", "spo2", "stress")
+    rows = _rows(conn, person_id, kinds, _eve(day), day)
     out = {"stages": [[local(a), local(b), level] for a, b, level in item.get("stages") or []]}
-    for kind in ("resp", "spo2"):
+    for kind in kinds:
         out[kind] = [[local(t), v] for t, v in _series(rows, (_eve(day), day), kind, start, end)]
     return {k: v for k, v in out.items() if v}

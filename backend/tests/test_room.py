@@ -116,6 +116,22 @@ def test_read_from_hourly_and_five_minute_statistics(ha, conn):
     assert {r["label"]: r["counts"] for r in rows}["Activities with indoor conditions"] == {"a": 1}
 
 
+def test_fresh_activity_read_from_five_minute_statistics(ha, conn):
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
+    _activity(conn, 1, start=now - timedelta(minutes=70))  # ended 10 min ago
+    _activity(conn, 2, start=now - timedelta(minutes=80))  # ended 20 min ago
+    room.save(conn, {"temp": "sensor.t"}, ["indoor_ride"], history=True)
+    ha.hourly = {"sensor.t": [(now - timedelta(hours=2), 17.0)]}
+    assert room.process(conn) == 1  # only hourly ones: its hour is not written yet
+    assert room.of_activity(conn, 2) is None and room.pending(conn) == 2
+    ha.fine = {
+        "sensor.t": [(now - timedelta(minutes=80), 19.0), (now - timedelta(minutes=30), 21.0)]
+    }
+    room.process(conn)
+    assert room.of_activity(conn, 2)["temp_max"] == 21.0
+    assert room.of_activity(conn, 1) is None and room.pending(conn) == 1
+
+
 def test_history_or_only_activities_added_from_now(ha, conn):
     ha.hourly = {"sensor.t": [(START, 20.0)]}
     _activity(conn, 1)

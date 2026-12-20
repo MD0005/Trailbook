@@ -45,6 +45,7 @@ AQI_STEPS = {
 }
 MOLAR = {"no2": 46.01, "o3": 48.0, "so2": 64.07, "co": 28.01}  # g/mol, for ppm / ppb
 HOME_M = 300
+FRESH = timedelta(minutes=15)  # five-minute statistics are written within minutes
 SETTLE = timedelta(hours=2)  # an hour's statistics are written after it is over
 BATCH = 200
 
@@ -243,18 +244,20 @@ def _keep(c: sqlite3.Connection, activity_id: int, data: dict | None, away: bool
 
 
 def process(c: sqlite3.Connection, only: int | None = None) -> int:
-    """Read the pending activities (newest first, BATCH at most); how many were done. Without
-    an answer from Home Assistant they stay pending (OSError / ValueError)."""
+    """Read the pending activities (newest first, BATCH at most); how many were looked at. Read
+    FRESH after the end from five-minute statistics; a sensor that has only hourly ones waits
+    until SETTLE. Without an answer from Home Assistant they stay pending (OSError /
+    ValueError)."""
     cfg = config(c)
     if not homeassistant.available() or not cfg["sensors"] or not cfg["types"]:
         return 0
-    settled = datetime.now(UTC) - SETTLE
+    now = datetime.now(UTC)
     todo = []
     for row in _todo(c, cfg["types"], only, -1):
         start = _utc(row["start_time_utc"])
         end = start + timedelta(seconds=max(row["seconds"], 60))
-        if end < settled:
-            todo.append((row, start, end))
+        if end < now - FRESH:
+            todo.append((row, start, end, end > now - SETTLE))
         if len(todo) == BATCH:
             break
     if not todo:
@@ -265,12 +268,14 @@ def process(c: sqlite3.Connection, only: int | None = None) -> int:
     units = {s["entity"]: s["unit"] for s in known}
     entities = sorted(set(cfg["sensors"].values()))
     with hacards.Ws() as ws:
-        for row, start, end in todo:
+        for row, start, end, recent in todo:
             if not at_home(c, row["person_id"], start, end):
                 _keep(c, row["id"], None, away=True)
                 continue
             fine = _statistics(ws, entities, start, end, "5minute")
             rest = [e for e in entities if e not in fine]
+            if rest and recent:
+                continue  # its hour is not written yet: stays pending until SETTLE
             hourly = _statistics(ws, rest, start, end, "hour") if rest else {}
             _keep(c, row["id"], values(fine, hourly, cfg["sensors"], units, start, end))
     return len(todo)

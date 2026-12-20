@@ -214,7 +214,7 @@ The activity charts of both people, one column each (SPEC §10a), coupled on one
   Then one pair of charts (cumulative, then per period), each the full width, one under the
   other, for the metric picked in the **Data** badge at the right of the first chart's head:
   Distance (on entering the tab, kept while on it) | Activities | Elevation gain | Time | Steps
-  (daily data, the Type filter does not apply); the titles and icons follow the metric.
+  (daily data) | Garmin points (the Type filter does not apply to these two); the titles and icons follow the metric.
   The per-period charts (not the running totals) have a **Max** pill among the year pills, at
   its height (pushed aside like them when they would overlap): the highest week or month of all
   years in that year's colour; hovering it marks the point and the tooltip names the period and
@@ -226,6 +226,8 @@ The activity charts of both people, one column each (SPEC §10a), coupled on one
   hovered year bold (`tipAll`). X-axis Mixed (default): the per-period charts by month, the
   running totals by week — each chart its own group (its own x values, no shared crosshair); a
   click on a pill hides the series on all of them (`onToggle` / `api.toggleLine`).
+- Timeline: Garmin points (or badges), cumulative, and the cumulative tiles chart are one kind: a
+  filled line, 300 px, one pill at the last value, the choice as icons in the head.
 - **One left and right edge on a page**: groups built with the same `shared` object take the
   widest y axis and the widest pill column of all of them (`api.realign()` after the last one),
   so every plot starts and ends at the same x.
@@ -441,7 +443,9 @@ agree.
   the balanced range, amber outside, red when low); a column of weeks or months is judged by its
   average. The baseline is a pale band, Garmin's 7-day average a line. Pills, top down by value:
   Highest, 7-day avg, Avg, Lowest, then Out of balance (marks those nights) and Baseline (in the
-  colour of the band, which it shows alone). Under it the chart summary in three columns (MANUAL ›
+  colour of the band, which it shows alone). Under the axis a strip of icons, only when there is
+  one: illnesses and procedures (Health) and days with 3 000 km of flights or more (Travels),
+  each a link to its page. Under it the chart summary in three columns (MANUAL ›
   Chart summaries › HRV); a dip or stretch named in it marks those days on every chart.
 - **Resting heart rate** (220 px): dots and a smoothed trend (the fit of the weight trend); pills
   Highest, Avg, Lowest, Trend (the line alone).
@@ -473,7 +477,7 @@ agree.
   that have data are offered; every visit opens on Stress, else on Body Battery): the average stress
   of each hour (0-100, only what the watch measured), in the stress orange, between the 3rd and the
   97th percentile. Chips: Most stressful hour and Calmest hour (awake hours), Heaviest hours (the
-  awake cells in the top quarter: marks single cells). Needs the Garmin Connect sign-in.
+  awake cells in the top quarter: marks single cells). Needs the Garmin Connect sign-in or the watch's files.
 - **Training readiness** (260 px, last): a dot a day in the colour of Garmin's level (Prime from 95,
   High 75, Moderate 50, Low 25, Poor) on the faint bands of the levels, named in their corners; the
   tooltip names what it is made of. Chips, top down: Highest, Avg, Lowest, then Low days (marks

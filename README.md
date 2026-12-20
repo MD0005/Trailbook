@@ -383,7 +383,8 @@ The assistant gets 24 tools, and 4 more for Health when you share it:
 
 Sleep, HRV and Body Battery of the night come from Garmin Connect; training readiness, the
 sleep stages in time, stress through the day, Garmin's training status, endurance score, FTP,
-lactate threshold and race predictions need the optional Garmin Connect sign-in. Skin
+lactate threshold and race predictions need the optional Garmin Connect sign-in (the
+sleep stages and stress also come with the watch's files of a Garmin export). Skin
 temperature is not imported yet. The connection is plain HTTP: use it only in a network you trust and do not forward the port on your router.
 **What the assistant reads is sent to its provider.** How its numbers are worked out:
 [manual](docs/MANUAL.md#mcp-answers-to-an-ai-assistant).

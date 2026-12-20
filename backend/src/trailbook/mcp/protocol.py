@@ -47,8 +47,9 @@ restless moments, skin temperature change).
 5. get_recovery (training readiness, HRV, Body Battery, stress), get_training_status (Garmin's
 status and load) and get_fitness_markers (VO2 max, endurance score, FTP, lactate threshold, race
 predictions) are Garmin's own estimates. Readiness, stress through the day, the sleep stages
-and these three need the person's optional Garmin Connect sign-in: null or empty means not
-fetched (get_data_coverage says since when), never zero or a bad value.
+and these three need the person's optional Garmin Connect sign-in (the curves and stages also
+come from imported watch files): null or empty means not fetched (get_data_coverage says since
+when), never zero or a bad value.
 6. Each person chooses what to share: activities, sleep, travel, fitness, health (list_people:
 shares). Say when something is not shared; do not look for it through another tool.
 get_travel gives trips and stays from Google Maps Timeline: towns and countries, no

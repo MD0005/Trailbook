@@ -3,10 +3,11 @@
 A Garmin export (or the watch itself) holds them for the months before Garmin Connect's data
 starts: the nights (sleep stages and the sleep assessment, naps), the overnight HRV and its
 status, the night's skin temperature, sleep disruptions, VO2 max, and in monitoring files the
-day's heart rate, respiration, SpO2 and resting heart rate. `parse` turns a file into rows
-(local day, kind, data) for the `fit_wellness` table (minute series packed: `pack`); they sit
-beside Garmin Connect's data and never replace it. Times in the data are Unix seconds (UTC);
-a night belongs to the day of waking. Field meanings: docs/GARMIN-DATA.md.
+day's heart rate, respiration, SpO2, stress, Body Battery and resting heart rate. `parse`
+turns a file into rows (local day, kind, data) for the `fit_wellness` table (minute series
+packed: `pack`); they sit beside Garmin Connect's data and never replace it. Times in
+the data are Unix seconds (UTC); a night belongs to the day of waking. Field meanings:
+docs/GARMIN-DATA.md.
 """
 
 from __future__ import annotations
@@ -23,7 +24,14 @@ TYPE_METRICS, TYPE_SLEEP, TYPE_HRV, TYPE_SKIN, TYPE_SNAPSHOT = 44, 49, 68, 73, 7
 TYPES_MONITORING = (15, 32)
 TYPES = (TYPE_METRICS, TYPE_SLEEP, TYPE_HRV, TYPE_SKIN, TYPE_SNAPSHOT, *TYPES_MONITORING)
 
-KINDS = ("sleep", "nap", "hrv", "skin", "disruption", "vo2max", "hr", "resp", "spo2", "rhr")
+KINDS = ("sleep", "nap", "hrv", "skin", "disruption", "vo2max", "hr", "resp", "spo2", "rhr",
+         "stress", "bb")  # fmt: skip
+
+# Undocumented field of `stress_level`: the Body Battery. Checked against the timed values
+# (highest, lowest, start and end of the sleep) of Garmin's own daily summaries, 2021 to 2026:
+# the same number, at most 1 off.
+BODY_BATTERY_FIELD = 3
+BODY_BATTERY_STEP_S = 180  # it moves slowly: a reading every 3 min, as Garmin Connect gives it
 
 SLEEP_EVENT = 74  # event_mesgs: the start and the end of the sleep
 SCORES = {  # sleep_assessment field -> key
@@ -236,8 +244,9 @@ def unpack(data: dict) -> list[list]:
 
 
 def _monitoring(messages: dict, day) -> list:
-    """Heart rate (each minute it was written), respiration, SpO2 and resting heart rate, split
-    into local days. Invalid readings (0, negative, off the wrist) are left out."""
+    """Heart rate (each minute it was written), respiration, SpO2, stress, Body Battery and
+    resting heart rate, split into local days. Invalid readings (0, negative, off the wrist) are
+    left out; a stress or Body Battery of 0 is a value."""
     series: dict[tuple[str, str], list] = {}
 
     def add(kind: str, t: int | None, v) -> None:
@@ -257,6 +266,21 @@ def _monitoring(messages: dict, day) -> list:
     for m in messages.get("spo2_data_mesgs") or []:
         if m.get("mode") != "off_wrist":
             add("spo2", _unix(m.get("timestamp")), m.get("reading_spo2"))
+    kept = None
+    for m in messages.get("stress_level_mesgs") or []:
+        t = _unix(m.get("stress_level_time"))
+        if t is None:
+            continue
+        v, bb = m.get("stress_level_value"), m.get(BODY_BATTERY_FIELD)
+        if isinstance(v, (int, float)) and 0 <= v <= 100:  # negative: moving or not measured
+            series.setdefault((day(t), "stress"), []).append([t, v])
+        if (
+            isinstance(bb, int)
+            and 0 <= bb <= 100
+            and (kept is None or abs(t - kept) >= BODY_BATTERY_STEP_S)
+        ):
+            series.setdefault((day(t), "bb"), []).append([t, bb])
+            kept = t
     rows = [(d, k, pack(sorted(v), 1 if k == "resp" else 0)) for (d, k), v in series.items()]
     rhr: dict[str, dict] = {}
     for m in messages.get("monitoring_hr_data_mesgs") or []:

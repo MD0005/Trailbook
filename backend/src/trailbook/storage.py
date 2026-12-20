@@ -184,6 +184,7 @@ RECORDS: list[tuple[str, list[tuple]]] = [
             ),
             ("Endurance score", WEB, _by_person("garmin_web_data", "kind = 'endurance'")),
             ("Training status", WEB, _by_person("garmin_web_data", "kind = 'training_status'")),
+            ("Badges earned", WEB, _by_person("garmin_badge_days")),
         ],
     ),
     (

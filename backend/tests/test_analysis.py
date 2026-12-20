@@ -641,6 +641,87 @@ def test_session_facts(tdb):
     )  # the run the day before
     assert af["later"] == [] and af["m1"] is None  # the next run is weeks later
     assert af["form"]["after"] is not None and af["pending"] is False
+    assert af["illness"] is None and af["flight_km"] is None
+    assert f["seq"] == 1  # the second run: neighbours take turns with the wording
+    assert f["condition"] is None and f["stamina"] is None and f["route"] is None
     with TestClient(api.create_app(path)) as client:
         assert client.get(f"/api/activities/{aid}/session").json()["kind"] == f["kind"]
         assert client.get("/api/activities/99999/session").status_code == 404
+
+
+def test_session_usual_at_a_similar_heart_rate():
+    """The hour of the start and the cadence against the person's own sessions."""
+    from trailbook import session
+
+    def run(i, hour, speed, hr=150, cadence=170):
+        return {"avg_hr": hr, "avg_speed": speed, "avg_cadence": cadence, "avg_power": None,
+                "indoor": 0, "start_time_utc": f"2026-03-{i % 28 + 1:02d}T{hour:02d}:00:00Z",
+                "utc_offset_s": 0}  # fmt: skip
+
+    def eff(r):
+        return r["avg_speed"] / r["avg_hr"]
+
+    # 1 % faster with every hour of the day, whatever the heart rate
+    rows = [run(i, 8 + i % 12, 3.0 * (1 + 0.01 * (i % 12)) + 0.001 * (i % 3)) for i in range(36)]
+    late = session._hour(run(1, 20, 3.3), rows, eff)
+    assert late["later"] is True and late["gain"] == pytest.approx(0.06, abs=0.02)
+    assert session._hour(run(1, 8, 3.0), rows, eff)["gain"] < 0
+    assert session._hour(run(1, 14, 3.0), rows, eff) is None  # an average hour: nothing to say
+    assert session._hour(run(1, 20, 3.3), rows[:10], eff) is None  # too few
+    flat = [run(i, 8 + i % 12, 3.0 + 0.1 * (i * 7 % 5)) for i in range(36)]
+    assert session._hour(run(1, 20, 3.3), flat, eff) is None  # no trend
+
+    c = session._usual_cadence(run(1, 18, 3.3, cadence=180), rows)
+    assert c["median"] == 170 and c["n"] == 20 and c["speed_ratio"] > 1
+    assert session._usual_cadence(run(1, 18, 3.3, cadence=None), rows) is None
+
+
+def test_session_same_route(tdb):
+    """Earlier sessions on the same line count, another route from the same start does not."""
+    from trailbook import geo, session
+
+    _, c = tdb
+    _activity(c, "anna", "2026-01-07", speed=3.2)
+    _activity(c, "anna", "2026-01-08", speed=3.2)
+    ids = [
+        r[0]
+        for r in c.execute(
+            "SELECT id FROM activities WHERE category = 'run' ORDER BY start_time_utc"
+        )
+    ]
+    north = [(50.0 + i * 0.002, 19.0) for i in range(30)]
+    east = [(50.0, 19.0 + i * 0.003) for i in range(30)]
+    for aid, line, speed in zip(
+        ids, (north, east, north, north), (3.0, 3.0, 3.0, 3.3), strict=True
+    ):
+        c.execute(
+            """UPDATE activities SET start_lat = 50.0, start_lon = 19.0, distance_m = 10000,
+                      avg_speed = ?, avg_hr = 150, workout = 'easy' WHERE id = ?""",
+            (speed, aid),
+        )
+        c.execute("DELETE FROM tracks WHERE activity_id = ?", (aid,))
+        c.execute(
+            "INSERT INTO tracks (activity_id, polyline, point_count) VALUES (?, ?, 30)",
+            (aid, geo.encode_polyline(line)),
+        )
+    a = c.execute("SELECT * FROM activities WHERE id = ?", (ids[-1],)).fetchone()
+    r = session._same_route(c, a, "run")
+    assert r["n"] == 2 and r["faster"] == 0 and r["usual_speed"] == 3.0
+    assert r["last"]["id"] == ids[2]
+    first = c.execute("SELECT * FROM activities WHERE id = ?", (ids[0],)).fetchone()
+    assert session._same_route(c, first, "run") is None  # nothing before it
+
+
+def test_session_cadence_of_a_ride_at_the_same_power():
+    """Cadence slipping while power holds is found; easing off with the power is not it."""
+    from trailbook import session, workout
+
+    n = 5400
+    f = workout.Features(fam="ride", n=n, spd=[8.0] * n, pw=[200.0] * n, hr=[140] * n,
+                         alt=[None] * n, dist=[8.0 * i for i in range(n)], motion=[True] * n,
+                         grade=None, epw=None, ll=None, has_power=True)  # fmt: skip
+    cad = [90.0] * 3600 + [80.0] * 1800
+    out = session._cadence(f, cad, session._Clock(0))
+    assert out["early"] == 90 and out["late"] == pytest.approx(80, abs=1) and out["power"] == 200
+    f.pw = [200.0] * 3600 + [120.0] * 1800
+    assert session._cadence(f, cad, session._Clock(0)) is None

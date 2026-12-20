@@ -27,7 +27,7 @@ import time
 import zlib
 from datetime import UTC, date, datetime, timedelta
 
-from . import analysis, db, garminecg, homeassistant, importer, merge
+from . import analysis, db, garminbadges, garminecg, homeassistant, importer, merge
 
 log = logging.getLogger("trailbook.garmin-extended")
 
@@ -922,6 +922,9 @@ async def _run_person(conn, row, lib, today, progress, gap, now, force=False) ->
                     await _fetch_snapshots(conn, client, lib, pid, names, gap)
                     await _fetch_gear_use(conn, client, lib, pid, names, gap)
                     await _fetch_history(conn, client, lib, pid, names, floor, today, gap)
+                    await garminbadges.fetch(
+                        conn, client, lib, _base(lib), pid, names["name"], floor, today, gap
+                    )
                 break
             except lib.GarminAuthError:
                 if attempt == 2 or not row["password"]:
@@ -950,6 +953,8 @@ async def _run_person(conn, row, lib, today, progress, gap, now, force=False) ->
             "Extra data of %s: done, %s of %s days had data; %s",
             pid, got, len(days),
             f"{left} older days to go, the next run in {BACKLOG_EVERY_H} h" if left
+            else f"badges still searched for, the next run in {BACKLOG_EVERY_H} h"
+            if _backlog(conn, pid, today)
             else "up to date, the next run in a day",
         )  # fmt: skip
     except lib.GarminMFARequired:
@@ -982,8 +987,10 @@ def _remaining(conn: sqlite3.Connection, person_id: str, today: date) -> int:
 
 
 def _backlog(conn: sqlite3.Connection, person_id: str, today: date) -> bool:
-    """Are older days still to be fetched?"""
-    return _remaining(conn, person_id, today) > 0
+    """Are older days, or the days of repeated badges, still to be fetched?"""
+    return _remaining(conn, person_id, today) > 0 or bool(
+        garminbadges.to_search(conn, person_id, _floor(conn, person_id, today), today)
+    )
 
 
 def next_run_at(conn: sqlite3.Connection) -> datetime | None:

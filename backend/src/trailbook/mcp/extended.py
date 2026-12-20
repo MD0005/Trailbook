@@ -123,8 +123,9 @@ def _recovery_day(ctx: Ctx, pid: str, wanted: str) -> dict:
             )
         ],  # fmt: skip
         "notes": [
-            "Readiness, its parts and the hourly stress need the Garmin Connect sign-in; "
-            "Garmin keeps the hourly heart rate and Body Battery only for the last months.",
+            "Readiness and its parts need the Garmin Connect sign-in. The hourly values are "
+            "Garmin Connect's (stress: of the sign-in), which keeps them only for the last "
+            "months; older days have them when the watch's files were imported.",
             "HRV, resting heart rate and Body Battery belong to the day of waking up.",
         ],
     }

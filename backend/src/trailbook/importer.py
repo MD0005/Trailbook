@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import logging
@@ -9,7 +10,9 @@ import os
 import shutil
 import sqlite3
 import zipfile
+import zlib
 from collections.abc import Callable, Iterator
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -74,6 +77,8 @@ UNASSIGNED = "_unassigned"
 
 # Files read in folders, ZIPs and uploads: FIT, GPX and TCX, also gzipped (Strava exports).
 ACTIVITY_SUFFIXES = trackfile.ACTIVITY_SUFFIXES
+# Disk space an upload must leave free
+UPLOAD_FREE_MARGIN = 256 * 1024**2
 # Two activities of one person that start this close are the same activity (e.g. a Strava
 # copy of a watch activity). Used for imports and for Garmin Connect matching.
 SAME_START_S = 120
@@ -428,8 +433,89 @@ def zip_members(zf: zipfile.ZipFile) -> list[str]:
     return sorted(files + manual)
 
 
+def _nested_zips(zf: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+    return [i for i in zf.infolist() if not i.is_dir() and i.filename.lower().endswith(".zip")]
+
+
+def from_nested(zip_member: str | None) -> bool:
+    """Was this member of an upload inside a ZIP of the ZIP (a Garmin account export)?"""
+    return ".zip/" in (zip_member or "").lower()
+
+
+def _flatten_zip(path: Path) -> None:
+    """A Garmin account export holds the watch's files in ZIPs inside the ZIP: rewrite the
+    stored upload with those files themselves, named `<inner ZIP>/<file>` (`from_nested`).
+    Only files the importer reads are kept. An inner ZIP that cannot be read is left out; one
+    level deep. A ZIP without inner ZIPs, and a Strava export, stay as they are."""
+    with zipfile.ZipFile(path) as zf:
+        inner = _nested_zips(zf)
+        if not inner or strava.find_csv(zf.namelist()):
+            return
+        flat, part = path.with_suffix(".flat.tmp"), path.with_suffix(".inner.tmp")
+
+        def room(size: int) -> None:
+            if shutil.disk_usage(path.parent).free < size + UPLOAD_FREE_MARGIN:
+                raise OSError(errno.ENOSPC, "not enough free space on the disk")
+
+        def copy(src: zipfile.ZipFile, info: zipfile.ZipInfo, out: zipfile.ZipFile, name: str):
+            with (
+                src.open(info) as fh,
+                out.open(name, "w", force_zip64=info.file_size > 0x7FFFFFFF) as dst,
+            ):
+                shutil.copyfileobj(fh, dst, 1 << 20)
+
+        try:
+            # the fastest compression: an export holds tens of thousands of files
+            with zipfile.ZipFile(flat, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as out:
+                for name in dict.fromkeys(zip_members(zf)):
+                    copy(zf, zf.getinfo(name), out, name)
+                for info in inner:
+                    # the inner ZIP on the disk for a moment, and its files packed again
+                    room(2 * info.file_size)
+                    try:
+                        with zf.open(info) as src, part.open("wb") as dst:
+                            shutil.copyfileobj(src, dst, 1 << 20)
+                        with zipfile.ZipFile(part) as nested:
+                            for name in dict.fromkeys(zip_members(nested)):
+                                copy(nested, nested.getinfo(name), out, f"{info.filename}/{name}")
+                    except (zipfile.BadZipFile, zlib.error, RuntimeError) as exc:
+                        log.warning("upload: %s inside the ZIP was not read to its end: %s",
+                                    Path(info.filename).name, exc)  # fmt: skip
+        except BaseException:
+            flat.unlink(missing_ok=True)
+            raise
+        finally:
+            part.unlink(missing_ok=True)
+    os.replace(flat, path)
+
+
+class OpenZip:
+    """Keeps the last ZIP open while a queue reads its members one by one: the list of a ZIP
+    with tens of thousands of files is then read once, not once per file."""
+
+    def __init__(self):
+        self._key = self._zf = None
+
+    def get(self, path: Path) -> zipfile.ZipFile:
+        st = path.stat()
+        key = (str(path), st.st_size, st.st_mtime_ns)
+        if key != self._key:
+            self.close()
+            self._zf, self._key = zipfile.ZipFile(path), key
+        return self._zf
+
+    def close(self) -> None:
+        if self._zf is not None:
+            self._zf.close()
+        self._key = self._zf = None
+
+
 def read_file_bytes(
-    root: Path | None, rel_path: str, zip_member: str, uploads_dir: Path | None = None
+    root: Path | None,
+    rel_path: str,
+    zip_member: str,
+    uploads_dir: Path | None = None,
+    zips: OpenZip | None = None,
 ) -> bytes:
     if rel_path.startswith(UPLOADS_PREFIX):
         if uploads_dir is None:
@@ -444,7 +530,7 @@ def read_file_bytes(
         raise OSError("the file is outside the watched folder")
     limit = trackfile.MAX_UNPACKED_BYTES
     if zip_member:
-        with zipfile.ZipFile(path) as zf:
+        with nullcontext(zips.get(path)) if zips else zipfile.ZipFile(path) as zf:
             if zf.getinfo(zip_member).file_size > limit:
                 raise trackfile.TrackFileError("file too large once unpacked")
             data = zf.read(zip_member)
@@ -569,10 +655,12 @@ def register_upload(
     `date_from` / `date_to` (YYYY-MM-DD, both ends included): of a Strava export only the
     activities whose date in activities.csv is in the range; members without a date are kept.
     A Strava export is then cut down to the queued files and its activities.csv (photos and
-    the activities left out are not kept); an upload with nothing to import is deleted."""
+    the activities left out are not kept); an upload with nothing to import is deleted.
+    Of a Garmin account export only the watch's files are kept (`_flatten_zip`)."""
     rel = UPLOADS_PREFIX + path.relative_to(uploads_dir).as_posix()
     csv_name = None
     if path.suffix.lower() == ".zip":
+        _flatten_zip(path)
         with zipfile.ZipFile(path) as zf:
             members = zip_members(zf)
             csv_name = strava.find_csv(zf.namelist())
@@ -686,6 +774,14 @@ def run_queue(
 ) -> ImportResult:
     """Process all files with status `new`, oldest first, committing after each file."""
     root = Path(root) if root else None
+    zips = OpenZip()
+    try:
+        return _run_queue(conn, root, progress, limit, uploads_dir, zips)
+    finally:
+        zips.close()
+
+
+def _run_queue(conn, root, progress, limit, uploads_dir, zips: OpenZip) -> ImportResult:
     result = ImportResult()
     done: set[int] = set()
     # Files uploaded while the queue runs are picked up in another round.
@@ -703,7 +799,7 @@ def run_queue(
         offset = len(done)
         for i, row in enumerate(rows, start=offset + 1):
             done.add(row["id"])
-            outcome = import_file(conn, root, row, uploads_dir)
+            outcome = import_file(conn, root, row, uploads_dir, zips)
             setattr(result, _RESULT_FIELD[outcome], getattr(result, _RESULT_FIELD[outcome]) + 1)
             if progress:
                 progress(i, offset + len(rows), row, outcome)
@@ -718,10 +814,14 @@ _RESULT_FIELD = {
 
 
 def import_file(
-    conn: sqlite3.Connection, root: Path | None, row: sqlite3.Row, uploads_dir: Path | None = None
+    conn: sqlite3.Connection,
+    root: Path | None,
+    row: sqlite3.Row,
+    uploads_dir: Path | None = None,
+    zips: OpenZip | None = None,
 ) -> str:
     """Import one file row. Returns the resulting status."""
-    status = _import_file(conn, root, row, uploads_dir)
+    status = _import_file(conn, root, row, uploads_dir, zips)
     if status == "duplicate":
         # A Strava copy of an activity we already have still brings its title and text.
         csv_row = _strava_row(row, root, uploads_dir)
@@ -809,7 +909,11 @@ def apply_connect_title(conn: sqlite3.Connection, activity_id: int) -> None:
 
 
 def _import_file(
-    conn: sqlite3.Connection, root: Path | None, row: sqlite3.Row, uploads_dir: Path | None
+    conn: sqlite3.Connection,
+    root: Path | None,
+    row: sqlite3.Row,
+    uploads_dir: Path | None,
+    zips: OpenZip | None = None,
 ) -> str:
     file_id = row["id"]
     csv_row = _strava_row(row, root, uploads_dir)
@@ -823,7 +927,7 @@ def _import_file(
         sha = hashlib.sha256(f"strava:{csv_row.activity_id}".encode()).hexdigest()
         return _store_other(conn, row, parsed, sha)
     try:
-        data = read_file_bytes(root, row["rel_path"], row["zip_member"], uploads_dir)
+        data = read_file_bytes(root, row["rel_path"], row["zip_member"], uploads_dir, zips)
     except (OSError, KeyError, zipfile.BadZipFile, trackfile.TrackFileError) as exc:
         return _set_status(conn, file_id, "error", error=f"cannot read file: {exc}")
 
@@ -888,6 +992,20 @@ def _import_file(
     if replace_id is None:
         # A GPX/TCX or manual copy of this recording (e.g. from Strava) is replaced by it.
         replace_id = same_start(conn, person_id, parsed.start_time, copies_only=True)
+    if existing is None and from_nested(row["zip_member"]):
+        # A Garmin account export only fills gaps: what the person deleted stays deleted, and
+        # an activity already there at that time (from Garmin Connect above all) stays as it is.
+        if _was_removed(conn, person_id, sha, parsed.fit_uid):
+            return _set_status(
+                conn, file_id, "skipped", sha=sha, fid=fid, skip_reason="activity deleted before"
+            )
+        if replace_id is None or _from_connect(conn, replace_id):
+            same = replace_id or same_start(conn, person_id, parsed.start_time)
+            if same is not None:
+                return _set_status(
+                    conn, file_id, "duplicate", sha=sha, fid=fid, fit_uid=parsed.fit_uid,
+                    activity_id=same,
+                )  # fmt: skip
 
     if csv_row is not None:
         strava.apply(parsed, csv_row, from_file_only=False)
@@ -916,6 +1034,31 @@ def _import_file(
         conn.execute("ROLLBACK")
         raise
     return "imported"
+
+
+def _was_removed(conn: sqlite3.Connection, person_id: str, sha: str, fit_uid: str) -> bool:
+    """Did the person delete the activity of this file (the same bytes or the same recording)?"""
+    return any(
+        conn.execute(
+            f"""SELECT 1 FROM files WHERE {column} = ? AND person_id = ?
+                  AND (status = 'removed' OR prev_status = 'removed') LIMIT 1""",
+            (value, person_id),
+        ).fetchone()
+        for column, value in (("sha256", sha), ("fit_uid", fit_uid))
+    )
+
+
+def _from_connect(conn: sqlite3.Connection, activity_id: int) -> bool:
+    """Was the activity downloaded from Garmin Connect?"""
+    return (
+        conn.execute(
+            """SELECT 1 FROM files f JOIN garmin_activities g
+                   ON g.file_rel = f.rel_path AND g.person_id = f.person_id
+               WHERE f.activity_id = ? LIMIT 1""",
+            (activity_id,),
+        ).fetchone()
+        is not None
+    )
 
 
 def _store_monitoring(conn: sqlite3.Connection, file_id: int, data: bytes) -> None:
@@ -983,21 +1126,23 @@ def backfill_body(
     return len(rows)
 
 
-WELLNESS_VERSION = 2  # files.wellness_version: the wellness values of the file were read
-# (2: a sleep file without a local offset keeps none)
+WELLNESS_VERSION = 3  # files.wellness_version: the wellness values of the file were read
+# (2: a sleep file without a local offset keeps none; 3: stress and Body Battery of the day)
 
 
 def _store_wellness(conn: sqlite3.Connection, file_id: int, data: bytes) -> None:
     """Nights, HRV, skin temperature, sleep disruptions, VO2 max and the day's heart rate,
     respiration and SpO2 of a skipped FIT file (fitwellness.py); the file stays `skipped`. A
-    file that cannot be read adds nothing, and nothing of Garmin Connect's data is touched."""
+    file that cannot be read adds nothing and loses nothing read from it before, and nothing
+    of Garmin Connect's data is touched."""
     try:
         rows = fitwellness.parse(data)
     except Exception:  # the SDK raises a variety of exception types
         rows = []
     conn.execute("BEGIN")
     try:
-        conn.execute("DELETE FROM fit_wellness WHERE file_id = ?", (file_id,))
+        if rows:
+            conn.execute("DELETE FROM fit_wellness WHERE file_id = ?", (file_id,))
         conn.executemany(
             "INSERT OR REPLACE INTO fit_wellness (file_id, day, kind, data) VALUES (?, ?, ?, ?)",
             [(file_id, d, k, json.dumps(v, separators=(",", ":"))) for d, k, v in rows],
@@ -1083,6 +1228,11 @@ def _store_other(
             conn, file_id, "duplicate", sha=sha, fit_uid=parsed.fit_uid,
             activity_id=existing["id"],
         )  # fmt: skip
+    if existing is None and from_nested(row["zip_member"]):
+        if _was_removed(conn, person_id, sha, parsed.fit_uid):
+            return _set_status(
+                conn, file_id, "skipped", sha=sha, skip_reason="activity deleted before"
+            )
     if existing is None:
         same = same_start(conn, person_id, parsed.start_time)
         if same is not None:

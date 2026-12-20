@@ -85,6 +85,14 @@ function gearOrder(lists, off) {
   }
 }
 
+// The Retired toggle of a table row, and the toggles marked as the rows are.
+const gearRetireBadge = (key, what) => `<button class="badge" data-retire="${esc(key)}" data-tip="${what} is faded and listed last, here and in the chart, and has no card on top">Retired</button>`;
+const gearMarkRetired = (table, off) => table.querySelectorAll("[data-retire]").forEach((b) => {
+  const on = off.has(b.dataset.retire);
+  b.classList.toggle("on", on);
+  b.setAttribute("aria-pressed", on);
+});
+
 // The cards on top, drawn anew (the old row's size watcher ends with it).
 function gearCards(items, opts) {
   const old = view.querySelector(".gear-rings");
@@ -201,11 +209,7 @@ async function renderGear(params, sw) {
     });
     const rowsOf = (sel) => [...view.querySelectorAll(sel)];
     gearOrder([trs, rowsOf(".gear-ylab"), rowsOf(".gear-row")], off);
-    table.querySelectorAll("[data-retire]").forEach((b) => {
-      const on = off.has(b.dataset.retire);
-      b.classList.toggle("on", on);
-      b.setAttribute("aria-pressed", on);
-    });
+    gearMarkRetired(table, off);
   };
   const join = head.querySelector("[data-gear-join]");
   const drawJoin = () => {
@@ -396,7 +400,7 @@ function gearTable(devices) {
     { key: "first", label: "First used", icon: "date", render: (d) => day(d.first) },
     { key: "last", label: "Last used", icon: "date", render: (d) => day(d.last) },
     { key: "notes", label: "", cls: "actions", render: (d) => gnBadge("device", d, d.key, d.name) },
-    { key: "retired", label: "", cls: "actions", render: (d) => `<button class="badge" data-retire="${esc(d.key)}" data-tip="A retired device is faded and listed last, here and in the chart, and has no card on top">Retired</button>` },
+    { key: "retired", label: "", cls: "actions", render: (d) => gearRetireBadge(d.key, "A retired device") },
   ];
   return tableHtml(columns, devices, {}, devices.length);
 }

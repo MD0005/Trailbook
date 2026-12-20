@@ -34,6 +34,7 @@
   --m-stress: #ea7a0c;
   --m-speed: #3f7ae0;
   --m-weight: #6b7f9e;
+  --m-badge: #be185d;
   --map-halo: #ffffff;     /* outline of route lines, dots and markers on maps */
   color-scheme: light;
 }
@@ -69,6 +70,7 @@
   --m-stress: #fdab5c;
   --m-speed: #86aef5;
   --m-weight: #9bb0cf;
+  --m-badge: #e0408a;
   color-scheme: dark;
 }
 
@@ -659,6 +661,7 @@ body.fullmap .heat-overlay { right: var(--sbw, 0px); }
 .tb-metric-icon.m-temp { color: var(--m-temp); }
 .tb-metric-icon.m-speed { color: var(--m-speed); }
 .tb-metric-icon.m-weight { color: var(--m-weight); }
+.tb-metric-icon.m-badge { color: var(--m-badge); }
 .tb-metric-icon.m-elev { color: var(--m-elev); }
 .tb-metric-icon.m-cadence { color: var(--m-cadence); }
 .tb-metric-icon.m-energy { color: var(--m-energy); }
@@ -3061,7 +3064,9 @@ i.wb-age-now { background: var(--c); } i.wb-age-goal { background: #e8833a; } i.
 .pick-item:disabled { opacity: .55; cursor: default; }
 
 /* Gear › notes and service of a device or an equipment (gearnotes.js) */
+button.gn-icon { position: relative; margin-right: 8px; }
 button.gn-icon.on { color: var(--accent); }
+.gn-count { position: absolute; left: calc(100% - 5px); top: 0; font-size: 10px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
 .gn-dialog { width: min(760px, calc(100vw - 32px)); padding: 0; overflow: hidden; border-radius: 14px; }
 .gn-dialog > * { margin-left: 20px; margin-right: 20px; }
 .gn-dialog .wo-head { margin: 0; padding: 16px 20px; gap: 10px; border-bottom: 1px solid var(--line); background: var(--surface-2); }

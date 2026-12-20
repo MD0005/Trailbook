@@ -1160,6 +1160,39 @@ MIGRATIONS: list[str] = [
     CREATE INDEX fit_wellness_day ON fit_wellness(kind, day);
     ALTER TABLE files ADD COLUMN wellness_version INTEGER NOT NULL DEFAULT 0;
     """,
+    # v72 — Garmin badges and their points (garminbadges.py, the Garmin Connect sign-in): each
+    # badge with how many times it was earned, the days of those times (`sure`: from Garmin's
+    # answer for that day, else the last day of the list) and the days already searched for them.
+    """
+    CREATE TABLE garmin_badges (
+        person_id  TEXT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+        badge_id   INTEGER NOT NULL,
+        key        TEXT,
+        name       TEXT NOT NULL,
+        points     INTEGER NOT NULL DEFAULT 0,
+        category   INTEGER,
+        difficulty INTEGER,
+        times      INTEGER NOT NULL DEFAULT 1,
+        first_day  TEXT,
+        last_day   TEXT NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (person_id, badge_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE garmin_badge_days (
+        person_id TEXT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+        badge_id  INTEGER NOT NULL,
+        day       TEXT NOT NULL,
+        sure      INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (person_id, badge_id, day)
+    ) WITHOUT ROWID;
+    CREATE TABLE garmin_badge_search (
+        person_id TEXT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+        day       TEXT NOT NULL,
+        done      INTEGER NOT NULL DEFAULT 0,
+        tries     INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (person_id, day)
+    ) WITHOUT ROWID;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

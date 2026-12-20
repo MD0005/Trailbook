@@ -125,7 +125,8 @@ Settings (Home Assistant app).
 
 - The mean of each sensor over the activity's time, weighted by the time each statistics period
   overlaps it: five-minute statistics (Home Assistant keeps them about 10 days), else hourly
-  long-term ones.
+  long-term ones. Read 15 minutes after the activity ends; a sensor with only hourly
+  statistics waits two hours, until its last hour is written.
 - Temperature range: the lowest and highest of those period means.
 - NO₂, O₃, SO₂ and CO in ppm or ppb are turned into µg/m³ at 25 °C.
 - **AQI**: European AQI, the worst of PM2.5, PM10, NO₂, O₃ and SO₂, linear between the band
@@ -337,8 +338,12 @@ end along the line and the values (the class too) recompute. Not saved.
 
 **Hills**: lines at the turning points of the profile — a top or a foot counts once the
 altitude has moved away from it by 12 % of the activity's altitude range, at least 15 m (a
-500 m range: 60 m); smaller wiggles stay inside a climb or a descent. No turning point inside
-the activity: the hill repeat bouts the training type detection stored. Every climb gets
+500 m range: 60 m); smaller wiggles stay inside a climb or a descent. A climb that has no class
+as a whole (a long gentle approach to a steep wall) gets lines around its part that has one:
+of all its stretches, the one with a class and the most gain × grade, so the stretch takes in
+what is around it only while that is at least half as steep; a rest that gains less than the
+turning-point step joins it while it keeps a class, and the rest is searched the same way. No turning point inside the activity:
+the hill repeat bouts the training type detection stored. Every climb gets
 values, with its class when it has one.
 
 **Values of a climb** (in the strip on Hills, in the tag elsewhere): the gain and the class
@@ -490,6 +495,13 @@ takes longer.
   virtual. Kinds from the hour's WMO weather code: Clear 0–1, Cloudy 2–3, Fog 45–48, Rain 51–67
   and 80–82, Snow 71–77 and 85–86, Thunderstorm 95+. Unknown: the weather is fetched when the
   activity is opened, not yet for this one.
+- **Garmin points** (with the Garmin Connect sign-in): the points Garmin gives for its badges (1, 2, 4
+  or 8 by difficulty). A repeated badge counts its points every time, so the total is the one in
+  Garmin Connect; **Badges** counts every time too, so it can be more than the number of different
+  badges. Garmin's list gives only the last day of a repeated badge: its earlier days are looked
+  for 90 days at a time, every 3 hours, so after the sign-in (or the update that added this) the
+  older years fill in over some days. Points without a known day are not on the chart; its title's
+  tooltip says how many. The Type filter does not apply.
 - **Explorer tiles** strip (the tiles of the routes in the period, chosen size): Max square and
   Max cluster as on Map › Explorer tiles; Cluster tiles = tiles whose four neighbours are visited;
   Cluster span = the max cluster's width or height in tiles, the larger; Connected tiles = the
@@ -548,7 +560,8 @@ takes longer.
 
 ## Gear › Equipment (Home Assistant app, or the Garmin Connect sign-in)
 
-- **Notes and service** (wrench badge in the table, Electronics and Equipment alike): one list
+- **Notes and service** (wrench badge in the table with the number of entries, Electronics and
+  Equipment alike): one list
   of entries per device or equipment, each a date (chosen when adding, today by default) and a
   text; a service is just an entry. The window shows, oldest first, the date, the use up to
   that day, the use since and the text. Use is time for a device (the time of the activities
@@ -568,6 +581,9 @@ takes longer.
   sees it (the gear's number or distance changed; at the latest within a week) and the pairing
   follows. Small icons in the table show where an item's numbers come from.
 
+- **Retired**: as in Electronics — the equipment is faded and listed last, or hidden (Options),
+  and has no card. Gear retired in Garmin Connect is marked at once; what you choose here wins
+  over it and changes nothing in Garmin.
 - **How fresh**: Home Assistant is asked at most every 3 hours, for the last 90 days (a new
   sensor: its whole history, once), so a new activity or a change of gear can take up to 3
   hours to show here.
@@ -731,16 +747,23 @@ Battery curves, which come from the key).
 - **Nights from the watch's files**: a day Garmin Connect has nothing of (before its data starts)
   is read from the sleep, HRV and monitoring files of a Garmin export; a day is never taken from
   both. A night of Garmin Connect without curves (Garmin keeps them only for months) keeps its
-  numbers and takes the missing curves from the watch: heart rate, breathing and Pulse Ox during
-  its sleep, the stages and HRV only when the watch has the same night (start and end within
-  15 minutes). The heart rate by hour takes the watch's curve the same way. The night page says
+  numbers and takes the missing curves from the watch: heart rate, breathing, Pulse Ox, stress and
+  Body Battery during its sleep, the stages and HRV only when the watch has the same night (start and end within
+  15 minutes). Heart rate, Body Battery and stress by hour take the watch's curve the same way,
+  each on its own and only for a day Garmin Connect has no readings of. The night page says
   where a night came from when you point at its times. A night of the files has no sleep need
-  and no Body Battery. The watch rates the score's parts as numbers; they become Garmin's words at
+  and no Body Battery charged. The watch rates the score's parts as numbers; they become Garmin's words at
   Excellent from 90, Good from 80, Fair from 60 (restlessness from 80, 70 and 60, as Garmin
   Connect rates the same nights), and the stage shares are the stage's time against the time
   asleep. The night's heart rate, breathing and Pulse Ox are the average, lowest and highest
   of the watch's minute readings during the sleep (Pulse Ox comes out 1–2 % below Garmin's).
   The resting heart rate is the watch's value of that day.
+
+- **Garmin account export** (Settings › Data sources, the whole ZIP as Garmin sends it): its files
+  only fill gaps in the same way. What Garmin Connect gave is never changed, activities already
+  there are skipped and activities you deleted do not come back. The JSON files of the export
+  (daily summaries) are not read. In Settings › Imported a file that gave sleep, heart rate,
+  stress or other daily values is marked *health data*; *skipped* are files nothing was read from.
 
 - **Sleep score** (0–100) and the ratings of its parts are Garmin's. Garmin gives the parts only as
   words, so a line has four heights: Poor 1, Fair 2, Good 3, Excellent 4. Poor ends right after
@@ -779,15 +802,15 @@ Battery curves, which come from the key).
   their mean. **Restlessness card**: "usually" is the mean number of restless moments of the
   other nights around (up to 30 before and 30 after).
 - Garmin keeps the curves (heart rate, HRV, Body Battery) only for the last months; older nights
-  show the tiles without them. Stress, breathing and the sleep stages over the night are not
-  available from Garmin Connect.
+  show the tiles without them, unless the watch's files of those nights were imported. The
+  stress, breathing and sleep stages over the night need the sign-in or the watch's files.
 
 ## Wellbeing › Stress & recovery
 
 Everything comes from Garmin Connect. A night belongs to the day you wake up; days are the watch's
 local days. A day Garmin Connect has nothing of takes HRV with its baseline, the resting heart
-rate and the heart rate by hour from the watch's files (see Sleep); Body Battery and stress
-stay empty there.
+rate and the heart rate, Body Battery and stress by hour from the watch's files (see Sleep); the
+day's Body Battery (low, high, charged, drained) and time in each stress level stay empty there.
 
 - **Averaging**: a column is a day up to 60 days, a week (Monday to Sunday) up to 52 of them, then
   a month. Every value is the average of the days in it that have it; HRV, the baseline, resting
@@ -795,7 +818,9 @@ stay empty there.
 - **HRV**: the night's average (ms), Garmin's 7-day average and its balanced range (baseline) for
   that night. A night is *balanced* inside the range, *unbalanced* between the low limit and the
   range or above it, *low* under the low limit (Garmin's own status when it gives one). A column of
-  several nights takes the state of its average.
+  several nights takes the state of its average. The plane under the axis: a day with flights of
+  3 000 km or more together (the day of departure). Distance stands for a hard travel day, not
+  for the time zones crossed: a long flight south crosses few of them.
 - **Resting heart rate**: Garmin's value for the day. The trend is the same fit as the weight's:
   a line fitted to the days around each one, the near ones counting most.
 - **Body Battery**: the lowest and the highest level of the day, what it charged and drained
@@ -808,13 +833,14 @@ stay empty there.
   tiles, the gauge and the lines.
 - **By hour**: the average of the readings in each local hour (heart rate about every 2 minutes,
   Body Battery every quarter of an hour); a row of weeks or months averages the same hour of
-  its days. Garmin keeps these curves for the last months only, so earlier rows stay blank.
+  its days. Garmin keeps these curves for the last months only: earlier rows come from the
+  watch's files (Body Battery every 3 minutes) or stay blank.
   *Biggest drain* is the awake hour in which the average Body Battery fell most against the hour
   before; *Heaviest hours* marks the cells (an hour of a row) whose Body Battery fell, against the hour before, by at
   least the upper quartile of all falls while awake (at least 8 falls are needed); *Peak hour* and *Calmest hour* count the awake hours only (hours inside a sleep window
   are left out); an hour needs readings on a quarter of the rows. The sleep frames are Garmin's
   sleep windows (the evening part on the row before); on weeks and months the average window.
-- **Stress by hour** (with the Garmin Connect sign-in): Garmin measures stress about every 3 minutes;
+- **Stress by hour** (from the Garmin Connect sign-in, else the watch's files, a reading a minute): Garmin measures stress about every 3 minutes;
   the readings of an hour are averaged (activity and other times it could not tell are left out).
   *Most stressful hour* and *Calmest hour* count the awake hours only; *Heaviest hours* marks the
   awake cells in the top quarter of all of them (at least 8 are needed).
@@ -865,7 +891,8 @@ age. *Your age* is the age in Garmin Connect. Not every account or watch has it.
 ## Wellbeing › Body
 
 - **Weigh-ins** come from a scale's FIT files and from Garmin Connect (scale and manual entries);
-  a value not measured (0) is left out. One weigh-in from both (the same minute) counts once.
+  a value not measured (0) is left out. One weigh-in from both (the same minute) counts once, with Garmin Connect's
+  values; the file adds what those lack.
   A full body composition has the fat %; muscle and bone are the scale's kg.
 - **Layers** (share of the weight): fat = fat %; muscle = muscle kg ÷ weight; bone = bone kg ÷
   weight. The rest of the weight (organs, skin, water outside the muscles) is not drawn.
@@ -1080,94 +1107,136 @@ rules, not AI: the same days always give the same text).
   rule; a drift below 0 explained once). Under 5 sessions of each sport: "too few to read a
   trend". One session is never a finding: drift is noisy. Temperatures are the hourly weather
   of the place (Activity › Weather), not the watch's sensor, which the wrist warms.
-- **Before** (activity page, the first column of the card under Route; `session.before`):
-  what was true going into the session, against the person's own usual of the 28 days before.
+- **What is ordinary for you** (`usual.py`; the columns under Route and the HRV text). The limits
+  are the same rule for everyone, applied to each person's own history, never fixed numbers taken
+  from one person:
+  - **A reading** (resting heart rate, sleep, stress): its usual is the median of the 28–30 days
+    before, its swing a robust standard deviation (median deviation × 1,48, from 14 days).
+    Outside one swing it is raised, outside two clearly raised (about 1 day in 6 and 1 in 40 by
+    chance). At least 2 bpm, 40 min of sleep and 5 points of stress, as less is within the
+    reading's own precision. With fewer days nothing is said about it. Under 6 h a night is short
+    for anyone who usually sleeps 40 min more than that.
+  - **HRV from one night to the next:** the swing of the person's own night-to-night changes over
+    the last year, else half the width of Garmin's range for them.
+  - **Training load:** 100 is an hour at the threshold for everyone, but what it asks depends on
+    fitness (CTL going into the day; in the first weeks corrected for starting from zero): an easy
+    day is under 0,5 × fitness (or 20), a hard one from 1,5 × (at least 40), a very hard one from
+    2,5 × (at least 80).
+  - **Form:** tired from −30 % of fitness (at least −10), fresh from +25 % (at least 5); not told
+    in the first 42 days of data, when form falls for everyone.
+  - Scales of Garmin keep Garmin's own words: Body Battery very low up to 25, readiness low under
+    50, stress medium over 50, sleep score poor under 60 and good from 80.
+- **The three columns under Route** (activity page; facts from `/api/activities/<id>/session`,
+  `session.py`, wording and limits in `summaries.js`): Before · The session · After. Each starts
+  from what mattered; plain figures fill a side column up to about 320 characters and the middle
+  one up to about 520. Commutes and walks get two or three sentences. Sentences that come often
+  have several phrasings, taken in turn by the sessions of a sport, so neighbours differ.
+- **Before** (`session.before`): what was true going in, against the person's own usual of the
+  28 days before. What stood out gets its own sentence, the ordinary readings share one. It does
+  not foretell the session: how much such readings say about one session differs from person to
+  person, so the verdict on the day comes from the session itself.
   - **The day so far:** the hour; stress from waking to the start against the usual at those
-    hours (a stressful day 8 points over it, calm 4 under), Body Battery at waking and in the
-    hour before the start (low under 30); "only N after waking" within 2 h of the night's end.
-  - **Earlier sessions** of the day, how long ago the last one ended; 50 load or more in them
-    counts as a sign.
-  - **The night before** (the night that ended this morning; ↗ opens it in Sleep): short 40 min
-    under the usual or under 6 h, also against the need the watch gave; long 40 min over;
-    restless with a score under 70.
-  - **The morning:** HRV against its normal range (Garmin's baseline), resting heart rate 4 bpm
-    or more over the usual; the watch's readiness (low under 40) and the recovery time left.
-  - **The days before:** a heavy yesterday (load 1,5 × fitness and 60 or more), days in a row,
-    form (tired from −15, rested from 15), an illness in the last 14 days, 500 km or more of
-    flights in the 2 days before.
-  - **Verdict:** the signs of tiredness counted, and whether the session bore them out: its
-    efficiency 3 % under or over similar sessions, or the durability limit (The session).
-- **After** (activity page, the third column; `session.after`): what followed the session,
-  against the person's sessions of the same sport and type in the 365 days before.
-  - **Records:** new all-time bests of the activity as the Best efforts tile shows them, with
-    what they beat and when; the heat (22 °C) or frost named.
-  - **The rest of the day:** later sessions, stress from the end to bed (hard from 40), Body
-    Battery going to bed (low under 20).
-  - **The night after** (↗ opens it in Sleep) as in Before; not in yet until it is fetched.
-  - **The next mornings:** HRV against its normal range and against this morning, resting heart
-    rate 4 bpm over the usual; the change of HRV to the next morning against its usual change
-    after the same type (3 lower = more than usual). After a dip, the second morning: recovered
-    within 48 h, or not (Stanley et al. 2013: after hard aerobic work HRV comes back within
-    24–48 h, later after harder work).
-  - **The watch's recovery time** against when the mornings came back, in one sentence with the
-    next session and whether a hard one (or 60 load) came before that time was over; form
-    falling to −15.
-  - **The cost:** more than usual when HRV fell under its range and further than after such
-    sessions, stayed low the second morning, or followed a short night; a hard session the same
-    day takes the blame.
-
-- **The session** (activity page, a card under Route; facts from `/api/activities/<id>/session`,
-  `session.py`; the middle of three planned columns: Before · The session · After). Everything
-  against the person's own: heart rate as a share of the sport's threshold HR, "usual" = the
-  median of their earlier sessions of the same sport and type in the last 365 days.
+    hours (heavy or calm outside the person's swing), Body Battery in the hour before the start
+    (low up to 25); the time since waking under 2 h.
+  - **Earlier sessions** of the day (2 min or longer) and how long ago the last one ended.
+  - **The night before** (↗ opens it in Sleep): short under the person's own limit, with
+    the need the watch gave; restless with a score under 60.
+  - **The morning:** HRV under its normal range (Garmin's baseline), resting heart rate raised
+    (alone only when clearly so); the watch's readiness (low under 50), recovery time left from 24 h.
+  - **The days before:** a hard yesterday (for this person), the training days
+    in a row (from the 4th), form (tired or fresh for this person), an illness in the last 14 days, 500 km or
+    more of flights in the 2 days before.
+- **The session**: everything against the person's own. Heart rate is a share of the sport's
+  threshold HR; "usual" is the median of their earlier sessions of the sport and type in the last
+  365 days, from 5 of them.
   - **Type, and how near the next one was**, from the rules of the type detection: Easy with
     the share at tempo heart rate (90 % of threshold) and the longest block against Tempo's 40 %
-    with 12 min (far: under 20 % and 6 min; close: 30 % or a 9-min block, saying what was
-    missing), a few minutes short of a Long (from 80 % of its time); Long as × the usual time,
-    "a hard long one" with 30 % at tempo; Tempo against a race (60 % at 95 %); Intervals: bouts,
-    their length and the work; Hills: m per km; team and racket sports: the share of the time
-    hard (85 % of threshold or more, a match from 45 %) and the average (casual under 70 %),
-    near the next type within 10 points of the share or 4 of the average; a type set by hand
-    against the detected one.
-  - **Effort** (`session.after`): this app's load against the usual of the type (light under
-    60 % or the lightest 10 %, heavy from 1,4 × or the heaviest 10 %), Garmin's training load (its own scale) against
-    what the same type usually gets from it; 1,6 × or more after a hard session earlier that day
-    is put down to it. Body Battery falling 15 or more and 1,5 × the usual.
-  - **Effect:** Garmin's aerobic training effect and its label against what the type should
-    bring (Easy and Commute: base or recovery; Tempo: tempo or threshold; Intervals: VO2 max,
-    anaerobic, threshold or speed; Race and Long as well) and against the usual (0,4 apart);
-    anaerobic effect from 2; VO2 max changing by 0,5 or more.
+    with 12 min; Long as × the usual time, "not an easy one" with 30 % at tempo; Tempo, also one
+    made of pieces or by power only, close to a race from 45 % at race heart rate (95 %);
+    Intervals: bouts, their length and the work; Hills: m per km; team and racket sports: the
+    share of the time hard (85 % of threshold or more, a match from 45 %) and the average (casual
+    under 70 %); a type set by hand against the detected one.
+  - **Effort:** this app's load against the usual of the type (light under 60 % or the lightest
+    10 %, heavy from 1,4 × or the heaviest 10 %; a difference under 10 is never a finding).
+    Garmin's training load (its own scale) speaks up when it says something else (1,5 × apart
+    from this app's verdict). The aerobic training effect: its label harder or lower than the
+    type should bring (Easy and Commute: base or recovery; Tempo: tempo or threshold; Intervals:
+    VO2 max, anaerobic, threshold or speed), or 0,4 from the usual; anaerobic effect from 2;
+    VO2 max changing by 0,5 or more.
   - **A workout from a plan** (`session.plan`; laps with a target from the watch's workout,
     warm-up and cool-down left out): work steps = the band with the highest target, the rest
     recoveries. Per step the share of the time in, over and under the range (heart rate from
     the second minute of a step, as it lags; power and speed as 10-s means); a step is on
     target from 60 % in it. Then the recoveries: whether heart rate came under their ceiling,
     and how late, or for power and speed whether they were harder than planned.
-  - **Load** against the usual of the type: the heaviest or lightest 10 %, else × or % of it.
-  - **Conditions** (the activity's weather): unfavourable — hot from 22 °C (very from 27),
-    freezing under 0 (very under −8), wind from 20 km/h (strong from 30), rain from 0,5 mm/h —
-    with what it costs; ideal — runs 7–15 °C, rides 10–20 °C (Ely et al. 2007) and calm under
-    12 km/h: "the numbers show your form"; else neutral, low priority. Over 1 500 m: less oxygen.
-    Into the wind against with it (stretches of 2 min or more heading within 60° of the wind,
-    wind from 15 km/h): only where it cost 4 % or more, not in intervals.
-  - **Efficiency** (pace per heartbeat for runs, power per heartbeat for rides with power, else
-    speed) against similar sessions (same type, ±25 % time, 3 or more; not for commutes, walks
-    and team sports): 3 % or more apart, with the cause — they were 6 °C or more cooler, this
-    one hillier (1,5 × their m/km + 5), the weather — or "not the weather or the hills".
+  - **Power** (rides with a power meter): the average as a share of FTP, the normalized power
+    when it is 5 % or more over the average, in words (light under 55 %, endurance to 75 %, tempo
+    to 90 %, around threshold to 105 %); the best 5, 20 or 60 min when nothing matched it for
+    6 weeks and three rides.
+  - **Conditions** (the activity's weather): warm from 22 °C (very hot from 27), freezing under 0
+    (very cold under −8), wind from 20 km/h (very windy from 30), rain from 0,5 mm/h; the extreme
+    ones always, the others while there is room or when they explain a lower efficiency. Ideal:
+    runs 7–15 °C, rides 10–20 °C (Ely et al. 2007) with wind under 12 km/h. Over 1 500 m: less
+    oxygen. Into the wind against with it (stretches of 2 min or more heading within 60° of the
+    wind, wind from 15 km/h): only where it cost 4 % or more, not in intervals.
+  - **The day's form:** efficiency (pace per heartbeat for runs, power per heartbeat for rides
+    with power, else speed) against the last 20 sessions of a similar length (±25 %) **at a
+    similar average heart rate** (±5 %), from 5 of them; an easier session gives less speed for
+    each heartbeat by itself, so a wider comparison would call a slow run a weak one. It counts
+    from 4 % and from 1,3 × the person's own swing between sessions (median deviation × 1,48).
+    A lower one is first put down to heat (6 °C warmer), hills (1,5 × the m/km + 5) or the
+    weather. Else the second witness decides: the watch's **performance condition** in the first
+    quarter of the session. Only when it is −1 or lower too is it called a weaker day; from 0 up
+    the route or the pacing is named instead. A good day likewise from +1.
+  - **The hour of the start:** outdoor sessions of the last 365 days (20 or more), efficiency with
+    the heart rate taken out against the hour; told only when the trend is clear (2,2 × its
+    error) and worth 2 % at this hour, and only as a possible reason.
+  - **The same route:** earlier sessions (2 or more in 2 years) with the start within 300 m, the
+    length within 5 % and 90 % of the line within about 60 m. Speed 3 % apart counts, with the
+    heart rate taken into account (speed goes up about in step with the heart rate over the
+    resting one). Over 35 % apart
+    nothing is said: a recording left running, not a result.
   - **The charts** (each stretch named lights up on the charts and the map): the durability
     limit (sessions of an hour or more: the second from which the 10-min mean efficiency stays
     5 % under that of the 20 min after the warm-up, for 80 % of the rest), against the person's
-    last 5 Easy and Long sessions of an hour or more; a fast start (heart rate at the threshold
-    in the first 10 min of an Easy or Long); the halves (5 % less efficiency, or heart rate up
-    3 bpm at the same pace; a negative split; a race's positive split); climbs, only where they
-    made most of the time at tempo heart rate and 5 min or more of it; running cadence down 4 or more a minute in the last 20 min; power
-    varying (normalized ÷ average) 8 % or more with 5 surges over 120 % of FTP, or very even;
-    stops (3 or more, or 5 min) and how much lower heart rate restarted; a Tempo or race block:
-    even or not (30-s means within 8 % for power, 5 % for speed), heart rate creeping 5 bpm or
-    more, a first 5 min 5 % harder; intervals: short recoveries (under half the bout), heart
-    rate falling under 80 % of the usual in the minute after the bouts, the last bouts 4 %
-    weaker than the first, a bout standing out by 6 %, heart rate reaching the threshold only
-    from bout 3 in bouts of 3 min or less.
+    last 5 Easy and Long sessions of an hour or more; performance condition falling by 4 or more
+    from the first to the last quarter and 2 more than usual; a fast start (heart rate at the
+    threshold in the first 10 min of an Easy or Long); the second half, when its efficiency is
+    5 % lower and 4 points past the person's usual drop (the median drift of their last 20
+    sessions); a negative split, unless the wind made it; climbs, only where they made most of
+    the time at tempo heart rate; stops (3 or more, or 5 min) and how much lower heart rate
+    restarted; stamina at 20 % or less at the end.
+  - **Cadence and technique:** runs: cadence down 4 or more a minute in the last 20 min; ground
+    contact 3 % longer at the end at the same speed (within 5 %). Rides with power: cadence 3 %
+    and 3 rpm lower in the last third at the same power (within 15 %). Else the average against
+    the last 20 sessions of the type, indoor and outdoor apart: from 4 % and 1,5 × their spread,
+    and for runs whether the pace explains it, for rides whether each turn took more force.
+  - **Evenness:** power varying (normalized ÷ average) 8 % or more with 5 surges over 120 % of
+    FTP, or very even; a Tempo or race block: even or not (30-s means within 8 % for power, 5 %
+    for speed), heart rate creeping 5 bpm or more, a first 5 min 5 % harder; intervals: short
+    recoveries (under half the bout), heart rate falling under 80 % of the usual in the minute
+    after the bouts, the last bouts 4 % weaker than the first, a bout standing out by 6 %, heart
+    rate reaching the threshold only from bout 3 in bouts of 3 min or less.
+- **After** (`session.after`): what followed.
+  - **Records:** new all-time bests of the activity as the Best efforts tile shows them, with
+    what they beat and when; the heat (22 °C) or frost named.
+  - **Several sessions in a day:** the night and the next morning belong to the one with the
+    highest load; the others only link to it.
+  - **The next morning:** HRV against its normal range and resting heart rate against the usual.
+    When something is off, the cause named is the first that fits: an illness (under way, or ended
+    in the 7 days before), 500 km or more of flights around it, an HRV already low that morning, a
+    short night, and only then the session. It is said to have taken its toll only when it
+    was hard for this person and both signs are there, HRV under the range and resting heart rate
+    raised; a low HRV alone is told as a mild sign, since HRV swings from night to night. "More
+    than your … usually cost": one ordinary step past the usual change after 8 or more sessions
+    of the type.
+  - **The second morning**, when the first was off: back to normal or not; a hard session
+    in between is named. After hard aerobic work HRV comes back within 24–48 h, later after
+    harder work (Stanley et al. 2013).
+  - **The night after** (↗ opens it in Sleep) as in Before, not in yet until it is fetched; stress
+    from the end to bed (over 50), Body Battery going to bed (25 or less).
+  - **The watch's recovery time** as a plain fact, without a verdict, as it is the
+    watch's estimate. A hard session before it was over is named. Form falling to tired.
 
 - **On the chart.** Each date and stretch the text names is underlined with dots: pointing at
   a date shows that day on the charts (the line and its values), pointing at a stretch (a rise
@@ -1178,38 +1247,50 @@ rules, not AI: the same days always give the same text).
 - **Wording.** Several phrasings for the sentences that come nearly every time, chosen by the
   period, so a different period reads differently and the same one the same.
 - **HRV** (Wellbeing › Stress & recovery, under the HRV chart; from 14 nights with HRV in the
-  period). Not a reading of the chart but what lowers this person's HRV, how it comes back and
-  what is happening now, with the likely cause and what can be changed. A night is low when its
-  HRV is under Garmin's balanced range. The patterns are learnt from up to two years of nights
-  up to the period's end (from 60 nights; before that the text says it needs about two months)
-  and each is told only when it holds: both groups 10 nights or more and the first low at
-  least 10 points more often (flights: 6 nights, 20 points). A hard day has a training load of
-  50 or more, a rest day under 20. **What lowers it**: the night after a hard day against after
-  a rest day (and whether one rest day brings it back); hard sessions ending after a clock hour
-  (18, 19, 20 or 21: the one that splits them most) against earlier ones; the night before or
-  after a flight of 500 km or more; a night an hour or more shorter than the median of the 30
-  before, or else half an hour longer. When training does not show, the text says a low night
-  points elsewhere. **How it comes back**: how often a low night after training is gone by the
-  next one (from 8 such nights, told when 60 % or more); a low night with no training before
-  it lasting 0,5 nights longer on average; dips with resting heart rate up 3 bpm or more over
-  the median of the 30 days before lasting a night longer than the others (both signs together
-  are the clearer warning, HRV alone a weaker one: Buchheit 2014, Front Physiol 5:73); the
-  waking weekday after a hard day with the most and the fewest low nights (12 nights each, 25
-  points apart; midweek against the weekend reads as something outside training adding up).
-  **Lately** (the period ends within 7 days of today): the last 30 nights against the highest
-  month of the 7 before (or the lowest, when it rose) when 2 ms and 6 % apart; the cause from
-  what changed against that month: training load 20 % up or 15 % down, the median sleep 20
-  minutes shorter, 2 000 km of flights, an illness logged; with none of these, the same months
-  a year before low 1,25 × as often as the rest makes the season the likely cause, else
-  something outside the data. While it falls, the advice is the person's own strongest lever:
-  ending hard sessions before the hour that matters (when two or more in the last month ended
-  later), or easy days. **In this period** (or under Lately): the longest and the latest dip
-  (two low nights or more, at most one night between), each read with the patterns that hold:
-  an illness, vaccination or procedure, a late session, a hard day, a flight, a short night,
-  resting heart rate rising with it; a dip of 4 nights or more is longer than training explains
-  when this person's low nights after training are usually gone the next night. Over more than
-  366 days: the months among the two lowest of every year. **Analysis** in the header hides
-  the text.
+  period). Three columns: where HRV stands, what was behind its dips, what to take from it. The
+  text starts from what happened in the period; a pattern of the person's history backs it up. A
+  night is low when its HRV is under Garmin's balanced range. Findings come first, plain figures
+  fill a column up to about 300 characters, and the sentences that come often have several
+  phrasings. Limits: `HRV_*` in `summaries.js`.
+  - **Now** (the period ends within 7 days of today; else **This period**): last night and the
+    last 7 nights against the range, the nights in range against the person's usual share (told
+    as more or fewer from 10 points; until it is known 84 %, the share expected of a range of one
+    standard deviation), the average against as many days before (the same within 0,2 of the
+    person's swing), the best month of the 7 before when it is half a swing higher.
+  - **What was behind it**: the longest dip and the latest one. A dip is two low nights or more,
+    at most one night between, read from its real start. Each gets one cause, the first that
+    fits: an illness (logged up to 2 days after the dip's end, or ended up to 7 days before its
+    start); a vaccination or procedure in the 2 days before; a trip (between two days of
+    3 000 km of flights at most 30 days apart, or one at most 2 days before it or in it); resting
+    heart rate raised for this person (What is ordinary for you; here over all their nights) on two
+    nights or half of them; a day hard for them before it, and from 4 nights on the hard days
+    inside it; a short night; else no clear cause.
+    With a hard day before the dip a raised resting heart rate is weighed: training can raise
+    it a little, so the text leaves training and something else open; once it is clearly raised it
+    says an illness or stress is more likely, with how seldom the person's own rose that much
+    after hard days - unless it does so after more than 10 % of them (from 20 such days). A dip after hard days only *fits* the training, as many come without any;
+    after a very hard day the training is named as the likely reason, and when hard days make no
+    clear difference for the person the text says so.
+    For an illness also: a low night in the 3 days before the entry, the days until HRV and
+    resting heart rate were back, the training in between and how long it took after earlier ones
+    (from two). A dip of 4 nights or more is set against all earlier ones. Single low nights are
+    told together. Then the training load a week and the sleep against the time before (10 % and
+    20 minutes), and the same months a year before when they were low 1,25 × as often as the rest.
+    Over more than 366 days: the months among the two lowest of every year.
+  - **What to take from it**: the person's patterns, learnt from up to two years of nights up to
+    the period's end (from 60 nights): resting heart rate raised, a hard day against an easy
+    one (both for this person), a short night, the night before a flight of 500 km or more, a hard session
+    ending less than 4 hours before falling asleep (later and harder exercise goes with lower
+    HRV of the night, and sleep is unchanged from 4 hours on: Leota et al. 2025, Nat Commun). Those that explain the period
+    come first, the others take turns. A pattern holds when both groups have 10 nights or more,
+    the first is low at least 10 points more often (flights: 6 nights, 20 points) and chance
+    alone would give such a split in under 5 % of cases (Fisher's exact test, one side). Nights
+    in a row resemble each other, so the real chance is somewhat higher. For hard days and late
+    sessions the text also says when they make no clear difference. This column keeps to the causes
+    named in the second: no "took the training worse than usual" and no "one easy day is enough"
+    when a dip had more behind it than training, and a dip of 4 nights or more is set against it.
+
+  **Analysis** in the header hides the text.
 
 ## Durability (activity page tiles, Fitness › Durability)
 

@@ -5,7 +5,8 @@ earlier sessions), the night before, the morning's HRV, resting heart rate and r
 load of the days before, a recent illness or flight. After: the effort and effect against the
 usual of the type, the rest of the day, the night after and the next two mornings, the watch's
 recovery time, form, what came next. The session: why the training type is what it is and how
-near the next one was, the conditions and whether they helped, and what the charts show — each
+near the next one was, the conditions and whether they helped, the watch's performance condition,
+earlier sessions on the same route, cadence, power, and what the charts show — each
 stretch as [start s, end s] of the activity's clock (seconds from its first sample, as the
 charts and the map use them).
 
@@ -23,12 +24,23 @@ import sqlite3
 import statistics as stx
 from datetime import date, datetime, timedelta
 
-from . import analysis, garminweb, nights, recovery, streams, workout
+from . import analysis, garminweb, geo, nights, recovery, streams, usual, workout
 
 STEADY = ("easy", "long", "tempo", "race", "hills", "commute")
 SIMILAR_DAYS = 365  # earlier sessions compared with
 SIMILAR_TIME = 0.25  # "similar": timer time within +-25 %
 SIMILAR_MIN = 3
+EFF_HR = 0.05  # efficiency is compared at a similar heart rate (+-5 %): an easier session has
+EFF_MIN = 5  # less speed for each heartbeat by itself; with at least this many, ...
+EFF_LAST = 20  # ... the latest ones
+EFF_SPREAD = 0.03  # the person's ordinary swing, at least
+HOUR_MIN, HOUR_DIFF, HOUR_T = 20, 0.02, 2.2  # the hour of the start: sessions needed, 2 % or
+# more at this hour, a trend this many times its error
+ROUTE_START_M, ROUTE_DIST, ROUTE_NEAR_M, ROUTE_SHARE = 300, 0.05, 60, 0.9  # the same route
+ROUTE_MIN, ROUTE_LAST, ROUTE_DAYS = 2, 12, 730
+PC_MIN_S, PC_PREV = 20 * 60, 10  # performance condition: samples needed, sessions of the usual
+CADENCE_MIN, CADENCE_LAST = 8, 20
+BEST_KEYS, BEST_DAYS = (300, 1200, 3600), 42  # the best power of 5, 20 and 60 min
 LIMIT_MIN_S = 60 * 60  # the durability limit: sessions of an hour or more ...
 LIMIT_WARMUP_S = 10 * 60  # ... after the warm-up ...
 LIMIT_BASE_S = 20 * 60  # ... against the efficiency of the 20 min after it
@@ -199,13 +211,16 @@ def _usual(conn: sqlite3.Connection, a, kind: str | None) -> dict:
     since = datetime.fromisoformat(a["start_time_utc"][:10]) - timedelta(days=SIMILAR_DAYS)
     rows = conn.execute(
         f"""SELECT id, time_s, load, avg_hr, avg_speed, avg_power, np_power, ascent_m,
-                   distance_m, json_extract(weather, '$.temp') AS temp, indoor
+                   distance_m, json_extract(weather, '$.temp') AS temp, indoor,
+                   COALESCE(workout_override, workout) AS kind, avg_cadence, start_time_utc,
+                   utc_offset_s
             FROM activities
             WHERE person_id = ? AND id != ? AND start_time_utc < ? AND start_time_utc >= ?
               AND activity_type IN ({",".join("?" * len(types))})
-              AND COALESCE(workout_override, workout) IS ?""",
-        (a["person_id"], a["id"], a["start_time_utc"], since.date().isoformat(), *types, kind),
+            ORDER BY start_time_utc DESC""",
+        (a["person_id"], a["id"], a["start_time_utc"], since.date().isoformat(), *types),
     ).fetchall()
+    every, rows = rows, [r for r in rows if r["kind"] == kind]
     out: dict = {"n": len(rows)}
     loads = sorted(r["load"] for r in rows if r["load"] is not None)
     if len(loads) >= SIMILAR_MIN and a["load"] is not None:
@@ -221,24 +236,266 @@ def _usual(conn: sqlite3.Connection, a, kind: str | None) -> dict:
         return r["avg_speed"] / r["avg_hr"] if r["avg_speed"] else None
 
     mv = a["time_s"] or 0
+    steady = [k for k in STEADY if k != "commute"]
     alike = [
-        r for r in rows
+        r for r in every
         if r["time_s"] and abs(r["time_s"] - mv) <= SIMILAR_TIME * mv and eff(r)
         and bool(r["indoor"]) == bool(a["indoor"])
-    ]  # fmt: skip
+        and (r["kind"] == kind or (kind in steady and r["kind"] in steady))
+        and a["avg_hr"] and abs(r["avg_hr"] / a["avg_hr"] - 1) <= EFF_HR
+    ][:EFF_LAST]  # fmt: skip
     me = eff(a)
-    if me and len(alike) >= SIMILAR_MIN:
+    if me and len(alike) >= EFF_MIN:
+        mid = stx.median(eff(r) for r in alike)
+        swing = 1.4826 * stx.median(abs(eff(r) / mid - 1) for r in alike)
         temps = [r["temp"] for r in alike if r["temp"] is not None]
         apk = [(r["ascent_m"] or 0) / (r["distance_m"] / 1000) for r in alike if r["distance_m"]]
         out["eff"] = {
             "value": me, "median": stx.median(eff(r) for r in alike), "n": len(alike),
-            "by": "power" if power else "speed",
+            "by": "power" if power else "speed", "spread": round(max(EFF_SPREAD, swing), 4),
             "temp": _median(temps), "m_per_km": _median(apk),
         }  # fmt: skip
     if fam == "ride" and a["np_power"] and a["avg_power"]:
         vis = [r["np_power"] / r["avg_power"] for r in rows if r["np_power"] and r["avg_power"]]
         out["vi"] = {"value": a["np_power"] / a["avg_power"],
                      "median": _median(vis) if len(vis) >= SIMILAR_MIN else None}  # fmt: skip
+    out["cadence"] = _usual_cadence(a, rows)
+    if not a["indoor"] and kind in steady:
+        out["hour"] = _hour(a, [r for r in every if not r["indoor"] and r["kind"] in steady], eff)
+    return out
+
+
+def _usual_cadence(a, rows: list) -> dict | None:
+    """The average cadence against the person's latest sessions of the type (indoor and outdoor
+    apart), with the speed of both: a cadence that follows the pace says nothing by itself."""
+    if not a["avg_cadence"] or not a["avg_speed"]:
+        return None
+    alike = [r for r in rows if r["avg_cadence"] and r["avg_speed"]
+             and bool(r["indoor"]) == bool(a["indoor"])][:CADENCE_LAST]  # fmt: skip
+    if len(alike) < CADENCE_MIN:
+        return None
+    mid = stx.median(r["avg_cadence"] for r in alike)
+    watts = _median([r["avg_power"] for r in alike])
+    return {
+        "value": a["avg_cadence"], "median": mid, "n": len(alike),
+        "spread": round(1.4826 * stx.median(abs(r["avg_cadence"] / mid - 1) for r in alike), 4),
+        "speed_ratio": a["avg_speed"] / stx.median(r["avg_speed"] for r in alike),
+        "power_ratio": a["avg_power"] / watts if a["avg_power"] and watts else None,
+    }  # fmt: skip
+
+
+def _start_hour(r) -> float:
+    t = datetime.fromisoformat(r["start_time_utc"].replace("Z", "")) + timedelta(
+        seconds=r["utc_offset_s"] or 0
+    )
+    return t.hour + t.minute / 60
+
+
+def _hour(a, rows: list, eff) -> dict | None:
+    """Whether the person does better or worse at this hour of the day: the efficiency of their
+    outdoor sessions against the hour of the start, the heart rate taken out first (both as
+    straight lines), and what that gives for this start against their average one; only when
+    the trend is clear."""
+    pts = [(r["avg_hr"], eff(r), _start_hour(r)) for r in rows if eff(r)]
+    if len(pts) < HOUR_MIN:
+        return None
+
+    def line(xs: list, ys: list) -> tuple[float, float, float]:
+        mx, my = stx.mean(xs), stx.mean(ys)
+        var = sum((x - mx) ** 2 for x in xs)
+        return mx, my, sum((x - mx) * (y - my) for x, y in zip(xs, ys, strict=True)) / (var or 1)
+
+    mh, me, k = line([p[0] for p in pts], [p[1] for p in pts])
+    rest = [e / (me + k * (hr - mh)) - 1 for hr, e, _ in pts]
+    hours = [p[2] for p in pts]
+    mt, mr, slope = line(hours, rest)
+    left = sum((r - mr - slope * (t - mt)) ** 2 for t, r in zip(hours, rest, strict=True))
+    se = math.sqrt(left / (len(pts) - 2) / (sum((t - mt) ** 2 for t in hours) or 1))
+    gain = slope * (_start_hour(a) - mt)
+    if not se or abs(slope) / se < HOUR_T or abs(gain) < HOUR_DIFF:
+        return None
+    return {"gain": round(gain, 3), "later": slope > 0, "n": len(pts)}
+
+
+# ---- the same route ----------------------------------------------------------------------
+
+
+def _line_points(polyline: str, step: float) -> list[tuple[float, float]]:
+    """The points of a stored route and points between them, at most `step` metres apart."""
+    pts = geo.decode_polyline(polyline)
+    out = pts[:1]
+    for p, q in zip(pts, pts[1:], strict=False):
+        n = max(1, math.ceil(workout.haversine(p, q) / step))
+        out += [(p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n)
+                for i in range(1, n + 1)]  # fmt: skip
+    return out
+
+
+def _covered(line: list, other: list) -> float:
+    """The share of the points of `line` within about ROUTE_NEAR_M of `other`."""
+    size = ROUTE_NEAR_M / 111_320
+    wide = size / max(0.05, math.cos(math.radians(line[0][0])))
+    cells = {(int(la // size), int(lo // wide)) for la, lo in other}
+    near = range(-1, 2)
+    hit = sum(1 for la, lo in line
+              if any((int(la // size) + i, int(lo // wide) + j) in cells
+                     for i in near for j in near))  # fmt: skip
+    return hit / len(line)
+
+
+def _same_route(conn: sqlite3.Connection, a, fam: str) -> dict | None:
+    """The person's earlier steady sessions of the sport on the same route: the start, the
+    length and nearly all of the line the same. Terrain drops out of this comparison."""
+    if a["start_lat"] is None or not a["distance_m"] or not a["avg_speed"]:
+        return None
+    dla = ROUTE_START_M / 111_320
+    dlo = dla / max(0.05, math.cos(math.radians(a["start_lat"])))
+    types, d = workout.PROFILES[fam].types, a["distance_m"]
+    since = datetime.fromisoformat(a["start_time_utc"][:10]) - timedelta(days=ROUTE_DAYS)
+    rows = conn.execute(
+        f"""SELECT a.id, a.start_time_utc, a.utc_offset_s, a.avg_speed, a.avg_hr, a.avg_power,
+                   json_extract(a.weather, '$.temp') AS temp, t.polyline
+            FROM activities a JOIN tracks t ON t.activity_id = a.id
+            WHERE a.person_id = ? AND a.id != ? AND a.start_time_utc < ? AND a.start_time_utc >= ?
+              AND a.activity_type IN ({",".join("?" * len(types))}) AND a.avg_speed > 0
+              AND a.start_lat BETWEEN ? AND ? AND a.start_lon BETWEEN ? AND ?
+              AND a.distance_m BETWEEN ? AND ?
+              AND COALESCE(a.workout_override, a.workout) IN ({",".join("?" * len(STEADY))})
+            ORDER BY a.start_time_utc DESC LIMIT ?""",
+        (a["person_id"], a["id"], a["start_time_utc"], since.date().isoformat(), *types,
+         a["start_lat"] - dla, a["start_lat"] + dla, a["start_lon"] - dlo, a["start_lon"] + dlo,
+         d * (1 - ROUTE_DIST), d * (1 + ROUTE_DIST), *STEADY, ROUTE_LAST),
+    ).fetchall()  # fmt: skip
+    own = conn.execute("SELECT polyline FROM tracks WHERE activity_id = ?", (a["id"],)).fetchone()
+    if len(rows) < ROUTE_MIN or not own:
+        return None
+    line = _line_points(own[0], 100)
+    if len(line) < 5:
+        return None
+    same = []
+    for r in rows:
+        if _covered(line, _line_points(r["polyline"], ROUTE_NEAR_M)) >= ROUTE_SHARE:
+            same.append(r)
+    if len(same) < ROUTE_MIN:
+        return None
+    last = same[0]
+    return {
+        "n": len(same), "speed": a["avg_speed"], "hr": a["avg_hr"],
+        "usual_speed": stx.median(r["avg_speed"] for r in same),
+        "usual_hr": _median([r["avg_hr"] for r in same]),
+        "usual_temp": _median([r["temp"] for r in same]),
+        "faster": sum(1 for r in same if r["avg_speed"] > a["avg_speed"]),
+        "last": {"id": last["id"], "speed": last["avg_speed"], "hr": last["avg_hr"],
+                 "day": _local_day(last["start_time_utc"], last["utc_offset_s"]).isoformat()},
+    }  # fmt: skip
+
+
+# ---- performance condition, stamina, technique, power ------------------------------------
+
+
+def _stream(conn: sqlite3.Connection, activity_id: int, channel: str) -> list:
+    row = conn.execute(
+        "SELECT encoding, data FROM streams WHERE activity_id = ? AND channel = ?",
+        (activity_id, channel),
+    ).fetchone()
+    return streams.decode(row["encoding"], row["data"]) if row else []
+
+
+def _condition_of(conn, activity_id: int) -> tuple[float, float] | None:
+    """The watch's performance condition in the first and the last quarter of a session."""
+    v = [x for x in _stream(conn, activity_id, "performance_condition") if x is not None]
+    if len(v) < PC_MIN_S:
+        return None
+    q = len(v) // 4
+    return _mean(v[:q]), _mean(v[-q:])
+
+
+def _condition(conn: sqlite3.Connection, a, fam: str, f: workout.Features) -> dict | None:
+    """Performance condition: the start, the end and how far it usually falls in the person's
+    last PC_PREV sessions of the sport; the climbing of the last quarter against the first."""
+    own = _condition_of(conn, a["id"])
+    if own is None:
+        return None
+    types = workout.PROFILES[fam].types
+    rows = conn.execute(
+        f"""SELECT a.id FROM activities a JOIN streams s
+              ON s.activity_id = a.id AND s.channel = 'performance_condition'
+            WHERE a.person_id = ? AND a.start_time_utc < ?
+              AND a.activity_type IN ({",".join("?" * len(types))})
+            ORDER BY a.start_time_utc DESC LIMIT ?""",
+        (a["person_id"], a["start_time_utc"], *types, PC_PREV),
+    ).fetchall()
+    falls = [p[0] - p[1] for r in rows if (p := _condition_of(conn, r["id"]))]
+
+    def climbing(i0: int, i1: int) -> float | None:
+        alt = [v for v in f.alt[i0:i1:30] if v is not None]
+        dist = [v for v in f.dist[i0:i1] if v is not None]
+        if len(alt) < 5 or len(dist) < 2 or dist[-1] - dist[0] < 500:
+            return None
+        up = sum(max(0, q - p) for p, q in zip(alt, alt[1:], strict=False))
+        return round(up / (dist[-1] - dist[0]) * 1000, 1)
+
+    q = f.n // 4
+    return {
+        "start": round(own[0], 1), "end": round(own[1], 1),
+        "usual_fall": round(stx.median(falls), 1) if len(falls) >= EFF_MIN else None,
+        "up_first": climbing(0, q), "up_last": climbing(f.n - q, f.n),
+    }  # fmt: skip
+
+
+def _contact(f: workout.Features, stance: list, clock: _Clock) -> dict | None:
+    """Running: ground contact time of the last quarter against the first at the same speed
+    (within 5 % of the session's median), after 10 min."""
+    n = min(len(stance), f.n)
+    ix = [i for i in range(600, n) if f.motion[i] and stance[i] and f.spd[i] and f.spd[i] > 1.8]
+    if len(ix) < 1500:
+        return None
+    q, mid = len(ix) // 4, stx.median(f.spd[i] for i in ix)
+    first, last = ([stance[i] for i in g if abs(f.spd[i] / mid - 1) < 0.05]
+                   for g in (ix[:q], ix[-q:]))  # fmt: skip
+    if min(len(first), len(last)) < 90:
+        return None
+    return {"ratio": round(_mean(last) / _mean(first), 4), "first": round(_mean(first)),
+            "last": round(_mean(last)), "span": clock.span(ix[-q], ix[-1])}  # fmt: skip
+
+
+def _power(conn: sqlite3.Connection, a, ftp: float | None) -> dict | None:
+    """A ride's average and normalized power, FTP, and the one best effort (5, 20 or 60 min) the
+    person had not reached for the longest time (`since`: the day of the last better one; None:
+    never), BEST_DAYS or more, with three rides or more in between."""
+    if not a["avg_power"]:
+        return None
+    out: dict = {"avg": a["avg_power"], "np": a["np_power"], "ftp": ftp, "best": None}
+    day = _local_day(a["start_time_utc"], a["utc_offset_s"])
+    for key in BEST_KEYS:
+        mine = conn.execute(
+            """SELECT value, start_s, end_s FROM best_efforts
+               WHERE activity_id = ? AND kind = 'power' AND key = ?""",
+            (a["id"], key),
+        ).fetchone()
+        if not mine:
+            continue
+        rows = conn.execute(
+            """SELECT b.value, a.start_time_utc, a.utc_offset_s
+               FROM best_efforts b JOIN activities a ON a.id = b.activity_id
+               WHERE a.person_id = ? AND a.category IS ? AND a.start_time_utc < ?
+                 AND b.kind = 'power' AND b.key = ? ORDER BY a.start_time_utc DESC""",
+            (a["person_id"], a["category"], a["start_time_utc"], key),
+        ).fetchall()
+        k = next((i for i, r in enumerate(rows) if r["value"] >= mine["value"]), len(rows))
+        if k < 3:
+            continue
+        oldest = rows[min(k, len(rows) - 1)]
+        first = _local_day(oldest["start_time_utc"], oldest["utc_offset_s"])
+        since = first if k < len(rows) else None
+        days = (day - first).days
+        if days >= BEST_DAYS and (not out["best"] or days >= out["best"]["days"]):
+            out["best"] = {
+                "key": key, "value": mine["value"], "days": days,
+                "since": since.isoformat() if since else None,
+                "span": [round(mine["start_s"]), round(mine["end_s"])]
+                if mine["start_s"] is not None and mine["end_s"] is not None else None,
+            }  # fmt: skip
     return out
 
 
@@ -295,7 +552,7 @@ def _halves(f: workout.Features, eff: list, clock: _Clock) -> dict | None:
     if len(moving) < 20 * 60:
         return None
     mid = moving[len(moving) // 2]
-    first = [i for i in moving if i < mid and i >= min(moving) + 300]
+    first = [i for i in moving if i < mid and i >= moving[0] + 300]
     second = [i for i in moving if i >= mid]
 
     def m(sig: list, ix: list) -> float | None:
@@ -340,10 +597,22 @@ def _climbs(f: workout.Features, lt: float, clock: _Clock) -> dict | None:
 
 
 def _cadence(f: workout.Features, cad: list, clock: _Clock) -> dict | None:
-    """Running: cadence and speed of the last 20 min against minutes 10-30."""
+    """Running: cadence and speed of the last 20 min against minutes 10-30. Rides with power:
+    cadence of the last third against the first at the same power (within 15 % of the median),
+    after 10 min; without power the gears and the road decide."""
+    n = min(len(cad), f.n)
+    if f.fam == "ride" and f.has_power:
+        ix = [i for i in range(600, n) if f.motion[i] and cad[i] and cad[i] > 40 and f.pw[i]]
+        if len(ix) < 1200:
+            return None
+        q, mid = len(ix) // 3, stx.median(f.pw[i] for i in ix)
+        a, b = ([i for i in g if abs(f.pw[i] / mid - 1) < 0.15] for g in (ix[:q], ix[-q:]))
+        if len(a) < 90 or len(b) < 90:
+            return None
+        return {"early": _mean([cad[i] for i in a]), "late": _mean([cad[i] for i in b]),
+                "power": mid, "span": clock.span(ix[-q], ix[-1])}  # fmt: skip
     if f.fam != "run" or len(cad) < 50 * 60:
         return None
-    n = min(len(cad), f.n)
     a = [i for i in range(600, 1800) if f.motion[i] and cad[i]]
     b = [i for i in range(n - 1200, n) if f.motion[i] and cad[i]]
     if len(a) < 600 or len(b) < 600:
@@ -524,17 +793,19 @@ def before(conn: sqlite3.Connection, a) -> dict:
     n = ns.get(day)
     if n and n.get("sleep"):
         keep = ("start", "end", "sleep", "score", "need")
+        sleeps = [x["sleep"] for d, x in ns.items() if d != day and x.get("sleep")]
         out["night"] = {k: n.get(k) for k in keep} | {
-            "usual": _median([x["sleep"] for d, x in ns.items() if d != day and x.get("sleep")])
-        }
+            "usual": _median(sleeps), **usual.sleep_limits(_median(sleeps), sleeps)
+        }  # fmt: skip
     # the morning: HRV against its normal range, resting heart rate against the usual
     rows = {r["day"]: r for r in recovery.days(conn, pid, lo, day)}
     r = rows.get(day)
     if r:
         keep = ("hrv", "hrv_from", "hrv_to", "hrv_low", "resting_hr")
+        rhr = [x["resting_hr"] for d, x in rows.items() if d != day]
         out["morning"] = {k: r[k] for k in keep} | {
-            "rhr_usual": _median([x["resting_hr"] for d, x in rows.items() if d != day])
-        }
+            "rhr_usual": _median(rhr), "rhr_limits": usual.rhr_limits(rhr)
+        }  # fmt: skip
     out["ready"] = _morning_recovery(conn, pid, day) or None
     # the day so far: Body Battery at waking and just before the start (the hour before:
     # the hour of the start already has the session in it), stress since waking
@@ -558,12 +829,13 @@ def before(conn: sqlite3.Connection, a) -> dict:
             v = [x for x in vals[wake_h:start_h] if x is not None and x >= 0]
             return sum(v) / len(v) if v else None
 
-        usual = [window(v["st"]) for d, v in hrs.items() if d != day and v.get("st")]
+        past = [window(v["st"]) for d, v in hrs.items() if d != day and v.get("st")]
         now = window(h["st"])
         if now is not None:
             out["stress"] = {
                 "avg": round(now),
-                "usual": _median([u for u in usual if u is not None]),
+                "usual": _median(past),
+                "step": usual.stress_step(past),
             }
     # earlier sessions of the day, ended before this one started
     out["earlier"] = [
@@ -584,14 +856,17 @@ def before(conn: sqlite3.Connection, a) -> dict:
     # the load of the days before: form going into the day, yesterday, days in a row
     loads = analysis.daily_loads(conn, pid)
     if loads:
-        ser = {x["date"]: x for x in analysis.fitness_series(loads, until=t0.date())}
+        series = analysis.fitness_series(loads, until=t0.date())
+        ser, fitness = {x["date"]: x for x in series}, usual.fitness_before(series)
         y = ser.get(prev) or {}
         streak, d = 0, t0.date() - timedelta(days=1)
         while ser.get(d.isoformat(), {}).get("load"):
             streak += 1
             d -= timedelta(days=1)
         out["form"] = {"tsb": (ser.get(day) or {}).get("tsb"), "ctl": y.get("ctl"),
-                       "yesterday": y.get("load"), "streak": streak}  # fmt: skip
+                       "yesterday": y.get("load"), "streak": streak,
+                       "level": usual.load_level(y.get("load") or 0, fitness.get(prev)),
+                       **usual.form_limits(fitness.get(day), len(series))}  # fmt: skip
     ill = conn.execute(
         """SELECT date, end_date, title FROM health_entries
            WHERE person_id = ? AND type = 'illness' AND planned = 0 AND date <= ?
@@ -674,9 +949,9 @@ def after(conn: sqlite3.Connection, a, kind: str | None) -> dict:
          (day - timedelta(days=AFTER_SIMILAR_DAYS)).isoformat()),
     ).fetchall()  # fmt: skip
     ms = list(_garmin_metrics(conn, [r["id"] for r in sim]).values())
+    known = {k: [m[k] for m in ms if m[k] is not None] for k in ("te", "an", "gload", "bb")}
     out["usual"] = {
-        k: _round(_median([m[k] for m in ms if m[k] is not None]))
-        for k in ("te", "an", "gload", "bb")
+        k: _round(_median(v)) if len(v) >= EFF_MIN else None for k, v in known.items()
     } | {"n": len(sim)}
     prev = conn.execute(
         """SELECT fit_metrics FROM activities WHERE person_id = ? AND category IS ?
@@ -713,9 +988,10 @@ def after(conn: sqlite3.Connection, a, kind: str | None) -> dict:
     ns = {n["day"]: n for n in nights.nights(conn, pid, lo, d1)}
     n1 = ns.get(d1)
     if n1 and n1.get("sleep"):
+        sleeps = [x["sleep"] for d, x in ns.items() if d < d0 and x.get("sleep")]
         out["night"] = {k: n1.get(k) for k in ("start", "sleep", "score")} | {
-            "usual": _median([x["sleep"] for d, x in ns.items() if d < d0 and x.get("sleep")])
-        }
+            "usual": _median(sleeps), **usual.sleep_limits(_median(sleeps), sleeps)
+        }  # fmt: skip
     rows = {r["day"]: r for r in recovery.days(conn, pid, lo, d2)}
 
     def morning(d):
@@ -724,9 +1000,8 @@ def after(conn: sqlite3.Connection, a, kind: str | None) -> dict:
         return {k: r[k] for k in keep} if r else None
 
     out["m0"], out["m1"], out["m2"] = morning(d0), morning(d1), morning(d2)
-    out["rhr_usual"] = _median(
-        [r["resting_hr"] for d, r in rows.items() if d < d0 and r["resting_hr"]]
-    )
+    rhr = [r["resting_hr"] for d, r in rows.items() if d < d0 and r["resting_hr"]]
+    out["rhr_usual"], out["rhr_limits"] = _median(rhr), usual.rhr_limits(rhr)
     # the evening: stress from the end to bed, Body Battery going to bed
     bed_h = 23
     if n1 and n1.get("start") is not None and n1["start"] < 0:
@@ -750,13 +1025,35 @@ def after(conn: sqlite3.Connection, a, kind: str | None) -> dict:
         if h0 and h1:
             deltas.append(h1 - h0)
     out["hrv_cost"] = {"usual": _round(_median(deltas)), "n": len(deltas)} if deltas else None
+    out["hrv_step"] = _round(
+        usual.step({date.fromisoformat(d).toordinal(): v for d, v in hrv.items()})
+    )
     loads = analysis.daily_loads(conn, pid)
+    out["limits"] = usual.load_limits(None)
     if loads:
-        ser = {x["date"]: x for x in analysis.fitness_series(loads, until=day + timedelta(days=1))}
+        series = analysis.fitness_series(loads, until=day + timedelta(days=1))
+        ser, fitness = {x["date"]: x for x in series}, usual.fitness_before(series).get(d0)
+        out["limits"] = usual.load_limits(fitness)
         out["form"] = {
             "before": (ser.get(d0) or {}).get("tsb"),
             "after": (ser.get(d1) or {}).get("tsb"),
+            **usual.form_limits(fitness, len(series)),
         }
+    # what else could lower the next mornings: an illness that began by the second one, or ended
+    # in the week before the session; a flight after it
+    ill = conn.execute(
+        """SELECT date, end_date, title FROM health_entries
+           WHERE person_id = ? AND type = 'illness' AND planned = 0 AND date <= ?
+             AND COALESCE(end_date, date) >= date(?, '-7 day') ORDER BY date DESC LIMIT 1""",
+        (pid, d2, d0),
+    ).fetchone()
+    out["illness"] = dict(ill) if ill else None
+    km = conn.execute(
+        """SELECT SUM(distance_m) FROM travel_segments WHERE person_id = ? AND mode = 'flight'
+             AND day <= ? AND start_utc >= ?""",
+        (pid, d1, a["start_time_utc"]),
+    ).fetchone()[0]
+    out["flight_km"] = round(km / 1000) if km else None
     # the night after is not in yet: from the next day on, until it is fetched
     out["pending"] = "night" not in out and d1 >= datetime.now().date().isoformat()
     return out
@@ -775,6 +1072,12 @@ def facts(conn: sqlite3.Connection, activity_id: int) -> dict:
                  "category": a["category"], "type": a["activity_type"]}  # fmt: skip
     fam = workout.family(a["activity_type"])
     out["fam"] = fam
+    # the session's number in its sport: neighbours take turns with the wording
+    out["seq"] = conn.execute(
+        """SELECT COUNT(*) FROM activities
+           WHERE person_id = ? AND category IS ? AND start_time_utc < ?""",
+        (a["person_id"], a["category"], a["start_time_utc"]),
+    ).fetchone()[0]
     out["before"] = before(conn, a)
     out["after"] = after(conn, a, kind)
     measured = fam in workout.PROFILES and workout.PROFILES[fam].auto and fam not in ("foot",)
@@ -795,23 +1098,28 @@ def facts(conn: sqlite3.Connection, activity_id: int) -> dict:
     has_hr = any(v for v in f.hr)
     eff = _efficiency(f) if has_hr else []
     out["halves"] = _halves(f, eff, clock) if has_hr else None
+    if out["halves"]:
+        out["halves"]["usual_drop"] = _usual_drop(conn, a, prof.types)
     out["plan"] = _plan(conn, activity_id, ch, clock)
     if fam == "game":  # stops and pace mean nothing in a match: the halves' heart rate only
         out["game"] = _game(f, th)
         return out
     out["stops"] = _stops(f, clock)
-    cad_raw = ch.get("cadence")
-    if cad_raw is None:
-        row = conn.execute(
-            "SELECT encoding, data FROM streams WHERE activity_id = ? AND channel = 'cadence'",
-            (activity_id,),
-        ).fetchone()
-        cad_raw = streams.decode(row["encoding"], row["data"]) if row else None
-    if cad_raw:
-        out["cadence"] = _cadence(f, analysis.resample_1hz(ch.get("time") or [], cad_raw), clock)
+    cad = _stream(conn, activity_id, "cadence")
+    if cad and kind != "intervals":
+        out["cadence"] = _cadence(f, analysis.resample_1hz(ch.get("time") or [], cad), clock)
+    if fam == "ride":
+        out["power"] = _power(conn, a, th.ftp)
+    stamina = [v for v in _stream(conn, activity_id, "stamina") if v is not None]
+    out["stamina"] = round(stamina[-1]) if len(stamina) >= PC_MIN_S else None
+    out["condition"] = _condition(conn, a, fam, f)
     if kind == "intervals":
         out["intervals"] = _intervals(a, f, lt, clock)
         return out
+    if fam == "run" and (stance := _stream(conn, activity_id, "stance_time")):
+        out["contact"] = _contact(f, analysis.resample_1hz(ch.get("time") or [], stance), clock)
+    if kind in STEADY:
+        out["route"] = _same_route(conn, a, fam)
     if has_hr:
         out["fast_start"] = _fast_start(f, lt, clock) if kind in ("easy", "long") else None
         out["climbs"] = _climbs(f, lt, clock) if kind in ("easy", "long", "commute") else None
@@ -826,6 +1134,19 @@ def facts(conn: sqlite3.Connection, activity_id: int) -> dict:
     if fam == "ride" and kind != "race":
         out["surges"] = _surges(f, th.ftp, clock)
     return out
+
+
+def _usual_drop(conn: sqlite3.Connection, a, types: tuple) -> float | None:
+    """How much efficiency the second half usually costs the person: the median durability drift
+    of their last EFF_LAST sessions of the sport that have one."""
+    rows = conn.execute(
+        f"""SELECT durability_drift FROM activities
+            WHERE person_id = ? AND start_time_utc < ? AND durability_drift IS NOT NULL
+              AND activity_type IN ({",".join("?" * len(types))})
+            ORDER BY start_time_utc DESC LIMIT ?""",
+        (a["person_id"], a["start_time_utc"], *types, EFF_LAST),
+    ).fetchall()
+    return round(stx.median(r[0] for r in rows), 4) if len(rows) >= EFF_MIN else None
 
 
 def _limit_prev(conn: sqlite3.Connection, a, fam: str) -> list:

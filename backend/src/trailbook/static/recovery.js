@@ -141,15 +141,28 @@ const rcExtraBadge = (key, extra) => `<div class="badges">${badgeHtml(`rc-${key}
 const rcHigh = (rows, key) => rows.reduce((b, r) => (r[key] != null && (!b || r[key] > b[key]) ? r : b), null);
 const rcLow = (rows, key) => rows.reduce((b, r) => (r[key] != null && (!b || r[key] < b[key]) ? r : b), null);
 
-// Illnesses and procedures of Health under the x axis of a chart: an icon with a link at the day
-// (those within ~20 px share one, with a count). `y`: the top of the strip.
+// Days with long flights, as marks beside those of Health (heBriefMarks): the flights of one day
+// together, from RC_FLIGHT_KM on, with a link to the day in Travels.
+const RC_FLIGHT_KM = 3000;
+function rcFlightMarks(data) {
+  return Object.entries(data.hrv_facts?.flights || {}).filter(([day, dist]) => dist >= RC_FLIGHT_KM && day >= data.from && day <= data.to).map(([day, dist]) => ({
+    day, href: trDayHref(day), type: "flight", title: `${num(dist)} km`, tip: `Flights: ${num(dist)} km\n${day}`,
+    icon: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="${PLANE}" fill="${muteDark(trColor("flight"))}"/></svg>`,
+  }));
+}
+
+// Illnesses and procedures of Health and long flights under the x axis of a chart: an icon with a
+// link at the day (those within ~20 px share one, with a count; a click lists them). `y`: the top
+// of the strip.
+const RC_MARK_NAME = { illness: "Illness", procedure: "Procedure", flight: "Flights" };
 function rcHealthStrip(ctx, marks, y) {
   const groups = [];
   for (const m of marks) {
     const px = ctx.geo.x(m.day), g = groups[groups.length - 1];
     if (g && px - g.px < 20) g.items.push(m); else groups.push({ px, items: [m] });
   }
-  return groups.map(({ px, items }) => `<a href="${items[0].href}" class="rc-health" data-tip="${esc(items.map((m) => m.tip).join("\n\n"))}"><g transform="translate(${(px - 8).toFixed(1)} ${y})">${items[0].icon}</g>${items.length > 1 ? `<text class="rc-health-n" x="${(px + 7).toFixed(1)}" y="${y + 4}">${items.length}</text>` : ""}</a>`).join("");
+  ctx.strip = groups;
+  return groups.map(({ px, items }, i) => `<a href="${items[0].href}" class="rc-health" data-i="${i}" data-tip="${esc(items.map((m) => m.tip).join("\n\n"))}"><g transform="translate(${(px - 8).toFixed(1)} ${y})">${items[0].icon}</g>${items.length > 1 ? `<text class="rc-health-n" x="${(px + 7).toFixed(1)}" y="${y + 4}">${items.length}</text>` : ""}</a>`).join("");
 }
 
 // ---- HRV --------------------------------------------------------------------------------
@@ -183,6 +196,13 @@ function rcHrvChart(card, ctx) {
   if (line.length > 1) body.push(`<polyline class="rc-line" data-part="week" points="${line.join(" ")}"/>`);
   if (health.length) body.push(rcHealthStrip(ctx, health, T + ph + B + 2));
   card.querySelector(".sl-plot").innerHTML = rcSvg(ctx, H, T, ph, "HRV (ms)", body);
+  card.querySelectorAll(".rc-health").forEach((a) => a.addEventListener("click", (e) => {
+    const { items } = ctx.strip[+a.dataset.i];
+    if (items.length < 2) return; // the link itself
+    e.preventDefault();
+    const days = [...new Set([items[0].day, items.at(-1).day])];
+    rcPick(items.map((m) => ({ href: m.href, icon: m.icon, name: `${RC_MARK_NAME[m.type]}: ${m.title}`, sub: wbDayLabel(m.day), side: "" })), a, days.map(wbDayLabel).join(" – "));
+  }));
   rcTitle(card, metricIcon("hrv", 18), `HRV${by}`,
     "Heart rate variability of the night (ms), a dot a night: blue in Garmin's balanced range, amber outside it, red when low. The line: Garmin's 7-day average; the band: your balanced range (baseline). Higher is better recovered. Weeks and months: the average of their nights.");
   const rows = data.days.filter((d) => d.hrv != null), hi = rcHigh(rows, "hrv"), lo = rcLow(rows, "hrv"), avg = wbAvg(rows, (d) => d.hrv);
@@ -602,7 +622,8 @@ function recoveryPage(box, data, redraw) {
   box.querySelectorAll('[data-pick="rc-layer"]').forEach((b) => b.onclick = () => { TAB.rcLayer = b.dataset.value; document.onclick?.(); redraw(); });
   // one marking for every chart: the days of what is pointed at (ranges of days), else of a clicked pill
   let pinned = null, drawn = null;
-  const ctx = { data, extra, heights, layer, resets: [] };
+  const flights = rcFlightMarks(data);
+  const ctx = { data, extra, heights, layer, resets: [], health: flights };
   ctx.mark = (ranges) => {
     box.querySelectorAll(".sl-svg").forEach((svg) => {
       svg.classList.toggle("marking", !!ranges);
@@ -637,7 +658,7 @@ function recoveryPage(box, data, redraw) {
   };
   paint();
   if (order.includes("hrv")) rcSummary(card("hrv").querySelector(".chart-summary"), hrvSummary(data.hrv_facts, data.from, data.to), ctx);
-  if (order.includes("hrv") && typeof heBriefMarks === "function") heBriefMarks(data.from, data.to).then((h) => { if (h.length && box.isConnected) { ctx.health = h; drawn = null; paint(); } });
+  if (order.includes("hrv") && typeof heBriefMarks === "function") heBriefMarks(data.from, data.to).then((h) => { if (h.length && box.isConnected) { ctx.health = [...flights, ...h].sort((x, y) => x.day.localeCompare(y.day)); drawn = null; paint(); } });
   const ro = new ResizeObserver(() => { if (!box.isConnected || !card(order[0])?.isConnected) { ro.disconnect(); return; } paint(); });
   ro.observe(box);
   for (const k of order) {

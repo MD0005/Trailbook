@@ -1314,13 +1314,14 @@ const RECORD_LABELS = {
 const yearColor = (y) => SERIES_COLORS[(+y) % SERIES_COLORS.length];
 const SERIES_COLORS = ["#5b8def", "#e0879f", "#5fb48a", "#d9a441", "#9a86d6", "#4fb0b8", "#c98a68", "#8d99ae", "#b5a33b", "#d77fc1"];
 // The metrics of Years: [key, title, unit, value from the totals, decimals, icon]. Steps come
-// from the daily data (the Type filter does not apply).
+// from the daily data and Garmin points from the badges (the Type filter does not apply).
 const STAT_METRICS = [
   ["distance_m", "Distance", "km", (v) => v / 1000, 1, "distance_total"],
   ["count", "Activities", "", (v) => v, 0, "type"],
   ["ascent_m", "Elevation gain", "m", (v) => v, 0, "total_ascent"],
   ["time_s", "Time", "h", (v) => v / 3600, 1, "timer_time"],
   ["steps", "Steps", "", (v) => v, 0, "steps"],
+  ["garmin_points", "Garmin points", "", (v) => v, 0, "garmin_badge"],
 ];
 let STAT_CHARTS = []; // chart groups of the page (destroyed on the next draw)
 
@@ -1530,7 +1531,7 @@ function daySpanText(a, b) {
 // Years: one series per year over its weeks or months, for each metric the values and their
 // running total; a year's series covers only the filtered days (the current year ends today).
 async function yearCharts(params, by) {
-  const data = await api("stats/totals?" + new URLSearchParams({ person: CURRENT, by, steps: 1, ...filterQuery(params) }));
+  const data = await api("stats/totals?" + new URLSearchParams({ person: CURRENT, by, steps: 1, badges: 1, ...filterQuery(params) }));
   if (!data.rows.length) return null;
   const n = by === "month" ? 12 : 53;
   const xs = [...Array(n)].map((_, i) => i + 1);
@@ -1539,9 +1540,9 @@ async function yearCharts(params, by) {
   const years = [...new Set(data.rows.map((r) => r.period.slice(0, 4)))].sort().reverse();
   const color = (k) => yearColor(years[k]);
   const sums = Object.fromEntries(years.map((y) => [y, xs.map(() => ({}))]));
-  for (const r of [...data.rows, ...(data.steps || [])]) {
+  for (const r of [...data.rows, ...(data.steps || []), ...(data.badges || [])]) {
     const cell = sums[r.period.slice(0, 4)]?.[posOf(r.period) - 1];
-    if (!cell) continue; // steps of a year without activities
+    if (!cell) continue; // steps or points of a year without activities
     for (const [k] of STAT_METRICS) if (r[k] != null) cell[k] = (cell[k] || 0) + r[k];
   }
   const thisYear = todayDay().slice(0, 4), endsToday = hi === todayDay();
@@ -1558,6 +1559,7 @@ async function yearCharts(params, by) {
   const charts = [];
   for (const [key, title, unit, conv, dec, icon] of STAT_METRICS) {
     if (key === "steps" && !(data.steps || []).length) continue;
+    if (key === "garmin_points" && !(data.badges || []).length) continue;
     const fmt = (v) => `${num(v, v >= 100 ? 0 : dec)}${unit ? ` ${unit}` : ""}`;
     for (const cumulative of [true, false]) { // the running total first, then per period
       const lines = years.map((y, k) => {
@@ -1877,7 +1879,8 @@ function activityTrainingHtml(a) {
 // (columns or pie: two icons in each card's head, one choice for both), activity types |
 // countries (pie or columns, the same way; countries with or without virtual routes); three
 // table cards in a row: distance (running and cycling each a table of its own) | weather |
-// temperature breakdown; at the bottom Explorer tiles: its summary strip and two charts
+// temperature breakdown; then Garmin points or badges so far (with the Garmin Connect sign-in);
+// at the bottom Explorer tiles: its summary strip and two charts
 // (tiles visited so far, new tiles per period), each card with the size icons (Squares /
 // Explorer tiles; one choice for all three). Charts as docs/CHARTS.md: framed plot, axis titles,
 // dashed grid. All of it from /api/stats/activities and the routes, worked out here.
@@ -1913,7 +1916,9 @@ async function renderTimeline(params, sw) {
   bindFilterBadges(head, "#/stats", { ...params, tab: "timeline" }, { allTime: "all" });
   const box = view.querySelector("[data-tl]");
   const [lo, hi] = statWindow(params);
-  const data = await api("stats/activities?" + new URLSearchParams({ person: CURRENT, steps_from: lo, steps_to: hi, ...filterQuery(params) }));
+  const [data, badges] = await Promise.all([
+    api("stats/activities?" + new URLSearchParams({ person: CURRENT, steps_from: lo, steps_to: hi, ...filterQuery(params) })),
+    api("stats/badges?" + new URLSearchParams({ person: CURRENT }))]);
   if (!box.isConnected) return;
   const F = Object.fromEntries(data.fields.map((f, i) => [f, i]));
   const acts = data.items.map((r) => Object.fromEntries(Object.entries(F).map(([k, i]) => [k, r[i]])));
@@ -1928,6 +1933,7 @@ async function renderTimeline(params, sw) {
     <div class="tl-grid tl-grid3">
       <div class="card tl-card" data-tl-card="dist"></div><div class="card tl-card" data-tl-card="weather"></div><div class="card tl-card" data-tl-card="temp"></div>
     </div>
+    <div class="charts" data-tl-badges></div>
     <div class="card tl-tiles" data-tl-tiles></div>`;
   const draw = () => {
     tlCard(box, "hours", "Time of day", "timer_time", "tl-chart", TAB.tlChart, DIST_CHOICES, { ...tlHours(acts, onFoot), xTitle: "Hour" }, "Activities going on in each hour (an activity counts in every hour it spans)");
@@ -1947,7 +1953,11 @@ async function renderTimeline(params, sw) {
   };
   draw();
   const tiles = box.querySelector("[data-tl-tiles]");
-  const drawTiles = () => tlTiles(tiles, params, x);
+  const drawTiles = () => {
+    const shared = {}; // one left and right edge for the badges and the tiles charts
+    tlBadges(box.querySelector("[data-tl-badges]"), badges, params, x, shared);
+    return tlTiles(tiles, params, x, shared);
+  };
   head.querySelectorAll('[data-pick="stat-x"]').forEach((b) => b.onclick = () => {
     head.querySelectorAll('[data-pick="stat-x"]').forEach((o) => { o.classList.toggle("on", o === b); o.setAttribute("aria-checked", o === b); });
     x = TAB.statsX = b.dataset.value;
@@ -2176,9 +2186,48 @@ function tlWeatherTable(acts, what) {
   return what === "temp" ? tlTable(title, icon, [[null, [...temp, ...unk]]], tip) : tlTable(title, icon, [[null, [...kind, ...unkSky]]], tip);
 }
 
+// The first days of the weeks, months or years from lo to hi.
+function periodStarts(lo, hi, by) {
+  const starts = [];
+  if (by === "week") for (let d = mondayOf(lo); d <= hi; d = addDays(d, 7)) starts.push(d);
+  else if (by === "month") for (let y = +lo.slice(0, 4), m = +lo.slice(5, 7); `${y}-${String(m).padStart(2, "0")}-01` <= hi; m === 12 ? (y++, m = 1) : m++) starts.push(`${y}-${String(m).padStart(2, "0")}-01`);
+  else for (let y = +lo.slice(0, 4); `${y}-01-01` <= hi; y++) starts.push(`${y}-01-01`);
+  return starts;
+}
+const periodEnds = (starts, hi) => starts.map((s, k) => (k + 1 < starts.length ? addDays(starts[k + 1], -1) : hi));
+
+// Garmin points (or badges: the icons in the head) earned by the end of each period, as the
+// cumulative tiles chart; the Type filter does not apply.
+const BADGE_VIEWS = [["points", "Points"], ["badges", "Badges"]];
+const ICON_POINTS = svg(`<path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z"/>`);
+const ICON_BADGES = svg(`<circle cx="12" cy="9" r="5.8"/><path d="m8.4 13.8-1.6 7 5.2-2.9 5.2 2.9-1.6-7"/>`);
+let TL_BADGES = null; // its chart (STAT_CHARTS: the tiles)
+const realignTimeline = () => [TL_BADGES, ...STAT_CHARTS].forEach((c) => c?.realign());
+function tlBadges(el, data, params, by, shared) {
+  TL_BADGES?.destroy();
+  TL_BADGES = null;
+  el.innerHTML = "";
+  el.hidden = !data.days.length;
+  if (el.hidden) return;
+  const what = TAB.tlBadges ??= "points", isPoints = what === "points", label = isPoints ? "Points" : "Badges";
+  const [lo0, hi] = statWindow(params), first = [data.days[0][0], TIME_RANGE.first].filter(Boolean).sort()[0];
+  const starts = periodStarts(lo0 < first ? first : lo0, hi, by);
+  let j = 0, sum = 0;
+  const total = periodEnds(starts, hi).map((e) => { for (; j < data.days.length && data.days[j][0] <= e; j++) sum += data.days[j][isPoints ? 1 : 2]; return sum; });
+  const last = total.length - 1, color = cssVar("--m-badge"), open = data.undated[what];
+  TL_BADGES = chartGroup(el, {
+    x: { date: starts.map((d) => dayMs(d) / 1000) }, kind: "date", shared,
+    series: [{ key: "badges-total", label, title: `Garmin ${what}, cumulative`, icon: "garmin_badge", yTitle: label, unit: "", dec: 0, values: total, color, height: 300,
+      headHtml: iconSwitch("tl-badges", BADGE_VIEWS, what, (k) => (k === "points" ? ICON_POINTS : ICON_BADGES)),
+      tip: `${isPoints ? "Points of all Garmin badges" : "All Garmin badges"} earned by the end of each period; a repeated badge counts every time.${open ? ` Not shown: ${num(open)} whose day is not known yet.` : ""}`,
+      tags: [{ label, value: total[last], i: last, color, text: num(total[last]) }] }],
+  });
+  el.querySelectorAll('[data-switch="tl-badges"]').forEach((b) => b.onclick = () => { TAB.tlBadges = b.dataset.value; tlBadges(el, data, params, by, shared); realignTimeline(); });
+}
+
 // Explorer tiles: the Size badge drives the summary strip and both charts.
 const TILE_SIZE_NAMES = Object.fromEntries(TILE_SIZES);
-async function tlTiles(el, params, by) {
+async function tlTiles(el, params, by, shared) {
   const q = { person: CURRENT };
   const types = filterQuery(params).types;
   if (types) q.types = types;
@@ -2201,15 +2250,11 @@ async function tlTiles(el, params, by) {
     ${tlTileStats(inWin, z)}`;
   const chartsBox = el.parentElement.querySelector("[data-tl-tchart]") || el.insertAdjacentElement("afterend", Object.assign(document.createElement("div"), { className: "charts" }));
   chartsBox.dataset.tlTchart = "";
-  const bindSize = (root) => root.querySelectorAll('[data-switch="tl-zoom"]').forEach((b) => b.onclick = () => { TAB.tlZoom = Number(b.dataset.value); tlTiles(el, params, by); });
+  const bindSize = (root) => root.querySelectorAll('[data-switch="tl-zoom"]').forEach((b) => b.onclick = () => { TAB.tlZoom = Number(b.dataset.value); tlTiles(el, params, by, shared); });
   bindSize(el);
   // the tiles visited by the end of each period (tiles first visited before the Time filter
   // count from its start) and the new ones in each period
-  const starts = [];
-  if (by === "week") for (let d = mondayOf(lo); d <= hi; d = addDays(d, 7)) starts.push(d);
-  else if (by === "month") for (let y = +lo.slice(0, 4), m = +lo.slice(5, 7); `${y}-${String(m).padStart(2, "0")}-01` <= hi; m === 12 ? (y++, m = 1) : m++) starts.push(`${y}-${String(m).padStart(2, "0")}-01`);
-  else for (let y = +lo.slice(0, 4); `${y}-01-01` <= hi; y++) starts.push(`${y}-01-01`);
-  const ends = starts.map((s, k) => (k + 1 < starts.length ? addDays(starts[k + 1], -1) : hi));
+  const starts = periodStarts(lo, hi, by), ends = periodEnds(starts, hi);
   T.firsts[z] ??= [...computeTiles(T.tracks, z).values()].map((t) => t.first).sort();
   const f = T.firsts[z];
   let j = 0;
@@ -2220,7 +2265,7 @@ async function tlTiles(el, params, by) {
   const name = TILE_SIZE_NAMES[z].toLowerCase();
   const last = total.length - 1, top = Math.max(...fresh), avg = fresh.reduce((t, v) => t + v, 0) / (fresh.length || 1);
   STAT_CHARTS = [chartGroup(chartsBox, {
-    x: { date: starts.map((d) => dayMs(d) / 1000) }, kind: "date",
+    x: { date: starts.map((d) => dayMs(d) / 1000) }, kind: "date", shared,
     series: [
       { key: "tiles-total", label: "Tiles", title: `${TILE_SIZE_NAMES[z]}, cumulative`, icon: "tiles", yTitle: "Tiles visited", unit: "", dec: 0, values: total, color, height: 300, headHtml: sizeSwitch,
         tip: `All ${name} visited by the end of each period.`, tags: [{ label: "Tiles", value: total[last], i: last, color, text: num(total[last]) }] },
@@ -2230,6 +2275,7 @@ async function tlTiles(el, params, by) {
     ],
   })];
   bindSize(chartsBox);
+  realignTimeline();
 }
 
 // The summary strip of the tiles in the period (the measures of Map › Explorer tiles and more).

@@ -3,9 +3,11 @@
 import json
 
 import pytest
-from test_daily import ENUM, U32, fit_file
+from starlette.testclient import TestClient
+from test_daily import ENUM, S16, U8, U32, fit_file
 
 from trailbook import export, fitwellness, importer
+from trailbook.api import create_app
 
 F32 = (0x88, "f")
 
@@ -104,8 +106,58 @@ def test_import_stores_them_apart_and_backfills(conn, tmp_path):
     assert conn.execute("SELECT COUNT(*) FROM fit_wellness").fetchone()[0] == 1
 
 
+def test_a_file_whose_data_was_read_is_not_shown_as_skipped(conn, tmp_path):
+    root = tmp_path / "root"
+    (root / "alice").mkdir(parents=True)
+    (root / "alice" / "m.fit").write_bytes(stress_file((0, 20, 50)))
+    (root / "alice" / "s.fit").write_bytes(fit_file([(0, [(0, ENUM, 2), (4, U32, T0)])]))
+    importer.scan(conn, root)
+    importer.run_queue(conn, root)
+    assert {r[0] for r in conn.execute("SELECT status FROM files")} == {"skipped"}
+    client = TestClient(create_app(tmp_path / "test.db"))
+    assert client.get("/api/import/status").json()["files"] == {"health data": 1, "skipped": 1}
+    (item,) = client.get("/api/import/files?status=health data").json()["items"]
+    assert (item["status"], item["skip_reason"]) == ("health data", "monitoring_b")
+    assert client.get("/api/import/files?status=skipped").json()["total"] == 1
+
+
 def test_file_types_are_named_after_what_they_hold():
     from trailbook import fitfile  # v71 renamed the stored names the same way
 
     names = [fitfile.file_type_name(t) for t in (44, 49, 68, 73, 79)]
     assert names == ["metrics", "sleep", "hrv", "skin_temperature", "health_snapshot"]
+
+
+def stress_file(*readings) -> bytes:
+    """A monitoring file with (seconds after T0, stress, Body Battery) readings."""
+    return fit_file([
+        (0, [(0, ENUM, 32), (4, U32, T0)]),
+        (103, [(253, U32, T0), (0, U32, T0 + 3600)]),
+        *[(227, [(0, S16, v), (1, U32, T0 + t), (3, U8, bb)]) for t, v, bb in readings],
+    ])  # fmt: skip
+
+
+def test_monitoring_stress_and_body_battery():
+    data = stress_file((0, 0, 50), (60, 35, 50), (120, -2, 49), (180, 40, 49), (240, -1, 255))
+    rows = {k: v for _, k, v in fitwellness.parse(data)}
+    # negative: moving or not measured; the Body Battery once in 3 minutes
+    assert fitwellness.unpack(rows["stress"]) == [[UNIX, 0], [UNIX + 60, 35], [UNIX + 180, 40]]
+    assert fitwellness.unpack(rows["bb"]) == [[UNIX, 50], [UNIX + 180, 49]]
+
+
+def test_a_file_that_cannot_be_read_again_keeps_its_values(conn, tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    (root / "alice").mkdir(parents=True)
+    (root / "alice" / "m.fit").write_bytes(stress_file((0, 20, 50)))
+    importer.scan(conn, root)
+    importer.run_queue(conn, root)
+    stored = [tuple(r) for r in conn.execute("SELECT * FROM fit_wellness ORDER BY kind")]
+    assert [r[2] for r in stored] == ["bb", "stress"]
+
+    def broken(_data):
+        raise ValueError("damaged")
+
+    monkeypatch.setattr(fitwellness, "parse", broken)
+    conn.execute("UPDATE files SET wellness_version = 0")
+    assert importer.backfill_wellness(conn, root) == 1
+    assert [tuple(r) for r in conn.execute("SELECT * FROM fit_wellness ORDER BY kind")] == stored

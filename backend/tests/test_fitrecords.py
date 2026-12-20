@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 from test_nights import _sleep, _store
 
-from trailbook import fitrecords, fitwellness, nights, recovery
+from trailbook import fitrecords, fitwellness, garminweb, nights, recovery
 
 DAY = "2026-03-10"
 
@@ -145,7 +145,54 @@ def test_what_the_hrv_text_reads_of_a_night(conn):
     assert (n["day"], n["hrv"], n["from"], n["rhr"]) == (DAY, 41, 35, 49)
     assert n["hard"] == {"at": "21:30", "hour": 21.5, "before_s": 7200}
     assert (n["load1"], n["load2"], n["sleep"]) == (80, 0, 26700)
+    assert (n["level1"], n["level2"], n["short"]) == ("heavy", "easy", False)
     assert f["flights"] == {"2026-03-08": 1500} and f["first"] == DAY and f["health_used"]
     assert f["health"] == [
         {"day": "2026-03-09", "end": None, "type": "vaccination", "title": "Flu"}
     ]
+
+
+def _watch_stress(conn) -> None:
+    """Stress 20 and Body Battery 60 of the watch, from the evening to 08:00 local."""
+    _watch(conn)
+    times = range(START - 1800, END + 3600, 180)
+    for n, kind, value in ((3, "stress", 20), (4, "bb", 60)):
+        _file(conn, n, [
+            ("2026-03-09", kind, fitwellness.pack([[t, value] for t in times if t < START + 1800])),
+            (DAY, kind, fitwellness.pack([[t, value] for t in times if t >= START + 1800])),
+        ])  # fmt: skip
+
+
+def test_stress_and_body_battery_of_the_watch_fill_a_day_without_them(conn):
+    _watch_stress(conn)
+    _store(conn, DAY, "sleep", _sleep(DAY))  # Garmin Connect's night, its curves gone
+    tables = ("garmin_sleep", "garmin_web_data", "garmin_days")
+    before = [[tuple(r) for r in conn.execute(f"SELECT * FROM {t}")] for t in tables]
+    hours = recovery.hours(conn, "alice", "2026-03-09", DAY)
+    assert hours[DAY]["st"][3] == 20 and hours[DAY]["bb"][3] == 60
+    assert hours[DAY]["st"][12] is None and hours[DAY]["hr"][3] is not None
+    page = nights.detail(conn, "alice", DAY)
+    assert page["source"] == "garmin+fit" and page["score"] == 80
+    assert {v for _, v in page["curves"]["stress"]} == {20}
+    battery = page["curves"]["battery"]
+    assert (battery[0], battery[-1]) == ([-1800, 60], [25200, 60])  # over the whole night
+    assert [[tuple(r) for r in conn.execute(f"SELECT * FROM {t}")] for t in tables] == before
+
+
+def test_garmin_connects_stress_and_body_battery_win(conn):
+    _watch_stress(conn)
+    noon = _unix("2026-03-10T11:00:00") * 1000  # 12:00 local, the only reading of the day
+    frame = {"startTimestampGMT": "2026-03-09T23:00:00.0",
+             "startTimestampLocal": "2026-03-10T00:00:00.0"}  # fmt: skip
+    _store(conn, DAY, "body_battery", {**frame, "bodyBatteryValuesArray": [[noon, 33]]})
+    garminweb._store(conn, "alice", DAY, "stress", {**frame, "stressValuesArray": [[noon, 44]]})
+    day = recovery.hours(conn, "alice", DAY, DAY)[DAY]
+    # whole days of one source: the watch's night hours are not mixed in
+    assert [(h, v) for h, v in enumerate(day["st"]) if v is not None] == [(12, 44)]
+    assert [(h, v) for h, v in enumerate(day["bb"]) if v is not None] == [(12, 33)]
+
+
+def test_a_night_of_the_watch_alone_has_stress_and_body_battery(conn):
+    _watch_stress(conn)
+    curves = nights.detail(conn, "alice", DAY)["curves"]
+    assert {v for _, v in curves["stress"]} == {20} and {v for _, v in curves["battery"]} == {60}

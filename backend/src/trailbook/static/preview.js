@@ -180,6 +180,7 @@ const METRIC_COLOR = {
   oxygen: ["spo2", "muscle_oxygen", "hemoglobin"],
   battery: ["body_battery"], // blue, as in Garmin
   weight: ["weight"], // steel, with the weight chart
+  badge: ["garmin_badge"], // raspberry: Garmin badges and their points
 };
 const metricGroup = (key) => Object.keys(METRIC_COLOR).find((g) => METRIC_COLOR[g].includes(key));
 // Trailbook's own drawings in the style of the set (24 grid, 2.1 stroke, round joins):
@@ -188,6 +189,8 @@ const iconLine = (w = 2.1) => `fill="none" stroke="currentColor" stroke-width="$
 const OWN_ICONS = {
   // a battery with a flash
   body_battery: `<rect x="3" y="7" width="16" height="10" rx="2" ${iconLine()}/><path d="M21.5 10.5v3" ${iconLine()}/><path d="m11.5 8.5-2.5 4h3l-2 3" ${iconLine(1.7)}/>`,
+  // a rosette with its ribbons (Garmin badges and their points)
+  garmin_badge: `<circle cx="12" cy="9" r="5.8" ${iconLine()}/><path d="m8.4 13.8-1.6 7 5.2-2.9 5.2 2.9-1.6-7" ${iconLine()}/><circle cx="12" cy="9" r="1.9" fill="currentColor"/>`,
   // bathroom scale with its dial
   weight: `<rect x="3.5" y="3.5" width="17" height="17" rx="4" ${iconLine()}/><path d="M7.5 10.5a6.4 6.4 0 0 1 9 0M12 12.5l1.8-3" ${iconLine()}/>`,
   sleep: `<path d="M20 13.5A8 8 0 1 1 10.5 4a6.2 6.2 0 0 0 9.5 9.5Z" ${iconLine()}/><path d="M15 4h3l-3 3.5h3" ${iconLine(1.6)}/>`,
@@ -1137,7 +1140,8 @@ async function renderActivity(id, col = null) {
   }
   // Climbs on the altitude chart (docs/MANUAL.md › Climbs). Hills: lines at the turning points of
   // the profile (a climb's foot or top; wiggles under 12 % of the altitude range, at least 15 m,
-  // ignored; without any, the hill repeats the detector stored), values over every climb.
+  // ignored; without any, the hill repeats the detector stored), a rise with no class cut around
+  // its part that has one, values over every climb.
   // Other activities: no lines; the climbs that have a category (climbCategory) are accented.
   // Above a climb: the gain and the category (in the category's colour), length and time.
   function climbSections(hills) {
@@ -1145,12 +1149,34 @@ async function renderActivity(id, col = null) {
     if (!alt || !t) return null;
     const v = alt.raw;
     const catOf = (i0, i1, up) => (d ? climbCategory(up, (d[i1] - d[i0]) * 1000, onFoot) : null);
+    // A rise with no class as a whole, cut around its part that has one (a long gentle approach
+    // and a steep wall become two climbs): of every stretch of the rise (1500 points at most),
+    // the one with a class and the most gain × grade - it takes in what is around it while that
+    // is steeper than half its grade; the rest of the rise is searched again.
+    const cores = (p0, p1, th) => {
+      if (!d || !(v[p1] > v[p0]) || catOf(p0, p1, v[p1] - v[p0])) return [];
+      const idx = [];
+      for (let i = p0; i <= p1; i++) if (v[i] != null && d[i] != null) idx.push(i);
+      let best = null;
+      for (const i of idx) for (const j of idx) {
+        const up = v[j] - v[i], len = (d[j] - d[i]) * 1000;
+        if (j <= i || !(up > 0) || !catOf(i, j, up)) continue;
+        if (!best || (up * up) / len > best[2]) best = [i, j, (up * up) / len];
+      }
+      if (!best) return [];
+      // a rest that gains less than th (a wiggle for Hills) joins it while it keeps a class
+      let [i, j] = best;
+      if (v[i] - v[p0] < th && catOf(p0, j, v[j] - v[p0])) i = p0;
+      if (v[p1] - v[j] < th && catOf(i, p1, v[p1] - v[i])) j = p1;
+      return [...cores(p0, i, th), i, j, ...cores(j, p1, th)];
+    };
     let spans;
     if (hills) {
       const vals = v.filter((x) => x != null);
       const th = Math.max(15, (Math.max(...vals) - Math.min(...vals)) * 0.12);
-      spans = [chartPivots(v, th)];
-      if (spans[0].length <= 2) {
+      const piv = chartPivots(v, th);
+      spans = [[...piv, ...piv.slice(1).flatMap((p, k) => cores(piv[k], p, th))]];
+      if (piv.length <= 2) {
         let det = null;
         try { det = a.workout_detail ? JSON.parse(a.workout_detail) : null; } catch { det = null; }
         const idx = (sec) => t.findIndex((x) => x >= sec);
@@ -4436,8 +4462,8 @@ async function settingsPeople(el) {
 }
 
 const FILE_PAGE = 100;
-const STATUSES = ["new", "imported", "skipped", "duplicate", "error", "missing", "removed"];
-const STATUS_KIND = { error: "bad", missing: "warn", imported: "ok", skipped: "muted", duplicate: "muted", removed: "muted" };
+const STATUSES = ["new", "imported", "health data", "skipped", "duplicate", "error", "missing", "removed"];
+const STATUS_KIND = { error: "bad", missing: "warn", imported: "ok", "health data": "ok", skipped: "muted", duplicate: "muted", removed: "muted" };
 
 // A Garmin Connect daily summary (one row per day): what it holds, as icons in the metric colours;
 // hover shows the value. Keys from garmin.DAY_CONTENTS.

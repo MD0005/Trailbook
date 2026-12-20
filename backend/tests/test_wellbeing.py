@@ -158,7 +158,7 @@ def test_garmin_weights_fetched_and_merged_with_files(tdb):
     item = listed.json()["items"][0]
     assert (item["kind"], item["person_id"], item["status"]) == ("weight", "anna", "imported")
     assert item["weigh_in"] == {"weight": 70.5, "fat_pct": 18.0}
-    # the same weigh-in from a scale file: once, the file's values first
+    # the same weigh-in from a scale file: once, Garmin Connect's values first
     c.execute(
         "INSERT INTO files (id, person_id, rel_path, size, mtime, status, first_seen, last_seen)"
         " VALUES (1, 'anna', 'w.fit', 1, 0, 'skipped', '', '')"
@@ -169,4 +169,4 @@ def test_garmin_weights_fetched_and_merged_with_files(tdb):
     )
     rows = wellbeing.body_rows(c, "anna", "2026-07-01", "2026-07-01")
     assert len(rows) == 1
-    assert (rows[0]["weight"], rows[0]["bone_kg"], rows[0]["fat_pct"]) == (70.4, 3.1, 18.0)
+    assert (rows[0]["weight"], rows[0]["bone_kg"], rows[0]["fat_pct"]) == (70.5, 3.1, 18.0)

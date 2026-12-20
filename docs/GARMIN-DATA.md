@@ -221,7 +221,7 @@ what is listed below (`fit_wellness`, `fitwellness.py`), apart from Garmin Conne
 | 73 skin_temperature | `skin_temp_overnight` (nightly value, deviation, 7-day deviation); undocumented 397: a value each minute, not stored | skin |
 | 79 health_snapshot | `sleep_disruption_overnight_severity`, `sleep_disruption_severity_period` | disruption |
 | 44 metrics | `max_met_data` (VO2 max per sport, calibrated or not) in about one file of 40; many undocumented messages (training status, load) not stored | vo2max |
-| 32 monitoring_b | `monitoring` heart rate each minute (`timestamp_16`), `respiration_rate`, `spo2_data`, `monitoring_hr_data` (resting heart rate); steps, floors and stress go to `daily_parts`; the undocumented fields 2–4 of `stress_level` (likely Body Battery in 3) are not stored | hr, resp, spo2, rhr |
+| 32 monitoring_b | `monitoring` heart rate each minute (`timestamp_16`), `respiration_rate`, `spo2_data`, `monitoring_hr_data` (resting heart rate); `stress_level` (a reading a minute; negative: moving or not measured) with the Body Battery in its undocumented field 3 (stored every 3 min; fields 2 and 4 are not stored); steps, floors and the day's average stress go to `daily_parts` | hr, resp, spo2, rhr, stress, bb |
 | 41, 57, 58, segment_list | sport profiles, device settings and zones, sensors | — |
 
 Checked against Garmin Connect for the days in both (July 2026): the same sleep start and
@@ -230,7 +230,10 @@ resting heart rate (`current_day_resting_heart_rate`) within 1 bpm. The score pa
 Garmin's words: Excellent from 90, Good from 80, Fair from 60 match, except restlessness,
 which Garmin Connect rates a band higher (81 and 85 Excellent, 77 Good). `recovery` is the
 part Garmin Connect calls stress. The night's averages from the minute readings: heart rate
-and breathing within 1, Pulse Ox 1–2 % below Garmin's.
+and breathing within 1, Pulse Ox 1–2 % below Garmin's. Field 3 of `stress_level` is the Body
+Battery: equal to the timed values of Garmin's daily summaries (highest, lowest, start and end
+of the sleep; 2021–2026), at most 1 off. The average of a day's stress readings is within 1 of
+Garmin's.
 
 ### 2.1 Daily activity
 
@@ -241,7 +244,9 @@ and breathing within 1, Pulse Ox 1–2 % below Garmin's.
 - Activity type during the day: sedentary, active, walking, running (monitoring samples;
   API as Move IQ events)
 - Move bar / inactivity alerts **[API only]** as a daily value
-- Daily goals and streaks, badges, challenges **[API only]**
+- Daily goals and streaks, challenges **[API only]**
+- Badges with their points **[API only]**, only with the Garmin Connect sign-in (the personal API key
+  answers 404); stored, SPEC §3a
 
 ### 2.2 Heart rate
 

@@ -15,7 +15,7 @@ import sqlite3
 import statistics
 from datetime import UTC, date, datetime, timedelta
 
-from . import analysis, fitrecords, garminweb, nights
+from . import analysis, fitrecords, garminsleep, garminweb, nights, usual
 
 STRESS_FIELDS = (  # key, the daily summary's milliseconds, the day's own summary's seconds
     ("rest", "restDurationInMillis", "restStressDuration"),
@@ -23,11 +23,11 @@ STRESS_FIELDS = (  # key, the daily summary's milliseconds, the day's own summar
     ("medium", "mediumStressDurationInMillis", "mediumStressDuration"),
     ("high", "highStressDurationInMillis", "highStressDuration"),
 )
-# key, kind, name of the series, where the records are read from (stress: the optional sign-in)
+# key, kind, name of the series, the watch's series (fitrecords.by_hour)
 CURVES = (
-    ("hr", "heart_rate", "heartRateValues", nights.records),
-    ("bb", "body_battery", "bodyBatteryValuesArray", nights.records),
-    ("st", "stress", "stressValuesArray", garminweb.records),
+    ("hr", "heart_rate", "heartRateValues", "hr"),
+    ("bb", "body_battery", "bodyBatteryValuesArray", "bb"),
+    ("st", "stress", "stressValuesArray", "stress"),
 )
 
 
@@ -174,24 +174,33 @@ def _by_hour(item: dict, field: str) -> list | None:
     return values if any(v is not None for v in values) else None
 
 
+def _answers(conn: sqlite3.Connection, person_id: str, kind: str, start: str, end: str):
+    """(day, Garmin Connect's answer) of a curve: stress is the optional sign-in's."""
+    if kind == "stress":
+        yield from garminweb.records(conn, person_id, kind, start, end)
+        return
+    for day, blob in conn.execute(
+        """SELECT day, data FROM garmin_sleep
+           WHERE person_id = ? AND kind = ? AND day BETWEEN ? AND ?""",
+        (person_id, kind, start, end),
+    ):
+        yield day, garminsleep.decode(blob)
+
+
 def hours(conn: sqlite3.Connection, person_id: str, start: str, end: str) -> dict[str, dict]:
-    """{day: {"hr": [24 averages], "bb": [24 averages], "st": [24 averages]}} (stress only with
-    the optional sign-in) of the local days start … end; an hour
-    without a reading is null, a day without curves is left out. A day of Garmin Connect
-    without a heart rate curve takes the watch's (fitrecords)."""
+    """{day: {"hr": [24 averages], "bb": [24 averages], "st": [24 averages]}} of the local days
+    start … end; an hour without a reading is null, a day without curves is left out. Each
+    curve is Garmin Connect's (stress: of the optional sign-in); only a day it has none of
+    takes the watch's (fitrecords), never hours of both."""
     out: dict[str, dict] = {}
-    bare = []  # days Garmin Connect gave a heart rate answer without its curve
-    for key, kind, field, read in CURVES:
-        for day, item in read(conn, person_id, kind, start, end):
+    for key, kind, field, series in CURVES:
+        found = {}
+        for day, item in _answers(conn, person_id, kind, start, end):
             if (values := _by_hour(item, field)) is not None:
-                out.setdefault(day, {})[key] = values
-            elif key == "hr" and item.get("source") != "fit":
-                bare.append(day)
-    if bare:
-        found = fitrecords.records(conn, person_id, "heart_rate", min(bare), max(bare))
-        for day in bare:
-            if day in found and (values := _by_hour(found[day], "heartRateValues")):
-                out.setdefault(day, {})["hr"] = values
+                found[day] = values
+        found |= fitrecords.by_hour(conn, person_id, series, start, end, set(found))
+        for day, values in found.items():
+            out.setdefault(day, {})[key] = values
     return out
 
 
@@ -222,7 +231,6 @@ def activities(conn: sqlite3.Connection, person_id: str, start: str, end: str) -
 
 # The text under the HRV chart (summaries.js › hrvSummary): what each night had before it.
 USUAL_DAYS = 30  # resting heart rate and sleep: the median of this many days before a night
-HARD_LOAD = 50  # a session with at least this training load counts as hard
 HISTORY_DAYS = 730  # the text learns the person's patterns from this many days before the end
 HEALTH_TYPES = ("illness", "vaccination", "procedure")
 USUAL_MIN = 10  # … a usual value needs at least this many days
@@ -238,9 +246,11 @@ def hrv_facts(
 ) -> dict:
     """What the text under the HRV chart reads, for the nights start … end with an HRV (the
     text learns from all of them and tells the chosen period): `nights` [{day, hrv, from, to,
-    rhr, rhr_usual, sleep, sleep_usual, load1 / load2 (the training load of the day before and
-    the one before that), hard {at (local clock), hour, before_s} or None: the last session with
-    HARD_LOAD or more that ended the day before or that evening, before falling asleep}],
+    rhr, rhr_usual, sleep, sleep_usual, short (a short night for this
+    person), load1 / load2 (the training load of the day before and the one before that), level1
+    / level2 (what that load is for this person: easy, mid, hard, heavy; usual.load_level), hard
+    {at (local clock), hour, before_s} or None: the last session that was hard for them and ended
+    the day before or that evening, before falling asleep}],
     `flights` {day: km}, `health` [{day, end, type, title}] (illnesses, vaccinations,
     procedures), `health_used` (the person keeps a Health log at all) and `first`: the first
     night with an HRV. `known`: days() from USUAL_DAYS + 1 before `start`, when already read."""
@@ -250,17 +260,18 @@ def hrv_facts(
     rows = {r["day"]: r for r in found}
     slept = {n["day"]: n for n in nights.nights(conn, person_id, early, end)}
     loads = analysis.daily_loads(conn, person_id)
+    fitness = usual.fitness_before(analysis.fitness_series(loads))
 
     def back(day: str, n: int) -> str:
         return (date.fromisoformat(day) - timedelta(days=n)).isoformat()
 
     ends = {}  # local day: [(seconds from its midnight the session ended)]
     for r in conn.execute(
-        """SELECT start_time_utc, utc_offset_s, elapsed_s, time_s FROM activities
+        """SELECT start_time_utc, utc_offset_s, elapsed_s, time_s, load FROM activities
            WHERE person_id = ? AND load >= ? AND start_time_utc >= ? AND start_time_utc < ?""",
         (
             person_id,
-            HARD_LOAD,
+            usual.LOAD_HARD[1],
             back(start, 2),
             (date.fromisoformat(end) + timedelta(days=1)).isoformat(),
         ),
@@ -269,6 +280,8 @@ def hrv_facts(
         done = began + timedelta(
             seconds=(r["utc_offset_s"] or 0) + (r["elapsed_s"] or r["time_s"] or 0)
         )
+        if usual.load_level(r["load"], fitness.get(done.date().isoformat())) in ("easy", "mid"):
+            continue
         midnight = datetime(done.year, done.month, done.day, tzinfo=done.tzinfo)
         ends.setdefault(done.date().isoformat(), []).append((done - midnight).total_seconds())
 
@@ -294,12 +307,18 @@ def hrv_facts(
         past = [back(day, k) for k in range(1, USUAL_DAYS + 1)]
         n = slept.get(day)
         rhr_usual = _median([rows[d]["resting_hr"] for d in past if d in rows])
+        sleeps = [slept[d]["sleep"] for d in past if d in slept]
+        limit = usual.sleep_limits(_median(sleeps), sleeps)["short"]
+        load = [loads.get(back(day, k), 0) for k in (1, 2)]
+        level = [usual.load_level(load[k], fitness.get(back(day, k + 1))) for k in (0, 1)]
         out.append({
             "day": day, "hrv": r["hrv"], "from": r["hrv_from"], "to": r["hrv_to"],
             "rhr": r["resting_hr"], "rhr_usual": rhr_usual,
             "sleep": n["sleep"] if n else None,
-            "sleep_usual": _median([slept[d]["sleep"] for d in past if d in slept]),
-            "load1": round(loads.get(back(day, 1), 0)), "load2": round(loads.get(back(day, 2), 0)),
+            "sleep_usual": _median(sleeps),
+            "short": bool(n and n["sleep"] and n["sleep"] < limit),
+            "load1": round(load[0]), "load2": round(load[1]),
+            "level1": level[0], "level2": level[1],
             "hard": hard(day, n["start"] if n else None),
         })  # fmt: skip
     flights = {

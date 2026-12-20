@@ -8,10 +8,13 @@
 
 const EQ_SETTING = "equipment"; // ui setting of the person: [{entity, label}]
 const EQ_VIEW = "equipment-view"; // ui setting of the person: {retired: "show" | "hide"}
+// ui setting of the person: {key: true | false}, only where it differs from Garmin Connect
+const EQ_RETIRED = "equipment-retired";
 // the integration whose gear sensors this tab is made for
 const EQ_INTEGRATION = "https://github.com/cyberjunky/home-assistant-garmin_connect";
 const eqList = () => (Array.isArray(UI.data[EQ_SETTING]) ? UI.data[EQ_SETTING] : []);
 const eqView = () => ({ retired: "show", ...(UI.data[EQ_VIEW] || {}) });
+const eqRetired = (d) => (UI.data[EQ_RETIRED] || {})[d.key] ?? !!d.retired;
 const eqKm = (v) => (v == null ? "–" : `${num(v, v < 100 ? 1 : 0)} km`);
 const EQ_KIND_LABEL = { shoe: "Shoes", bike: "Bike", ebike: "E-bike", trainer: "Trainer", equipment: "Equipment" };
 // Options › Type: "" = found out from the equipment's activities
@@ -24,7 +27,7 @@ const eqSources = (d) => `<span class="eq-sources">${(d.sources || []).map((s) =
 const eqTip = (d) => [d.label, eqGarminOnly(d) ? null : d.entity,
   d.missing ? (eqGarminOnly(d) ? "Garmin Connect does not have this gear now" : "Home Assistant does not have this sensor now") : `${eqKm(d.km)} now${d.limit_km ? ` of ${num(d.limit_km)} km` : ""}`,
   d.activities == null ? null : `${gearCount(d.activities)} in Garmin Connect`,
-  d.retired_on ? `Retired ${gearDate(d.retired_on)}` : null,
+  d.retired_on ? `Retired in Garmin Connect ${gearDate(d.retired_on)}` : null,
   d.first ? `Used ${gearDate(d.first.day)} – ${gearDate(d.last.day)}` : "No use in the history yet",
   d.data_from ? `${gearCount(d.paired)} paired · history since ${gearDate(d.data_from)}` : null].filter(Boolean).join("\n");
 
@@ -48,7 +51,7 @@ function eqOptions(sensors, items) {
         <button type="button" class="badge" data-eq-remove>Remove</button></div>
       <button type="button" class="badge" data-eq-type aria-expanded="false"><span class="badge-label">Type</span><span class="badge-value">${type(x)}</span>${ICON.chevron}</button>
       <div data-eq-types hidden>${pickList(`eq-type:${x.entity}`, EQ_TYPES, x.kind || "")}</div></div>`).join("");
-  return `${row(`Retired<small class="opt-hint">In Garmin Connect</small>`, pickList("eq-retired", [["show", "Shown"], ["hide", "Hidden"]], eqView().retired))}
+  return `${row(`Retired equipment<small class="opt-hint">In the chart and table</small>`, pickList("eq-retired", [["show", "Shown"], ["hide", "Hidden"]], eqView().retired))}
     ${chosen.length ? row(`Equipment<small class="opt-hint">Names and types</small>`, names) : ""}
     ${APP.ha ? row(`Add<small class="opt-hint">Gear sensors of <a href="${EQ_INTEGRATION}" target="_blank" rel="noopener">Garmin Connect by cyberjunky</a></small>`, `<div data-eq-add>${freeHa.length
       ? gearChecks(freeHa.map((s) => [s.entity, s.name, eqKm(s.km)]), "Add") : hint("No other gear sensors.")}</div>`) : ""}
@@ -128,12 +131,19 @@ async function renderEquipment(sw, params = {}) {
   if (linked) gearLink(linked);
   gearLink(table.tBodies[0]);
   gnBind(table);
+  table.querySelectorAll("[data-retire]").forEach((b) => b.onclick = () => {
+    const d = items.find((x) => x.key === b.dataset.retire), own = { ...UI.data[EQ_RETIRED] }, on = !eqRetired(d);
+    if (on === !!d.retired) delete own[d.key]; else own[d.key] = on;
+    saveUi(EQ_RETIRED, own);
+    redraw();
+  });
   redraw = () => {
     if (!table.isConnected) return;
-    const retired = new Set(items.filter((d) => d.retired).map((d) => d.key));
+    const retired = new Set(items.filter(eqRetired).map((d) => d.key));
     view.querySelectorAll(".gear-span-card, .gear-table-card").forEach((c) => c.classList.toggle("gear-hide-retired", eqView().retired === "hide"));
     gearOrder([trs, labels, tracks], retired);
-    const cards = items.filter((d) => !d.retired && d.km != null);
+    gearMarkRetired(table, retired);
+    const cards = items.filter((d) => !eqRetired(d) && d.km != null);
     gearCards(cards, {
       max: cards[0]?.km, amount: (d) => d.km, tip: eqTip,
       body: (d) => `<b class="gear-value">${eqKm(d.km)}</b><span class="gear-name">${esc(d.label)}</span>${d.activities == null ? "" : `<span class="gear-sub">${gearCount(d.activities)}</span>`}`,
@@ -152,7 +162,7 @@ const eqBar = {
 
 function eqTable(items) {
   const day = (m) => (!m ? "–" : m.activity_id ? `<a class="plain-link" href="#/activity/${m.activity_id}">${m.day}</a>` : m.day);
-  const name = (d) => `${devicePic(d)}<span><b><i class="gear-dot" style="background:${d.color}"></i>${esc(d.label)}</b><span>${esc(EQ_KIND_LABEL[d.kind])}${d.retired ? " · retired" : ""} ${eqSources(d)}</span></span>`;
+  const name = (d) => `${devicePic(d)}<span><b><i class="gear-dot" style="background:${d.color}"></i>${esc(d.label)}</b><span>${esc(EQ_KIND_LABEL[d.kind])} ${eqSources(d)}</span></span>`;
   const columns = [
     { key: "equipment", label: "Equipment", render: (d) => `<a class="plain-link gear-dev" href="${esc(d.href)}" data-tip="Show its activities">${name(d)}</a>` },
     { key: "distance", label: "Distance", icon: "distance_total", num: true, render: (d) => eqKm(d.km) },
@@ -164,6 +174,7 @@ function eqTable(items) {
     { key: "first", label: "First used", icon: "date", render: (d) => day(d.first) },
     { key: "last", label: "Last used", icon: "date", render: (d) => day(d.last) },
     { key: "notes", label: "", cls: "actions", render: (d) => gnBadge("equipment", d, d.key, d.label) },
+    { key: "retired", label: "", cls: "actions", render: (d) => gearRetireBadge(d.key, "Retired equipment") },
   ];
   return tableHtml(columns, items, {}, items.length);
 }

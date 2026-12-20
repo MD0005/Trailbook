@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.2.17
+
+### Added
+- Statistics: Garmin points of your badges per year, month or week, and a Timeline chart of
+  points or badges so far (with the Garmin Connect sign-in).
+- Activity: the text now compares you with earlier sessions on the same route and at a similar
+  heart rate, and reads cadence, power, the watch's performance condition and the hour of the start.
+- Stress & recovery: planes under the HRV chart mark days with 3 000 km of flights or more and
+  open that day in Travels.
+- Imports: a whole Garmin account export (ZIPs inside a ZIP) can be uploaded as it is; it only
+  fills gaps. Files with health data show as "health data" instead of "skipped".
+- Stress and Body Battery from the watch's files fill the days Garmin Connect has none of.
+- Gear: equipment can be marked as retired in Trailbook; the wrench badge shows how many notes
+  an item has.
+- Health: the two big charts can be made taller or lower.
+
+### Changed
+- Activity and HRV texts: fewer and more careful conclusions, told in more varied words. What
+  counts as a hard day, a raised resting heart rate or a short night now depends on your own
+  fitness and usual values.
+- Activity: a long rise with a steep part is shown as separate climbs.
+- Indoor conditions are read 15 minutes after a session instead of hours later.
+
+### Fixed
+- Activity: the text of very long sessions loads several times faster.
+
 ## 0.2.16
 
 ### Added

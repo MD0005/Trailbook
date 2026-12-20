@@ -350,8 +350,9 @@ def _body(answer: dict) -> dict:
 
 def _from_files(conn, person_id: str, day: str, item: dict, zero: float, curves: dict) -> bool:
     """A night of Garmin Connect without some curve takes it from the watch's files: the minute
-    readings (heart rate, breathing, Pulse Ox) during its sleep, the stages and HRV only from
-    the same night of the watch (fitrecords.same_night). True when any came."""
+    readings (heart rate, breathing, Pulse Ox, stress) and Body Battery during its
+    sleep, the stages and HRV only from the same night of the watch (fitrecords.same_night).
+    True when any came."""
     span = _span(item)
     if not span:
         return False
@@ -362,9 +363,14 @@ def _from_files(conn, person_id: str, day: str, item: dict, zero: float, curves:
         return round((t * 1000 + offset - zero) / 1000)
 
     filled = False
-    missing = [k for k in ("hr", "resp", "spo2") if not curves[k]]
+    missing = [k for k in ("hr", "resp", "spo2", "stress") if not curves[k]]
+    if not curves["battery"]:
+        missing.append("bb")
     for key, points in fitrecords.minutes(conn, person_id, day, missing, start, end).items():
-        if points:
+        if points and key == "bb":
+            edged = sorted(_to_the_edges([(t * 1000, v) for t, v in points], *span))
+            curves["battery"], filled = [[local(t / 1000), v] for t, v in edged], True
+        elif points:
             curves[key], filled = [[local(t), v] for t, v in points], True
     if curves["stages"] and curves["hrv"]:
         return filled

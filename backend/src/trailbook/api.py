@@ -7,6 +7,7 @@ All URLs used by the frontend are relative, so the app works behind HA Ingress.
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import json
 import logging
@@ -49,6 +50,7 @@ from . import (
     fitfile,
     fixes,
     garmin,
+    garminbadges,
     garminsleep,
     garminweb,
     gear,
@@ -188,14 +190,23 @@ def _sort_shared(items: list, q) -> list:
     return known + [i for i in items if value(i) is None]
 
 
+# The status of a file as Settings › Imported shows it: one that is not an activity (`skipped`)
+# but gave health data (sleep, HRV, heart rate, stress, steps, a weigh-in …) is "health data".
+FILE_STATUS_SQL = """CASE WHEN f.status = 'skipped' AND (
+               EXISTS (SELECT 1 FROM fit_wellness w WHERE w.file_id = f.id)
+               OR EXISTS (SELECT 1 FROM daily_parts d WHERE d.file_id = f.id)
+               OR EXISTS (SELECT 1 FROM body_parts b WHERE b.file_id = f.id))
+           THEN 'health data' ELSE f.status END"""
+
 # Settings › Imported lists the files and what Garmin Connect gives without a file: a row per
 # daily summary (garmin_days), per weigh-in (garmin_weights) and per day of sleep and night
 # data (garmin_sleep), and per day of the extra data of the Garmin Connect sign-in
 # (garmin_web_data). `source`: where it came from (Garmin API, Garmin extended, Watched folder,
 # Upload). All come from this union (`x`), so sorting, filters and paging cover them.
-IMPORT_ITEMS_SQL = """
+IMPORT_ITEMS_SQL = f"""
     SELECT 'file' AS kind, f.id, f.person_id, COALESCE(f.source_rel, f.rel_path) AS rel_path,
-           f.rel_path LIKE '@uploads/%' AS archived, f.zip_member, f.size, f.status,
+           f.rel_path LIKE '@uploads/%' AS archived, f.zip_member, f.size,
+           {FILE_STATUS_SQL} AS status,
            f.prev_status, f.skip_reason, f.error, f.activity_id, f.first_seen, f.missing_since,
            f.dismissed, f.imported_at, f.fit_uid, f.fit_type, f.fit_created, f.device_serial,
            a.start_time_utc, a.utc_offset_s, a.activity_type, a.name,
@@ -473,7 +484,7 @@ STREAM_CHANNELS = (
 
 
 _UPLOAD_MAX = 4 * 1024**3  # one uploaded file (or all its parts), in bytes
-_UPLOAD_FREE_MARGIN = 256 * 1024**2  # disk space an upload must leave free
+_UPLOAD_FREE_MARGIN = importer.UPLOAD_FREE_MARGIN
 
 
 def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
@@ -1738,7 +1749,9 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         with closing(conn()) as c:
             counts = {
                 r["status"]: r["n"]
-                for r in c.execute("SELECT status, COUNT(*) n FROM files GROUP BY status")
+                for r in c.execute(
+                    f"SELECT {FILE_STATUS_SQL} AS status, COUNT(*) n FROM files f GROUP BY 1"
+                )
             }
             undismissed_missing = c.execute(
                 "SELECT COUNT(*) FROM files WHERE status = 'missing' AND dismissed = 0"
@@ -1878,12 +1891,21 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                 travel.queue(c, pid)
             started = job.start(trigger="upload")
             return JSONResponse({"queued": 1, "started": started, "bytes": size}, status_code=202)
-        try:
+
+        def register() -> int:  # a Garmin account export is packed anew: up to a few minutes
             with closing(conn()) as c:
-                queued = importer.register_upload(c, uploads_dir, pid, target, *span)
+                return importer.register_upload(c, uploads_dir, pid, target, *span)
+
+        try:
+            queued = await run_in_threadpool(register)
         except zipfile.BadZipFile as exc:
             target.unlink(missing_ok=True)
             raise HTTPException(400, "not a valid ZIP file") from exc
+        except OSError as exc:
+            target.unlink(missing_ok=True)
+            if exc.errno == errno.ENOSPC:
+                raise HTTPException(507, "not enough free space on the disk") from exc
+            raise
         started = job.start(trigger="upload")
         return JSONResponse({"queued": queued, "started": started, "bytes": size}, status_code=202)
 
@@ -2528,7 +2550,26 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                         key = date.fromisoformat(d).strftime(fmt)
                         per[key] = per.get(key, 0) + v["steps"]
                 out["steps"] = [{"period": k, "steps": v} for k, v in sorted(per.items())]
+            # ?badges=1: Garmin badge points per period (the Type filter does not apply)
+            if q.get("badges"):
+                fmt = {"year": "%Y", "month": "%Y-%m", "week": "%Y-W%W"}[q.get("by", "year")]
+                points: dict[str, int] = {}
+                for d, v in days_in_time(q, garminbadges.by_day(c, pid)).items():
+                    key = date.fromisoformat(d).strftime(fmt)
+                    points[key] = points.get(key, 0) + v["points"]
+                out["badges"] = [{"period": k, "garmin_points": v} for k, v in points.items()]
         return JSONResponse(out)
+
+    # Statistics › Timeline: Garmin badges and their points by day, all time; `undated`: times
+    # of repeated badges whose day is not known (yet)
+    async def stats_badges(request: Request):
+        with closing(conn()) as c:
+            pid = _single_person(c, request)
+            days = garminbadges.by_day(c, pid)
+            undated = garminbadges.undated(c, pid)
+        return JSONResponse({
+            "days": [[d, v["points"], v["badges"]] for d, v in days.items()], "undated": undated,
+        })  # fmt: skip
 
     # Calendar › Next: the next session for the person (suggest.py); `today` = the browser's day
     async def suggest_next(request: Request):
@@ -3907,6 +3948,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         Route("/api/forecast", forecast),
         Route("/api/stats/totals", stats_totals),
         Route("/api/stats/activities", stats_activities),
+        Route("/api/stats/badges", stats_badges),
         Route("/api/suggest", suggest_next),
         Route("/api/stats/records", stats_records),
         Route("/api/stats/gear", stats_gear),

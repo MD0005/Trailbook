@@ -130,7 +130,8 @@ def _detail(ctx: Ctx, pid: str, wanted: str) -> dict:
             "SpO2 curves, the restless moments and the skin temperature change need the "
             "optional Garmin Connect sign-in (Settings › Data sources); otherwise they are "
             "empty or null.",
-            "Garmin keeps the curves only for the last months: older nights have empty curves.",
+            "Garmin keeps the curves only for the last months: older nights have them when the "
+            "watch's files were imported, else empty curves.",
         ],
     }
 
