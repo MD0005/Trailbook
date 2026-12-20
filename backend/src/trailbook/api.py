@@ -413,6 +413,25 @@ def activity_filters(q, alias: str = "a", person: bool = True) -> tuple[list[str
     return where, params
 
 
+def _people(q) -> list[str]:
+    """The people of `person` (a comma list); empty: everyone."""
+    value = q.get("person") or ""
+    return [] if value == "all" else [p for p in value.split(",") if p]
+
+
+def _days_of_both(people: list[dict]) -> dict:
+    """The daily values of several people put together: steps, floors and ascent added up;
+    an average stress of several people means nothing."""
+    out: dict[str, dict] = {}
+    for days in people:
+        for day, v in days.items():
+            both = out.setdefault(day, dict.fromkeys(("steps", "floors", "ascent_m", "stress")))
+            for k in ("steps", "floors", "ascent_m"):
+                if v[k] is not None:
+                    both[k] = (both[k] or 0) + v[k]
+    return out
+
+
 _WORKOUT = "COALESCE(workout_override, workout)"  # training type in force
 DRIFT_MEDIAN_N = 5  # Fitness › Durability: the line is the median drift of this many sessions
 HRR_MEDIAN_N = 5  # Fitness › Heart rate recovery: the line is the median of this many sessions
@@ -2183,10 +2202,8 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             ).fetchall()
             drift_hrv = (
                 {
-                    d: (h.get("hrvSummary") or {})
-                    for d, h in nights.records(
-                        c, pid, "hrv", drift_rows[0]["day"], drift_rows[-1]["day"]
-                    )
+                    d["day"]: (d["hrv"], d["hrv_from"])
+                    for d in recovery.days(c, pid, drift_rows[0]["day"], drift_rows[-1]["day"])
                 }
                 if drift_rows
                 else {}
@@ -2238,8 +2255,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             med = statistics.median(rec) if len(rec) == DRIFT_MEDIAN_N else None
             prev = drift[g].get(r["day"])
             if prev is None or (r["time_s"] or 0) >= prev["time_s"]:
-                hrv = drift_hrv.get(r["day"]) or {}
-                now, low = hrv.get("lastNightAvg"), (hrv.get("baseline") or {}).get("balancedLow")
+                now, low = drift_hrv.get(r["day"], (None, None))
                 prev = {
                     "v": r["v"] * 100,
                     "id": r["id"],
@@ -2432,10 +2448,11 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                 raise HTTPException(400, "from / to must be dates (YYYY-MM-DD)")
         day = analysis.LOCAL_DAY_SQL
         where, params = [f"{day} BETWEEN ? AND ?"], [start, end]
-        pid = q.get("person") if q.get("person") not in (None, "", "all") else None
-        if pid:
-            where.append("person_id = ?")
-            params.append(pid)
+        people = _people(q)
+        pid = people[0] if len(people) == 1 else None
+        if people:
+            where.append(f"person_id IN ({','.join('?' for _ in people)})")
+            params += people
         with closing(conn()) as c:
             rows = c.execute(
                 f"""SELECT id, person_id, start_time_utc, utc_offset_s, activity_type, category,
@@ -2449,10 +2466,11 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             if q.get("chart") == "1":  # the small chart of each activity (tilechart.py)
                 for item in items:
                     item["tile_chart"] = tilechart.tile_chart(c, item["id"])
-            # steps, floors, stress of each day (one person only: they do not add up)
-            days = analysis.daily_values(c, pid, start, end) if pid else {}
+            # steps, floors, stress of each day (none for everyone)
+            each = [analysis.daily_values(c, p, start, end) for p in people]
+            days = each[0] if pid else _days_of_both(each)
             plans, last = [], None
-            if q.get("planned") == "1":
+            if q.get("planned") == "1" and len(people) < 2:
                 plans = icu.planned(c, pid, start, end)
                 last = c.execute(
                     "SELECT MAX(day) FROM planned_workouts WHERE sync_state != 'delete'"
@@ -2465,16 +2483,15 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
 
     async def forecast(request: Request):
         """Weather forecast and the latitude for the day length, at the start of the person's
-        latest activity with a route."""
-        q = request.query_params
-        pid = q.get("person") if q.get("person") not in (None, "", "all") else None
+        latest activity with a route (of two people: the latest of either)."""
+        people = _people(request.query_params)
+        who = f"AND person_id IN ({','.join('?' for _ in people)})" if people else ""
         with closing(conn()) as c:
             row = c.execute(
                 f"""SELECT start_lat, start_lon FROM activities
-                    WHERE start_lat IS NOT NULL AND start_lon IS NOT NULL
-                    {"AND person_id = ?" if pid else ""}
+                    WHERE start_lat IS NOT NULL AND start_lon IS NOT NULL {who}
                     ORDER BY start_time_utc DESC LIMIT 1""",
-                (pid,) if pid else (),
+                people,
             ).fetchone()
         if row is None:
             return JSONResponse({"lat": None, "days": []})
@@ -2540,6 +2557,18 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                         params,
                     )
                 ]
+            # ?by_group=1: the same per period and sport group (Statistics of two people)
+            if q.get("by_group"):
+                out["by_group"] = [
+                    dict(r)
+                    for r in c.execute(
+                        f"""SELECT {period} AS period, category, COUNT(*) AS count,
+                                   SUM(distance_m) AS distance_m, SUM(ascent_m) AS ascent_m,
+                                   SUM(time_s) AS time_s
+                            FROM ({inner}) GROUP BY period, category ORDER BY period""",
+                        params,
+                    )
+                ]
             # ?steps=1: steps per period (daily monitoring data; the Type filter does not apply)
             if q.get("steps"):
                 fmt = {"year": "%Y", "month": "%Y-%m", "week": "%Y-W%W"}[q.get("by", "year")]
@@ -2567,8 +2596,10 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             pid = _single_person(c, request)
             days = garminbadges.by_day(c, pid)
             undated = garminbadges.undated(c, pid)
+            total, latest = garminbadges.totals(c, pid), garminbadges.latest(c, pid, 15)
         return JSONResponse({
             "days": [[d, v["points"], v["badges"]] for d, v in days.items()], "undated": undated,
+            "total": total, "latest": latest,
         })  # fmt: skip
 
     # Calendar › Next: the next session for the person (suggest.py); `today` = the browser's day

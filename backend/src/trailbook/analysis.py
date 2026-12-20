@@ -27,7 +27,7 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
-import statistics
+from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -196,6 +196,27 @@ def watch_days(history: list[tuple[str, dict]], day: str) -> tuple[dict, dict]:
             if x is not None and k not in values:
                 values[k], days[k] = x, d
     return values, days
+
+
+def watch_lookup(history: list[tuple[str, dict]]) -> Callable[[str], tuple[dict, dict]]:
+    """watch_days for many days of one history: day -> its answer, without reading the whole
+    history again for each."""
+    known: dict[str, tuple[list, list]] = {}  # field -> its days, its values
+    for d, v in sorted(history, key=lambda x: x[0]):
+        for k, x in v.items():
+            if x is not None:
+                days, values = known.setdefault(k, ([], []))
+                days.append(d)
+                values.append(x)
+
+    def on(day: str) -> tuple[dict, dict]:
+        at = {k: max(0, bisect_right(days, day) - 1) for k, (days, _) in known.items()}
+        return (
+            {k: known[k][1][i] for k, i in at.items()},
+            {k: known[k][0][i] for k, i in at.items()},
+        )
+
+    return on
 
 
 def watch_on(history: list[tuple[str, dict]], day: str) -> tuple[dict, str | None]:
@@ -1015,7 +1036,7 @@ def threshold_warnings(
     Threshold HR derived from a watch HR max is a normal estimate, not a warning."""
     rows = threshold_rows(conn, person_id)
     auto_max = auto_hr_max(conn, person_id)
-    histories = {g: watch_history(conn, person_id, g) for g in (*FTP_GROUPS, None)}
+    watched = {g: watch_lookup(watch_history(conn, person_id, g)) for g in (*FTP_GROUPS, None)}
     missing: dict[str, dict] = {}
     stale: dict[str, str] = {}  # year → farthest source day
     for day, method, category in conn.execute(
@@ -1024,7 +1045,7 @@ def threshold_warnings(
               AND (? = '' OR {LOCAL_DAY_SQL} >= ?) AND (? = '' OR {LOCAL_DAY_SQL} <= ?)""",
         (person_id, since, since, until, until),
     ):
-        watch, wdays = watch_days(histories[ftp_group(category)], day)
+        watch, wdays = watched[ftp_group(category)](day)
         th = thresholds_for(rows, day, auto_max, watch)
         src = th.sources or {}
         for f in METHOD_FIELDS.get(method or "", ()):
@@ -1111,7 +1132,9 @@ def add_monotony(series: list[dict]) -> None:
         if len(week) < MONOTONY_DAYS or mean <= 0:
             d["monotony"] = d["strain"] = None
             continue
-        sd = statistics.pstdev(week)
+        # (statistics.pstdev counts in exact fractions: slow over years of days)
+        alike = max(week) == min(week)
+        sd = 0 if alike else math.sqrt(sum((x - mean) ** 2 for x in week) / MONOTONY_DAYS)
         mono = min(MONOTONY_MAX, mean / sd) if sd > 0 else MONOTONY_MAX
         d["monotony"] = round(mono, 2)
         d["strain"] = round(sum(week) * mono)

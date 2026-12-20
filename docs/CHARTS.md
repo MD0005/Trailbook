@@ -226,6 +226,14 @@ The activity charts of both people, one column each (SPEC §10a), coupled on one
   hovered year bold (`tipAll`). X-axis Mixed (default): the per-period charts by month, the
   running totals by week — each chart its own group (its own x values, no shared crosshair); a
   click on a pill hides the series on all of them (`onToggle` / `api.toggleLine`).
+- Two people (SPEC §10a): bars from one line in the middle (plain HTML, no axes: every bar has
+  its value beside it), 22 px high in rows of 29 px, in the person's colour (lighter at the line), one scale for the
+  whole card; then the charts above in pairs, with one y scale and one left and right edge.
+  The four charts show the same time together (`onFocus` of one group → `follow` of the others).
+  Timeline of two: the same halves; `tlBars` gets the common top (`most`), both pies one height,
+  colours ranked by the two together; `data-item` links a column, slice or row to its twin.
+  Records of two: `curveChart` gets `span` (the lowest and highest value of both): one y scale and
+  the same x values, a point without a value keeps its place.
 - Timeline: Garmin points (or badges), cumulative, and the cumulative tiles chart are one kind: a
   filled line, 300 px, one pill at the last value, the choice as icons in the head.
 - **One left and right edge on a page**: groups built with the same `shared` object take the
@@ -387,7 +395,9 @@ standing until Garmin's next value). Only the sections that have data.
   avg`, its badge framed by a dashed line.
 - **Bedtime and wake-up**: per night a thin rounded line from falling asleep (blue) to waking
   (amber), a dot at each end while a day is at least 9 px wide, the evening on top; never
-  averaged. Times on this scale and on the night page's cloud without a leading zero (`5:00`),
+  averaged. The scale is 20:00 … 12:00, a line every 2 h; it widens only when more than a tenth of
+  the nights reach past an edge. The others are cut there (no dot; a night all outside: a short mark
+  at the edge), their times in the tooltip. Times on this scale and on the night page's cloud without a leading zero (`5:00`),
   in small type. Two faint trend lines (the Body weight's fit); the averages draw a dashed line only
   while their pill is pointed at. Pills, top down: Earliest bedtime, Avg bedtime, Avg wake-up, Latest
   wake-up.

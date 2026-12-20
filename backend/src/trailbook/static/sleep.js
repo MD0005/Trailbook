@@ -393,14 +393,18 @@ function slStagesChart(card, ctx) {
 
 // Bedtime and wake-up: a bar per night from falling asleep to waking, never averaged (they get
 // thinner), with a smooth trend of both.
+const SL_EVENING = -4 * 3600, SL_NOON = 12 * 3600; // the usual scale, seconds from midnight
+const SL_ODD = 0.1; // this share of the nights may be cut at each edge
 function slTimesChart(card, ctx) {
   const { geo, data, page } = ctx, H = ctx.heights.times, T = 8, B = 34, ph = H - T - B;
   const nights = data.nights;
-  const hours = (Math.max(...nights.map((n) => n.end)) - Math.min(...nights.map((n) => n.start))) / 3600;
-  const step = (hours > 12 ? 2 : 1) * 3600;
-  const lo = Math.floor((Math.min(...nights.map((n) => n.start)) - 600) / step) * step;
-  const hi = Math.ceil((Math.max(...nights.map((n) => n.end)) + 600) / step) * step;
-  const Y = (v) => T + ((v - lo) / (hi - lo)) * ph, body = []; // the evening on top
+  // 20:00 … 12:00, wider only when the person's nights usually reach past it; the few odd ones
+  // (a time zone changed on the way) are cut at the edge
+  const step = 2 * 3600, odd = Math.floor(nights.length * SL_ODD);
+  const starts = nights.map((n) => n.start).sort((a, b) => a - b), ends = nights.map((n) => n.end).sort((a, b) => b - a);
+  const lo = Math.min(SL_EVENING, Math.floor(starts[odd] / step) * step), hi = Math.max(SL_NOON, Math.ceil(ends[odd] / step) * step);
+  const inside = (v) => Math.max(lo, Math.min(hi, v));
+  const Y = (v) => T + ((inside(v) - lo) / (hi - lo)) * ph, body = []; // the evening on top
   for (let v = lo; v <= hi; v += step) body.push(`<line class="wb-row-line" x1="${SL_L}" x2="${SL_L + geo.pw}" y1="${Y(v)}" y2="${Y(v)}"/><text class="wb-tick sl-time" x="${SL_L - 5}" y="${Y(v)}" text-anchor="end" dominant-baseline="central">${slTick(v)}</text>`);
   // thin rounded lines from the blue of falling asleep to the amber of waking, with a dot at
   // each end while the nights have the room
@@ -408,7 +412,10 @@ function slTimesChart(card, ctx) {
   body.push(`<linearGradient id="sl-night" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${muteDark(SL_BED)}"/><stop offset="1" stop-color="${muteDark(SL_WAKE)}"/></linearGradient>`);
   for (const n of nights) {
     const x = geo.x(n.day), tip = `${wbDayLabel(n.day)}\nAsleep ${slClock(n.start)} – ${slClock(n.end)}${n.sleep != null ? `\nSlept ${slDur(n.sleep)}` : ""}`;
-    body.push(`<g class="sl-col" data-days="${n.day}"><rect class="sl-hit" x="${(x - geo.dayW / 2).toFixed(2)}" y="${T}" width="${geo.dayW.toFixed(2)}" height="${ph}" data-tip="${esc(tip)}"/><g class="sl-night" data-tip="${esc(tip)}"><rect x="${(x - bw / 2).toFixed(2)}" y="${Y(n.start).toFixed(1)}" width="${bw.toFixed(2)}" height="${(Y(n.end) - Y(n.start)).toFixed(1)}" rx="${(bw / 2).toFixed(1)}" fill="url(#sl-night)"/>${r ? `<circle cx="${x.toFixed(2)}" cy="${Y(n.start).toFixed(1)}" r="${r.toFixed(1)}" fill="${muteDark(SL_BED)}"/><circle cx="${x.toFixed(2)}" cy="${Y(n.end).toFixed(1)}" r="${r.toFixed(1)}" fill="${muteDark(SL_WAKE)}"/>` : ""}</g></g>`);
+    // a night cut at an edge has no dot there; one all outside leaves a short mark at the edge
+    const from = Math.min(Y(n.start), T + ph - 4), to = Math.max(Y(n.end), from + 4);
+    const dot = (v, color) => (r && v >= lo && v <= hi ? `<circle cx="${x.toFixed(2)}" cy="${Y(v).toFixed(1)}" r="${r.toFixed(1)}" fill="${muteDark(color)}"/>` : "");
+    body.push(`<g class="sl-col" data-days="${n.day}"><rect class="sl-hit" x="${(x - geo.dayW / 2).toFixed(2)}" y="${T}" width="${geo.dayW.toFixed(2)}" height="${ph}" data-tip="${esc(tip)}"/><g class="sl-night" data-tip="${esc(tip)}"><rect x="${(x - bw / 2).toFixed(2)}" y="${from.toFixed(1)}" width="${bw.toFixed(2)}" height="${(to - from).toFixed(1)}" rx="${(bw / 2).toFixed(1)}" fill="url(#sl-night)"/>${dot(n.start, SL_BED)}${dot(n.end, SL_WAKE)}</g></g>`);
   }
   if (nights.length > 2) {
     const xs = nights.map((n) => wbMs(n.day) / 1000);
@@ -420,7 +427,7 @@ function slTimesChart(card, ctx) {
   body.push(`<rect class="wb-frame" x="${SL_L}" y="${T}" width="${geo.pw}" height="${ph}"/><line class="sl-avg-line" x1="${SL_L}" x2="${SL_L + geo.pw}" style="display:none"/>`, slXAxis(ctx, H - B));
   card.querySelector(".sl-plot").innerHTML = slSvg(ctx, H, "Time of day", body.join(""));
   slTitle(card, slMoon(), "Bedtime and wake-up",
-    `A line per night from falling asleep (blue) to waking up (amber), in the watch's local time${page.step > 1 ? " (every night, also while the charts above average them)" : ""}. The fine lines: the trend of both, strongly smoothed.`);
+    `A line per night from falling asleep (blue) to waking up (amber), in the watch's local time${page.step > 1 ? " (every night, also while the charts above average them)" : ""}. The fine lines: the trend of both, strongly smoothed. A few nights far from the usual hours are cut at the edge; point at one for its times.`);
   const avgStart = slAvg(nights, (n) => n.start), avgEnd = slAvg(nights, (n) => n.end);
   const late = nights.reduce((b, n) => (!b || n.end > b.end ? n : b), null);
   const early = nights.reduce((b, n) => (!b || n.start < b.start ? n : b), null);

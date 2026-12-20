@@ -16,6 +16,7 @@ from . import (
     analysis,
     applog,
     backup,
+    daycache,
     db,
     garmin,
     garminweb,
@@ -235,6 +236,11 @@ def cmd_scan(conn, args) -> int:
             kinds = workout.backfill(conn, progress=workout_progress)
             records.refresh_and_publish(conn)  # new top-3 places -> Home Assistant
             hasensors.refresh_and_publish(conn)  # the people's sensors
+            try:  # what Sleep and Wellbeing read of the new days, so no page waits for it
+                for (person,) in conn.execute("SELECT id FROM persons").fetchall():
+                    daycache.prepare(conn, person)
+            except Exception:  # noqa: BLE001 - the pages work it out themselves
+                log.exception("Preparing the values of the days failed")
             if kinds:
                 out(f"Workout kind detected for {kinds} activities.")
             if matched:

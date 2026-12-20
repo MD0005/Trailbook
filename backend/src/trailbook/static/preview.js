@@ -124,8 +124,8 @@ const durMin = (s) => (s == null ? "–" : dur(Math.round(s / 60) * 60).replace(
 const hours = (s) => (s == null ? "–" : `${num(s / 3600, s < 36000 ? 1 : 0)} h`);
 const pace = (mps) => {
   if (!mps) return "–";
-  const s = 1000 / mps;
-  return `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")} /km`;
+  const s = Math.round(1000 / mps); // rounded first: never 7:60
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} /km`;
 };
 // Activity start in the activity's own local time.
 const localTime = (a) => {
@@ -272,7 +272,7 @@ const NAV = [
   { key: "stats", label: "Statistics", single: true },
 ];
 // What a pair of people has: the other tabs are not built for two yet.
-const PAIR_PAGES = ["activities", "settings", "manual", "ha"];
+const PAIR_PAGES = ["activities", "calendar", "heatmap", "stats", "settings", "manual", "ha"];
 
 const realPeople = () => PERSONS.filter((p) => p.id !== "_unassigned");
 
@@ -789,6 +789,45 @@ function activitySummary(t) {
   ]);
 }
 
+// ---- an activity as a tile (Activities, Home) ----
+
+// Segment badge: the (first) segment's name, "+n" when there are more.
+const actSegBadge = (a, cls = "") => `<span class="seg-badge ${cls}" title="Segment${a.segment_count > 1 ? "s" : ""} in this activity">${esc(a.segment_name || "Segment")}${a.segment_count > 1 ? ` +${a.segment_count - 1}` : ""}</span>`;
+const actKind = (a) => (workoutOf(a) ? esc(workoutLabel(workoutOf(a))) : "");
+// Hovering a chart tile: the averages in a light frame at the top centre - heart rate, pace (on
+// foot) or speed, and power on rides.
+const actTileAverages = (a) => {
+  const foot = ["run", "walk", "hike"].includes(a.category);
+  const parts = [
+    a.avg_hr ? bpm(a.avg_hr) : "",
+    // no speed for games (a match's average speed says nothing)
+    a.distance_m && a.avg_speed && !["team", "racket"].includes(a.category) ? (foot ? pace(a.avg_speed) : `${num(a.avg_speed * 3.6, 1)} km/h`) : "",
+    a.category === "ride" && a.avg_power ? watts(a.avg_power) : "",
+  ].filter(Boolean);
+  return parts.length ? `<span class="tile-avg">${parts.join(" · ")}</span>` : "";
+};
+const actTileHead = (a, small) => `
+    <div class="tile-head">
+      <span class="tile-icon">${typeIcon(a.activity_type)}</span>
+      <span class="tile-title"><b>${esc(a.name || typeLabel(a.activity_type))}</b>
+      <span class="hint">${a.name ? `${esc(typeLabel(a.activity_type))} · ` : ""}${localTime(a)}${actKind(a) && !small ? ` · ${actKind(a)}` : ""}${CURRENT === "all" ? ` · ${esc(personLabel(a.person_id))}` : ""}</span></span>
+      ${small ? `<span class="tile-dist">${a.distance_m ? `<b>${km(a.distance_m)}</b>` : ""}<b>${dur(a.time_s)}</b></span>` : ""}
+    </div>`;
+const activityTile = (a, mode) => (mode === "small" ? `
+  <a class="tile small" href="#/activity/${a.id}">
+    <div class="tile-map"><div class="tile-top">${actKind(a) ? `<span class="tile-kind">${actKind(a)}</span>` : "<span></span>"}${actTileAverages(a)}${a.segment_count ? actSegBadge(a, "tile-seg") : "<span></span>"}</div>${a.tile_chart ? tileChart(a.tile_chart) : `<span class="tile-sport">${typeIcon(a.activity_type, 64)}</span>`}</div>
+    ${actTileHead(a, true)}
+  </a>` : `
+  <a class="tile ${mode}" href="#/activity/${a.id}">
+    <div class="tile-map">${a.segment_count ? actSegBadge(a, "tile-seg") : ""}${a.polyline ? staticMap(a.polyline, { W: 400, H: 160, cls: "tile-track", thumb: a.id }) : `<span class="hint">${a.indoor ? "indoor" : "no route"}</span>`}</div>
+    ${actTileHead(a, false)}
+    <div class="tile-stats">${[ // only the values the activity has (a treadmill run: no ascent)
+      a.distance_m && ["Distance", km(a.distance_m)], a.time_s && ["Time", dur(a.time_s)],
+      a.distance_m && a.avg_speed && ["Pace", pace(a.avg_speed)], a.avg_hr && ["Avg HR", bpm(a.avg_hr)],
+      a.ascent_m && ["Ascent", meters(a.ascent_m)],
+    ].filter(Boolean).map(([l, v]) => `<span><span class="hint">${l}</span>${v}</span>`).join("")}</div>
+  </a>`);
+
 async function renderActivities(params) {
   // Filters and sort stay for this tab: "#/activities" with no parameters (the back button, the
   // tab link from an activity) brings them back; leaving the tab or reloading forgets them.
@@ -819,7 +858,7 @@ async function renderActivities(params) {
       render: (a) => typeName(a.activity_type) + (a.indoor ? ` <span class="hint">indoor</span>` : "") },
     { key: "workout", label: "Training type", icon: "interval_time", sort: true,
       render: (a) => (workoutOf(a) ? esc(workoutLabel(workoutOf(a))) : `<span class="hint">–</span>`) },
-    { key: "name", label: "Name", icon: "name", sort: true, render: (a) => `<a href="#/activity/${a.id}">${esc(a.name || typeLabel(a.activity_type))}</a>` + (a.segment_count ? ` ${segBadge(a)}` : "") },
+    { key: "name", label: "Name", icon: "name", sort: true, render: (a) => `<a href="#/activity/${a.id}">${esc(a.name || typeLabel(a.activity_type))}</a>` + (a.segment_count ? ` ${actSegBadge(a)}` : "") },
     { key: "distance", label: "Distance", icon: "distance_total", sort: true, num: true, render: (a) => km(a.distance_m) },
     { key: "time", label: "Time", icon: "timer_time", sort: true, num: true, render: (a) => dur(a.time_s) },
     { key: "pace", label: "Pace", icon: "avg_pace", sort: true, num: true, render: (a) => (a.distance_m ? pace(a.avg_speed) : "–") },
@@ -831,43 +870,6 @@ async function renderActivities(params) {
       render: (a) => `<button class="icon delete" data-delete="${a.id}" title="Delete activity" aria-label="Delete activity">${ICON.trash}</button>` },
   ];
 
-  // Segment badge: the (first) segment's name, "+n" when there are more.
-  const segBadge = (a, cls = "") => `<span class="seg-badge ${cls}" title="Segment${a.segment_count > 1 ? "s" : ""} in this activity">${esc(a.segment_name || "Segment")}${a.segment_count > 1 ? ` +${a.segment_count - 1}` : ""}</span>`;
-  const kind = (a) => (workoutOf(a) ? esc(workoutLabel(workoutOf(a))) : "");
-  // Hovering a chart tile: the averages in a light frame at the top centre - heart rate, pace (on
-  // foot) or speed, and power on rides.
-  const tileAverages = (a) => {
-    const foot = ["run", "walk", "hike"].includes(a.category);
-    const parts = [
-      a.avg_hr ? bpm(a.avg_hr) : "",
-      // no speed for games (a match's average speed says nothing)
-      a.distance_m && a.avg_speed && !["team", "racket"].includes(a.category) ? (foot ? pace(a.avg_speed) : `${num(a.avg_speed * 3.6, 1)} km/h`) : "",
-      a.category === "ride" && a.avg_power ? watts(a.avg_power) : "",
-    ].filter(Boolean);
-    return parts.length ? `<span class="tile-avg">${parts.join(" · ")}</span>` : "";
-  };
-  const head = (a, small) => `
-      <div class="tile-head">
-        <span class="tile-icon">${typeIcon(a.activity_type)}</span>
-        <span class="tile-title"><b>${esc(a.name || typeLabel(a.activity_type))}</b>
-        <span class="hint">${a.name ? `${esc(typeLabel(a.activity_type))} · ` : ""}${localTime(a)}${kind(a) && !small ? ` · ${kind(a)}` : ""}${isAll ? ` · ${esc(personLabel(a.person_id))}` : ""}</span></span>
-        ${small ? `<span class="tile-dist">${a.distance_m ? `<b>${km(a.distance_m)}</b>` : ""}<b>${dur(a.time_s)}</b></span>` : ""}
-      </div>`;
-  const tile = (a) => (mode === "small" ? `
-    <a class="tile small" href="#/activity/${a.id}">
-      <div class="tile-map"><div class="tile-top">${kind(a) ? `<span class="tile-kind">${kind(a)}</span>` : "<span></span>"}${tileAverages(a)}${a.segment_count ? segBadge(a, "tile-seg") : "<span></span>"}</div>${a.tile_chart ? tileChart(a.tile_chart) : `<span class="tile-sport">${typeIcon(a.activity_type, 64)}</span>`}</div>
-      ${head(a, true)}
-    </a>` : `
-    <a class="tile ${mode}" href="#/activity/${a.id}">
-      <div class="tile-map">${a.segment_count ? segBadge(a, "tile-seg") : ""}${a.polyline ? staticMap(a.polyline, { W: 400, H: 160, cls: "tile-track", thumb: a.id }) : `<span class="hint">${a.indoor ? "indoor" : "no route"}</span>`}</div>
-      ${head(a, false)}
-      <div class="tile-stats">${[ // only the values the activity has (a treadmill run: no ascent)
-        a.distance_m && ["Distance", km(a.distance_m)], a.time_s && ["Time", dur(a.time_s)],
-        a.distance_m && a.avg_speed && ["Pace", pace(a.avg_speed)], a.avg_hr && ["Avg HR", bpm(a.avg_hr)],
-        a.ascent_m && ["Ascent", meters(a.ascent_m)],
-      ].filter(Boolean).map(([l, v]) => `<span><span class="hint">${l}</span>${v}</span>`).join("")}</div>
-    </a>`);
-
   const filterCols = columns.filter((c) => c.filter);
   setGuide(false);
   const body = !hasActivities()
@@ -875,7 +877,7 @@ async function renderActivities(params) {
     : mode === "list"
     ? tableHtml(columns, data.items, params, data.total)
     : `${listBar(columns, params, data.items.length, data.total)}
-       <div class="tiles ${mode}" data-rows>${data.items.map(tile).join("") || hint("Nothing matches the filters.")}</div>
+       <div class="tiles ${mode}" data-rows>${data.items.map((a) => activityTile(a, mode)).join("") || hint("Nothing matches the filters.")}</div>
        ${data.items.length < data.total ? `<div class="sentinel" data-sentinel>${loaderHtml()}</div>` : ""}`;
 
   const showSummary = TAB.kpis ?? false;
@@ -901,7 +903,7 @@ async function renderActivities(params) {
     location.hash = "#/activities?" + new URLSearchParams(rest);
   };
   infinite(view, data.items.length, data.total, async (offset) => (await fetchPage(offset)).items, (items) => {
-    view.querySelector("[data-rows]").insertAdjacentHTML("beforeend", items.map((a) => (mode === "list" ? rowHtml(columns, a) : tile(a))).join(""));
+    view.querySelector("[data-rows]").insertAdjacentHTML("beforeend", items.map((a) => (mode === "list" ? rowHtml(columns, a) : activityTile(a, mode))).join(""));
   });
   view.querySelector("[data-kpis]").onclick = (e) => {
     const on = !e.currentTarget.classList.contains("on");
@@ -3000,7 +3002,7 @@ function noteTrail(hash) {
 }
 // the page of one night is a level of its own below the Sleep tabs
 const pageKind = (hash) => (hash.startsWith("#/sleep/night/") ? "night" : hash.startsWith("#/travels/day/") ? "tday" : hash.startsWith("#/health/entry/") ? "hentry" : hash.replace(/^#\//, "").split(/[/?]/)[0]);
-const PAGE_NAMES = { segment: "Segment", settings: "Settings", manual: "Manual", ha: "Home Assistant" };
+const PAGE_NAMES = { home: "Home", segment: "Segment", settings: "Settings", manual: "Manual", ha: "Home Assistant" };
 const TAB_NAMES = [["#/health/list", "Health list"], ["#/health", "Health overview"], ["#/travels/list", "Travels list"], ["#/travels", "Travels"], ["#/sleep/list", "Sleep list"], ["#/sleep", "Sleep overview"], ["#/wellbeing/recovery", "Stress & recovery"]];
 // A back link to where the person came from: the latest page of the trail of another kind than
 // `own` (Previous / Next stay on one level); none (a direct link, a reload): `href`.
@@ -3121,7 +3123,17 @@ const section = (title, body) => `<div class="panel-section"><div class="panel-t
 
 // ---- Heatmap page -------------------------------------------------------------------
 
-let heat = null; // { settings, tracks, years, tileCache, params, isAll, map }
+let heat = null; // { settings, tracks, years, tileCache, params, isAll, pair, map }
+
+// Compare: a line colour of each of the two (Options › Heatmap), kept by person id for every
+// pair they are in; until one is picked, the person's own colour.
+const heatPairColor = (id) => heat.settings.heatmap.colors?.[id] || pairColor(id);
+// The colour of one route, and of all of them as a paint expression.
+const heatTrackColor = (t) => (heat.settings.layer === "travel" ? heat.byType && t.color
+  : heat.pair ? heatPairColor(t.person_id) : heat.isAll && heat.settings.heatmap.perPerson && (t.color || pairColor(t.person_id))) || heat.settings.heatmap.color;
+const heatLinePaint = () => (heat.settings.layer !== "travel" && heat.pair
+  ? ["match", ["get", "pid"], heat.pair[0], heatPairColor(heat.pair[0]), heatPairColor(heat.pair[1])]
+  : (heat.settings.layer === "travel" ? heat.byType : heat.isAll && heat.settings.heatmap.perPerson) ? ["get", "pcolor"] : heat.settings.heatmap.color);
 
 const ICON_HEAT = svg(`<path d="M3 17c3-1 4-6 7-6s3 4 6 4 3-6 5-8"/><path d="M3 21c3-1 4-4 7-4s3 2 6 2 3-3 5-4" opacity=".5"/>`);
 const ICON_GRID = svg(`<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7" opacity=".4"/>`);
@@ -3150,11 +3162,12 @@ async function loadHeatTravel(params) {
 async function renderHeatmap(params) {
   const isAll = CURRENT === "all";
   const q = {};
-  if (!isAll) q.person = CURRENT;
+  if (PAIR) q.person = PAIR.join(","); // every activity of both, not only the shared ones
+  else if (!isAll) q.person = CURRENT;
   Object.assign(q, filterQuery(params));
   const [data] = await Promise.all([api("heatmap/tracks?" + new URLSearchParams(q)), (async () => { BASEMAPS ??= await api("basemaps"); })()]);
   const tracks = data.items.map((t) => ({ ...t, coords: lonLat(t.polyline) }));
-  heat = { settings: loadMapSettings(), tracks, sports: tracks, travel: null, years: data.years, tileCache: new Map(), params, isAll, map: null, byType: TAB.byType || false, countries: TAB.mapCountries || false };
+  heat = { settings: loadMapSettings(), tracks, sports: tracks, travel: null, years: data.years, tileCache: new Map(), params, isAll, pair: PAIR && [...PAIR], map: null, byType: TAB.byType || false, countries: TAB.mapCountries || false };
   const s = heat.settings, travels = hasTravel();
   if (!travels && isTravelLayer(s.layer)) s.layer = s.layer === "alltiles" ? "tiles" : "heatmap";
   let trCounts = {};
@@ -3266,7 +3279,7 @@ function hoverRoute(id) {
   const s = heat.settings, H = s.heatmap, dark = routesOnDark();
   const color = isTileLayer(s.layer) ? (dark ? "#ffffff" : "#1b1e25")
     : H.style === "glow" ? (RAMPS[H.ramp] || RAMPS.fire)[2]
-    : (s.layer === "travel" ? heat.byType : heat.isAll && H.perPerson) ? track.color : H.color;
+    : heatTrackColor(track);
   const coords = [track.coords];
   map.addSource("route-hover", { type: "geojson", tolerance: 0, data: { type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: coords } } });
   const layout = { "line-join": "round", "line-cap": "round" };
@@ -3296,8 +3309,9 @@ function renderSettingsPanel() {
     + row("Relief", pickList("map.relief", [["off", "Off"], ["on", "On — hills shaded"]], M.relief))
     + row("Trails", pickList("map.trails", TRAILS, M.trails || "none"));
   const heatBody = row("Style", pickList("heatmap.style", [["density", "Density — overlaps get stronger"], ["coverage", "Coverage — solid lines"], ["glow", "Heat glow — colour gradient"]], H.style))
-    + row("Line colour", colorPicker("heatmap.color", H.color), glow)
-    + (heat.isAll ? row("People", checkCtl("heatmap.perPerson", H.perPerson, "A colour per person"), glow ? "Not used by Heat glow" : "") : "")
+    + (heat.pair ? heat.pair.map((id, i) => row(`Line colour<small class="opt-hint">${esc(personLabel(id))}</small>`, colorPicker(`heatmap.pair${i}`, heatPairColor(id)), glow)).join("")
+      : row("Line colour", colorPicker("heatmap.color", H.color), glow))
+    + (heat.isAll && !heat.pair ? row("People", checkCtl("heatmap.perPerson", H.perPerson, "A colour per person"), glow ? "Not used by Heat glow" : "") : "")
     + row("Gradient", rampPicker("heatmap.ramp", H.ramp), !glow)
     + row("Line width", `<input type="range" min="1" max="6" step="0.5" value="${H.width}" name="heatmap.width">`)
     + row("Overlap", `<input type="range" min="0.1" max="0.9" step="0.05" value="${H.intensity}" name="heatmap.intensity">`);
@@ -3331,6 +3345,7 @@ function bindSettingsPanel(el) {
   const set = (path, value) => {
     const [a, b] = path.split(".");
     if (path === "map.tone") s.map[heat.theme ? (heat.theme === "dark" ? "toneDark" : "toneLight") : toneKey()] = value; // for one theme
+    else if (path.startsWith("heatmap.pair")) s.heatmap.colors = { ...s.heatmap.colors, [heat.pair[Number(path.slice(-1))]]: value };
     else if (b === undefined) s[a] = value; else s[a][b] = value;
     (heat.save || saveMapSettings)(s);
   };
@@ -3421,7 +3436,7 @@ function updatePaint() {
     } else if (map.getLayer("routes")) {
       map.setPaintProperty("routes", "line-width", s.layer === "travel" ? trLineWidth(H.width) : lineWidth(H.width));
       map.setPaintProperty("routes", "line-opacity", H.style === "coverage" ? 1 : H.intensity);
-      map.setPaintProperty("routes", "line-color", (s.layer === "travel" ? heat.byType : heat.isAll && H.perPerson) ? ["get", "pcolor"] : H.color);
+      map.setPaintProperty("routes", "line-color", heatLinePaint());
     }
   } else {
     const T = s.tiles;
@@ -3504,7 +3519,7 @@ function drawHeatLayers() {
   // People later in the order are drawn first, so the first person ends up on top.
   const routes = [...heat.tracks].sort((a, b) => order(b.person_id) - order(a.person_id)).map((t) => ({
     type: "Feature",
-    properties: { id: t.id, day: t.day, mode: t.mode || "", at: t.activity_type, type: t.travel ? trLabel(t.mode) : typeLabel(t.activity_type), person: personLabel(t.person_id), pcolor: t.travel ? t.color : colorFor(t.person_id), travel: !!t.travel },
+    properties: { id: t.id, pid: t.person_id ?? "", day: t.day, mode: t.mode || "", at: t.activity_type, type: t.travel ? trLabel(t.mode) : typeLabel(t.activity_type), person: personLabel(t.person_id), pcolor: t.travel ? t.color : colorFor(t.person_id), travel: !!t.travel },
     geometry: { type: "LineString", coordinates: t.coords },
   }));
   map.addSource("routes", { type: "geojson", data: { type: "FeatureCollection", features: routes } });
@@ -4846,10 +4861,10 @@ async function route() {
   }, 400);
   stopObservers();
   disposeMap();
-  const [path, query] = (location.hash.slice(1) || "/activities").split("?");
+  const [path, query] = (location.hash.slice(1) || "/home").split("?");
   const params = Object.fromEntries(new URLSearchParams(query || ""));
   const parts = path.split("/").filter(Boolean);
-  if (parts[0] !== "embed") noteTrail(location.hash || "#/activities");
+  if (parts[0] !== "embed") noteTrail(location.hash || "#/home");
   try {
     TYPES ??= await api("types");
     APP ??= await api("info");
@@ -4857,7 +4872,7 @@ async function route() {
     if (parts[0] === "embed") PAIR = null; // a Home Assistant card chooses its own people
     else keepSelection();
     if (parts[0] === "embed") { await renderEmbed(parts[1], params); return; } // a Home Assistant card (hacards.js)
-    let section = parts[0] === "activity" || parts[0] === "together" ? "activities" : parts[0] === "segment" ? "segments" : parts[0] || "activities";
+    let section = parts[0] === "activity" || parts[0] === "together" ? "activities" : parts[0] === "segment" ? "segments" : parts[0] || "home";
     // an activity is one level below the page it was opened from: that tab's state stays for Back
     const below = parts[0] === "activity" || parts[0] === "together";
     if (!below && section !== LAST_SECTION) { for (const k of Object.keys(TAB)) delete TAB[k]; LAST_SECTION = section; }
@@ -4866,8 +4881,8 @@ async function route() {
       UI.person = CURRENT;
     }
     // Pages a pair does not have, and those that only make sense for one person.
-    const single = section === "fitness" || section === "stats" || section === "wellbeing" || section === "sleep" || section === "gear" || section === "health";
-    if (section === "compare" || (section === "ha" && !APP.ha) || (PAIR && !PAIR_PAGES.includes(section)) || (CURRENT === "all" && single)) { location.hash = "#/activities"; return; }
+    const single = section === "home" || section === "fitness" || section === "stats" || section === "wellbeing" || section === "sleep" || section === "gear" || section === "health";
+    if (section === "compare" || (section === "ha" && !APP.ha) || (PAIR && !PAIR_PAGES.includes(section)) || (!PAIR && CURRENT === "all" && single)) { location.hash = "#/activities"; return; }
     const chosen = PAIR ? PAIR.join(",") : CURRENT !== "all" ? CURRENT : "";
     const who = chosen ? "?" + new URLSearchParams({ person: chosen }) : "";
     let alerts;
@@ -4878,6 +4893,7 @@ async function route() {
     if (parts[0] === "activity") await renderActivity(parts[1]);
     else if (parts[0] === "together") await renderTogether(parts[1], parts[2]);
     else if (parts[0] === "segment") await renderSegment(parts[1], params);
+    else if (section === "home") await renderHome();
     else if (section === "segments" && parts[1] === "new") await (parts[2] === "map" ? renderSegmentFromMap(params) : renderSegmentFromActivity(params));
     else if (section === "segments") await renderSegments(params);
     else if (section === "settings") await renderSettings(parts[1], params);

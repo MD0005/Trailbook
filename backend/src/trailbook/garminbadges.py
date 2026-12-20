@@ -212,3 +212,26 @@ def undated(conn: sqlite3.Connection, person_id: str) -> dict:
         "points": sum(r["points"] * r["lacks"] for r in rows),
         "badges": sum(r["lacks"] for r in rows),
     }
+
+
+def totals(conn: sqlite3.Connection, person_id: str) -> dict:
+    """Points and badges altogether, with the ones whose day is not known; every time counts."""
+    points, badges = conn.execute(
+        "SELECT COALESCE(SUM(points * times), 0), COALESCE(SUM(times), 0)"
+        " FROM garmin_badges WHERE person_id = ?",
+        (person_id,),
+    ).fetchone()
+    return {"points": points, "badges": badges}
+
+
+def latest(conn: sqlite3.Connection, person_id: str, count: int) -> list[dict]:
+    """The last badges earned, the newest first: name, points, day."""
+    return [
+        dict(r)
+        for r in conn.execute(
+            """SELECT b.name, b.points, d.day FROM garmin_badge_days d
+               JOIN garmin_badges b ON b.person_id = d.person_id AND b.badge_id = d.badge_id
+               WHERE d.person_id = ? ORDER BY d.day DESC, b.points DESC, b.name LIMIT ?""",
+            (person_id, count),
+        )
+    ]

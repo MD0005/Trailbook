@@ -773,6 +773,9 @@ Battery curves, which come from the key).
   (Monday to Sunday), and when the weeks do not fit either, of a month, over the nights that have
   data. How many columns fit depends on the width of the screen. Bedtime and wake-up always show
   every night.
+- **Scale of bedtime and wake-up**: from 20:00 to 12:00. It widens only when more than one night in
+  ten starts earlier or ends later; fewer such nights (a change of time zone, say) are cut at the
+  edge. Their times still count in the averages, the trend and the earliest and latest value.
 - **Stages**: deep + light + REM is the time asleep; the time awake is shown on top and not
   counted. **Sleep need** is the amount Garmin recommended for that night.
 - **Trend of bedtime and wake-up**: at each night a straight line is fitted to the nights around

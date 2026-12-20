@@ -1193,6 +1193,116 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (person_id, day)
     ) WITHOUT ROWID;
     """,
+    # v73 — the values of a day kept ready (daycache.py), so the pages of Sleep and Wellbeing do
+    # not unpack years of answers on every view. The triggers drop a day whose source data
+    # changed (a night of the watch's files also reads the evening before: the day after too; a
+    # deleted file no longer names its person, so the day goes for everyone).
+    """
+    CREATE TABLE day_cache (
+        person_id TEXT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+        kind      TEXT NOT NULL,            -- night | day | hours | steps
+        day       TEXT NOT NULL,
+        stamp     TEXT NOT NULL,            -- daycache.STAMP
+        data      TEXT NOT NULL,            -- JSON, null: the day has no value
+        PRIMARY KEY (person_id, kind, day)
+    ) WITHOUT ROWID;
+    CREATE TRIGGER day_cache_garmin_days_insert AFTER INSERT ON garmin_days BEGIN
+        DELETE FROM day_cache WHERE person_id = NEW.person_id AND day = NEW.day
+            AND kind IN ('day', 'hours', 'night', 'steps');
+    END;
+    CREATE TRIGGER day_cache_garmin_days_update AFTER UPDATE ON garmin_days BEGIN
+        DELETE FROM day_cache WHERE person_id = NEW.person_id AND day = NEW.day
+            AND kind IN ('day', 'hours', 'night', 'steps');
+    END;
+    CREATE TRIGGER day_cache_garmin_days_delete AFTER DELETE ON garmin_days BEGIN
+        DELETE FROM day_cache WHERE person_id = OLD.person_id AND day = OLD.day
+            AND kind IN ('day', 'hours', 'night', 'steps');
+    END;
+    CREATE TRIGGER day_cache_garmin_sleep_insert AFTER INSERT ON garmin_sleep BEGIN
+        DELETE FROM day_cache WHERE person_id = NEW.person_id AND day = NEW.day
+            AND kind IN ('day', 'hours', 'night', 'steps');
+    END;
+    CREATE TRIGGER day_cache_garmin_sleep_update AFTER UPDATE ON garmin_sleep BEGIN
+        DELETE FROM day_cache WHERE person_id = NEW.person_id AND day = NEW.day
+            AND kind IN ('day', 'hours', 'night', 'steps');
+    END;
+    CREATE TRIGGER day_cache_garmin_sleep_delete AFTER DELETE ON garmin_sleep BEGIN
+        DELETE FROM day_cache WHERE person_id = OLD.person_id AND day = OLD.day
+            AND kind IN ('day', 'hours', 'night', 'steps');
+    END;
+    CREATE TRIGGER day_cache_garmin_web_data_insert AFTER INSERT ON garmin_web_data BEGIN
+        DELETE FROM day_cache WHERE person_id = NEW.person_id AND day = NEW.day
+            AND kind IN ('day', 'hours', 'night', 'steps');
+    END;
+    CREATE TRIGGER day_cache_garmin_web_data_update AFTER UPDATE ON garmin_web_data BEGIN
+        DELETE FROM day_cache WHERE person_id = NEW.person_id AND day = NEW.day
+            AND kind IN ('day', 'hours', 'night', 'steps');
+    END;
+    CREATE TRIGGER day_cache_garmin_web_data_delete AFTER DELETE ON garmin_web_data BEGIN
+        DELETE FROM day_cache WHERE person_id = OLD.person_id AND day = OLD.day
+            AND kind IN ('day', 'hours', 'night', 'steps');
+    END;
+    CREATE TRIGGER day_cache_fit_wellness_insert AFTER INSERT ON fit_wellness BEGIN
+        DELETE FROM day_cache WHERE person_id IN (SELECT id FROM persons)
+            AND kind IN ('day', 'hours', 'night', 'steps')
+            AND day IN (NEW.day, date(NEW.day, '+1 day'));
+    END;
+    CREATE TRIGGER day_cache_fit_wellness_update AFTER UPDATE ON fit_wellness BEGIN
+        DELETE FROM day_cache WHERE person_id IN (SELECT id FROM persons)
+            AND kind IN ('day', 'hours', 'night', 'steps')
+            AND day IN (NEW.day, date(NEW.day, '+1 day'));
+    END;
+    CREATE TRIGGER day_cache_fit_wellness_delete AFTER DELETE ON fit_wellness BEGIN
+        DELETE FROM day_cache WHERE person_id IN (SELECT id FROM persons)
+            AND kind IN ('day', 'hours', 'night', 'steps')
+            AND day IN (OLD.day, date(OLD.day, '+1 day'));
+    END;
+    CREATE TRIGGER day_cache_files_person AFTER UPDATE OF person_id ON files BEGIN
+        DELETE FROM day_cache WHERE person_id IN (OLD.person_id, NEW.person_id)
+            AND OLD.person_id IS NOT NEW.person_id;
+    END;
+    """,
+    # v74 — day_cache also keeps what the page of a night shows of the nights around it (kind
+    # `beside`, nights._beside). Their heart rate starts the evening before, whatever its source:
+    # a change clears its day and the day after.
+    """
+    CREATE TRIGGER day_cache_beside_garmin_sleep_insert AFTER INSERT ON garmin_sleep BEGIN
+        DELETE FROM day_cache WHERE person_id = NEW.person_id AND kind = 'beside'
+            AND day IN (NEW.day, date(NEW.day, '+1 day'));
+    END;
+    CREATE TRIGGER day_cache_beside_garmin_sleep_update AFTER UPDATE ON garmin_sleep BEGIN
+        DELETE FROM day_cache WHERE person_id = NEW.person_id AND kind = 'beside'
+            AND day IN (NEW.day, date(NEW.day, '+1 day'));
+    END;
+    CREATE TRIGGER day_cache_beside_garmin_sleep_delete AFTER DELETE ON garmin_sleep BEGIN
+        DELETE FROM day_cache WHERE person_id = OLD.person_id AND kind = 'beside'
+            AND day IN (OLD.day, date(OLD.day, '+1 day'));
+    END;
+    CREATE TRIGGER day_cache_beside_garmin_web_data_insert AFTER INSERT ON garmin_web_data BEGIN
+        DELETE FROM day_cache WHERE person_id = NEW.person_id AND kind = 'beside'
+            AND day IN (NEW.day, date(NEW.day, '+1 day'));
+    END;
+    CREATE TRIGGER day_cache_beside_garmin_web_data_update AFTER UPDATE ON garmin_web_data BEGIN
+        DELETE FROM day_cache WHERE person_id = NEW.person_id AND kind = 'beside'
+            AND day IN (NEW.day, date(NEW.day, '+1 day'));
+    END;
+    CREATE TRIGGER day_cache_beside_garmin_web_data_delete AFTER DELETE ON garmin_web_data BEGIN
+        DELETE FROM day_cache WHERE person_id = OLD.person_id AND kind = 'beside'
+            AND day IN (OLD.day, date(OLD.day, '+1 day'));
+    END;
+    CREATE TRIGGER day_cache_beside_fit_wellness_insert AFTER INSERT ON fit_wellness BEGIN
+        DELETE FROM day_cache WHERE person_id IN (SELECT id FROM persons) AND kind = 'beside'
+            AND day IN (NEW.day, date(NEW.day, '+1 day'));
+    END;
+    CREATE TRIGGER day_cache_beside_fit_wellness_update AFTER UPDATE ON fit_wellness BEGIN
+        DELETE FROM day_cache WHERE person_id IN (SELECT id FROM persons) AND kind = 'beside'
+            AND day IN (NEW.day, date(NEW.day, '+1 day'));
+    END;
+    CREATE TRIGGER day_cache_beside_fit_wellness_delete AFTER DELETE ON fit_wellness BEGIN
+        DELETE FROM day_cache WHERE person_id IN (SELECT id FROM persons) AND kind = 'beside'
+            AND day IN (OLD.day, date(OLD.day, '+1 day'));
+    END;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)
@@ -1251,5 +1361,14 @@ def migrate(conn: sqlite3.Connection) -> None:
 
 
 def _split_sql(script: str) -> list[str]:
-    # Migrations contain no semicolons inside literals, so a plain split is enough.
-    return [s.strip() for s in script.split(";") if s.strip()]
+    # Migrations contain no semicolons inside literals, so a plain split is enough, but for the
+    # body of a trigger: its parts stay together until its END.
+    out, part = [], ""
+    for piece in script.split(";"):
+        part = f"{part};{piece}" if part else piece
+        if "CREATE TRIGGER" in part and not part.rstrip().endswith("END"):
+            continue
+        if part.strip():
+            out.append(part.strip())
+        part = ""
+    return [*out, part.strip()] if part.strip() else out

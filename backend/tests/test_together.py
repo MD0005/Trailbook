@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from starlette.testclient import TestClient
 from test_segments import M_LAT, pt
@@ -185,3 +187,35 @@ def test_least_share_option(tdb):
     client = TestClient(create_app(path))
     assert client.get("/api/together?person=anna,ben").json()["total"] == 3
     assert client.get("/api/together?person=anna,ben&share=50").json()["total"] == 2
+
+
+def test_calendar_of_two(tdb):
+    path, c, _ = tdb
+    c.execute("INSERT INTO persons (id, label) VALUES ('carl', 'Carl')")
+    _store(c, "carl", "2026-10-01T08:00:00Z", track((0, 0), (2000, 0), speed=3))
+    for who, steps, stress in (("anna", 9000, 30), ("ben", 4000, 50)):
+        day = {"movement": {"steps": {"value": steps}}, "stress": {"avgLevel": stress}}
+        c.execute(
+            "INSERT INTO garmin_days (person_id, day, summary, fetched_at) VALUES (?, ?, ?, '')",
+            (who, "2026-10-01", json.dumps(day)),
+        )
+    c.commit()
+    client = TestClient(create_app(path))
+    span = "/api/calendar?from=2026-10-01&to=2026-10-31&planned=1&person="
+    d = client.get(span + "anna,ben").json()
+    assert len(d["activities"]) == 6
+    assert {a["person_id"] for a in d["activities"]} == {"anna", "ben"}
+    # steps add up, an average stress does not; no plans of two people
+    assert d["days"]["2026-10-01"]["steps"] == 13000
+    assert d["days"]["2026-10-01"]["stress"] is None
+    assert d["planned"] == [] and d["last_planned"] is None
+    one = client.get(span + "anna").json()
+    assert len(one["activities"]) == 3 and one["days"]["2026-10-01"]["stress"] == 30
+
+
+def test_totals_by_sport_group(tdb):
+    client = TestClient(create_app(tdb[0]))
+    d = client.get("/api/stats/totals?person=anna&by=year&by_group=1").json()
+    assert [(r["period"], r["category"], r["count"]) for r in d["by_group"]] == [("2026", "run", 3)]
+    assert d["by_group"][0]["distance_m"] == 6000 and d["by_group"][0]["time_s"] > 0
+    assert "by_group" not in client.get("/api/stats/totals?person=anna&by=year").json()

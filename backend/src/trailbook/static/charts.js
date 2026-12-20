@@ -91,7 +91,7 @@ const fillAlpha = (a) => (dark() ? a * 0.65 : a);
 //               `keys` and a strip above each with the values of every section (label). A line
 //               can be dragged; on the strip a ball with − over a line removes it, a ball with +
 //               elsewhere adds one. Changes apply to all those charts.
-function chartGroup(root, { x, kind, series, hidden = [], sections = null, shared = null, xExact = null, xRange = null, pair = null, onHover = () => {}, onRanges = () => {}, onState = () => {}, onOrder = () => {}, onToggle = () => {} }) {
+function chartGroup(root, { x, kind, series, hidden = [], sections = null, shared = null, xExact = null, xRange = null, pair = null, onHover = () => {}, onRanges = () => {}, onState = () => {}, onOrder = () => {}, onToggle = () => {}, onFocus = () => {} }) {
   const g = { kind, plots: [], pins: [], range: null, hoverIdx: null, dragged: false, mark: null, hidden: new Set(hidden), secs: [].concat(sections || []) };
   const syncKey = "tb-" + Math.random().toString(36).slice(2);
   const xs = () => x[g.kind];
@@ -776,7 +776,8 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     ctx.restore();
   }
   // Multi charts: the hovered dot (g.focus: a line's label and the sample) - the same line's dot
-  // on every multi chart of the group, lit like a hovered stat point.
+  // on every multi chart of the group, lit like a hovered stat point. onFocus({ label, i } | null)
+  // tells other groups of the page, which show it with api.follow.
   // A line with `extend`: dashed and level from its last value to the end of the x axis (the
   // current year's running total: where it ends if nothing more is done).
   function drawExtend(u, s) {
@@ -999,6 +1000,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
       if (s.multi && g.focus && !g.plots.some(({ u: p }) => p.root.parentElement?.classList.contains("hot"))) {
         g.focus = null;
         g.plots.forEach(({ u: p }) => p.redraw(false));
+        onFocus(null);
       }
       return;
     }
@@ -1009,6 +1011,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
         if (label !== g.focus?.label || i !== g.focus?.i) {
           g.focus = label == null ? null : { label, i };
           g.plots.forEach(({ u: p, s: ps }) => { if (ps.multi && p !== u) multiTip(p, ps, i); p.redraw(false); });
+          onFocus(g.focus);
         }
       }
       multiTip(u, s, i);
@@ -1094,6 +1097,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     for (const s of series) buildOne(s);
     finish();
   }
+  function setHeight({ u, s }, h) { s.height = h; u.setSize({ width: u.width, height: h }); renderPins(); placeTags(u, s); }
   // One chart: its card before `before` (null: at the end), its plot at `at` in g.plots.
   function buildOne(s, before = null, at = g.plots.length) {
     // colours for the current theme, always from the original ones (theme switches rebuild)
@@ -1121,7 +1125,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     u.root.appendChild(reset);
     draggable(el);
     // Grip on the card's bottom edge: drag up / down to change the chart height (this visit).
-    cardResize(el, () => u.height, (h) => { s.height = h; u.setSize({ width: u.width, height: h }); renderPins(); placeTags(u, s); }, 120, 640);
+    cardResize(el, () => u.height, (h) => setHeight({ u, s }, h), 120, 640);
     // The horizontal crosshair line only in the hovered chart.
     u.over.addEventListener("mouseenter", () => holder.classList.add("hot"));
     u.over.addEventListener("mouseleave", () => {
@@ -1129,6 +1133,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
       if (s.multi && g.focus) {
         g.focus = null;
         g.plots.forEach(({ u: p }) => { p._tb.tip.hidden = true; p.redraw(false); });
+        onFocus(null);
       }
     });
     u.over.addEventListener("click", () => {
@@ -1396,6 +1401,19 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
       p.u.setCursor(i == null ? { left: -10, top: -10 } : { left: p.u.valToPos(xs()[i], "x"), top: -10 });
     },
     toggleLine(label, off) { toggleLine(label, off); },
+    // What is hovered on another group: the crosshair at sample i and the dot of the line with
+    // that label, if there is one here; null clears.
+    follow(f) {
+      const p = g.plots[0];
+      if (!p) return;
+      const at = f ? xs()[f.i] : null, there = at != null && at >= p.u.scales.x.min && at <= p.u.scales.x.max;
+      g.focus = there ? { label: f.label, i: f.i } : null;
+      p.u.setCursor(there ? { left: p.u.valToPos(at, "x"), top: -10 } : { left: -10, top: -10 });
+      g.plots.forEach(({ u }) => u.redraw(false));
+    },
+    // The height of its charts, set from outside (two groups in one card with one grip).
+    get height() { return g.plots[0]?.u.height; },
+    setHeight(h) { g.plots.forEach((p) => setHeight(p, h)); },
     // Two recordings (kind "together"): what was done on the other one's charts.
     hoverX(at) {
       const p = g.plots[0];
@@ -1505,12 +1523,14 @@ const statTip = (label, s) => (STAT_WORDS[label] ? `${STAT_WORDS[label]} ${s.lab
 // distances: keyShort / keyFull label the keys, fmt(value, point) the tooltip values, mainLabel
 // names the main series, point.date its date; onClick(point) opens the point's activity.
 // level: { value, label, color, tip } a dashed horizontal line (e.g. critical speed) with its pill.
+// span: [lowest, highest] value of two curves side by side: one y scale, and every point keeps its
+// place on the x axis, also one without a value.
 const durShort = (s) => (s < 60 ? `${s}s` : s < 3600 ? `${s / 60}m` : `${num(s / 3600, s % 3600 ? 1 : 0)}h`);
 const durFull = (s) => (s < 60 ? `${s} s` : s < 3600 ? `${s / 60} min` : `${num(s / 3600, s % 3600 ? 1 : 0)} h`);
 function curveChart(root, { points, color, unit, label, compareLabel, onHover = () => {}, onClick = null, mainLabel = "this activity",
-  keyShort = durShort, keyFull = durFull, xTitle = "Duration", xTip = "How long the average was held.", fmt = null, dots = false, tags = false, level = null }) {
-  const pts = points.filter((p) => p.value != null || p.compare != null).sort((p, q) => p.key - q.key); // none in the period: the comparison alone
-  if (pts.length < 2) return null;
+  keyShort = durShort, keyFull = durFull, xTitle = "Duration", xTip = "How long the average was held.", fmt = null, dots = false, tags = false, level = null, span = null }) {
+  const pts = points.filter((p) => span || p.value != null || p.compare != null).sort((p, q) => p.key - q.key); // none in the period: the comparison alone
+  if (pts.length < 2 || !pts.some((p) => p.value != null || p.compare != null)) return null;
   color = muteDark(color); // dark theme: calmer colour and weaker fills, like the activity charts
   const fmtVal = fmt || ((v) => `${num(v)} ${unit}`);
   // tags: the series pills of the standard on the right, each at the height of its last value
@@ -1531,10 +1551,11 @@ function curveChart(root, { points, color, unit, label, compareLabel, onHover = 
   const u = new uPlot({
     width: holder.clientWidth || 300, height: Math.max(140, holder.clientHeight || 150), padding: [8, 14, 0, 0], legend: { show: false },
     scales: { x: { time: false, range: (uu, mn, mx) => [mn, mx] }, // durations evenly spaced, each labelled
-      ...(level ? { y: { range: (uu, mn, mx) => uPlot.rangeNum(Math.min(mn ?? level.value, level.value), Math.max(mx ?? level.value, level.value), 0.1, true) } } : {}) },
+      ...(span ? { y: { range: () => uPlot.rangeNum(span[0], span[1], 0.1, true) } }
+        : level ? { y: { range: (uu, mn, mx) => uPlot.rangeNum(Math.min(mn ?? level.value, level.value), Math.max(mx ?? level.value, level.value), 0.1, true) } } : {}) },
     cursor: { drag: { x: false, y: false }, points: { size: 9, width: 2, stroke: cssVar("--surface") || "#fff", fill: (uu, si) => (si === 1 ? color : grey) } },
     series: [{},
-      { label: mainLabel, stroke: color, width: 2.2, fill: grad(color, 0.42), points: { show: dots, size: 6, width: 1.5, stroke: color, fill: cssVar("--surface") || "#fff" } },
+      { label: mainLabel, stroke: color, width: 2.2, fill: grad(color, 0.42), spanGaps: !!span, points: { show: dots, size: 6, width: 1.5, stroke: color, fill: cssVar("--surface") || "#fff" } },
       { label: compareLabel, stroke: withAlpha(grey.startsWith("#") ? grey : "#8a8f98", 0.9), width: 1.4, dash: [5, 4], fill: grad(grey.startsWith("#") ? grey : "#8a8f98", 0.16), points: { show: false }, spanGaps: true }],
     axes: [
       { font: CHART_FONT, stroke: muted, size: 18, gap: 2, splits: () => pts.map((p, k) => k),
@@ -1555,10 +1576,10 @@ function curveChart(root, { points, color, unit, label, compareLabel, onHover = 
       }],
       setCursor: [(uu) => {
         const i = uu.cursor.idx, show = i != null && uu.cursor.left >= 0;
-        tip.hidden = !show;
-        onHover(show ? pts[i] : null);
-        if (!show) return;
-        const p = pts[i];
+        const p = show ? pts[i] : null;
+        tip.hidden = !p || (p.value == null && p.compare == null);
+        onHover(p);
+        if (tip.hidden) return;
         // compact: the duration or distance, then one line per series - value, its name, the date
         const line = (v, c, name, date) => `<div><b${c ? ` style="color:${c}"` : ""}>${fmtVal(v, p)}</b> <span class="chart-tip-name">${name}${date ? ` · ${date}` : ""}</span></div>`;
         tip.innerHTML = `<div class="chart-tip-name">Best ${keyFull(p.key)}</div>${p.value != null ? line(p.value, color, mainLabel.toLowerCase(), p.date) : ""}${p.compare != null ? line(p.compare, "", compareLabel.toLowerCase(), p.compareDate) : ""}`;
@@ -1597,7 +1618,8 @@ function curveChart(root, { points, color, unit, label, compareLabel, onHover = 
   function placeCurveTags() {
     const box = root.querySelector(".curve-tags");
     if (!box) return;
-    const last = pts[pts.length - 1];
+    const last = { ...pts[pts.length - 1] };
+    if (span) for (const k of ["value", "compare"]) last[k] = pts.findLast((p) => p[k] != null)?.[k];
     const grey = "#8a8f98";
     const items = [[mainLabel, last.value, color], [compareLabel, last.compare, grey]].filter(([, v]) => v != null);
     // the series name only: one number for a whole curve would mislead (the values are on hover)
@@ -1683,6 +1705,7 @@ function chartSlopes(v, dir, th = 3) {
     const r = t.getBoundingClientRect();
     tip.style.left = `${Math.min(innerWidth - 290, Math.max(8, r.left))}px`;
     tip.style.top = `${r.bottom + 6}px`;
+    if (t.dataset.tipAt === "center") tip.style.left = `${Math.max(8, r.left + r.width / 2 - tip.offsetWidth / 2)}px`; // its middle under the middle
     atPointer = t.dataset.tipAt === "pointer" ? t : null; // tall hit areas (chart columns): beside the pointer
     if (atPointer) place(e);
   });

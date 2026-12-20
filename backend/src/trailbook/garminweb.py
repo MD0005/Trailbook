@@ -27,7 +27,7 @@ import time
 import zlib
 from datetime import UTC, date, datetime, timedelta
 
-from . import analysis, db, garminbadges, garminecg, homeassistant, importer, merge
+from . import analysis, daycache, db, garminbadges, garminecg, homeassistant, importer, merge
 
 log = logging.getLogger("trailbook.garmin-extended")
 
@@ -261,6 +261,21 @@ def steps_quarters(
 ) -> dict | None:
     """The steps of an average day by quarter of an hour (local time) over the days start … end
     that have them: {"days": n, "quarters": [96 averages]}, None without any."""
+    found = daycache.values(
+        conn, person_id, "steps", start, end, lambda a, b: _day_quarters(conn, person_id, a, b)
+    )
+    sums, n = [0.0] * 96, 0
+    for day, mine in found.items():
+        if not years or day[:4] in years:
+            sums = [a + b for a, b in zip(sums, mine, strict=True)]
+            n += 1
+    if not n:
+        return None
+    return {"days": n, "quarters": [round(v / n, 1) for v in sums]}
+
+
+def _day_quarters(conn: sqlite3.Connection, person_id: str, start: str, end: str) -> dict:
+    """{day: its steps in each of the 96 quarters of an hour (local time)}."""
     offsets = {}
     for day, rec in records(conn, person_id, "stress", start, end):
         try:
@@ -270,10 +285,8 @@ def steps_quarters(
             ).total_seconds()
         except (KeyError, TypeError, ValueError):
             continue
-    sums, n = [0.0] * 96, 0
+    out = {}
     for day, rec in records(conn, person_id, "steps", start, end):
-        if years and day[:4] not in years:
-            continue
         shift = timedelta(seconds=offsets.get(day, 0))
         mine = [0.0] * 96
         for item in rec.get("list") or []:
@@ -285,11 +298,8 @@ def steps_quarters(
             if local.date().isoformat() == day and isinstance(steps, (int, float)) and steps >= 0:
                 mine[local.hour * 4 + local.minute // 15] += steps
         if any(mine):
-            sums = [a + b for a, b in zip(sums, mine, strict=True)]
-            n += 1
-    if not n:
-        return None
-    return {"days": n, "quarters": [round(v / n, 1) for v in sums]}
+            out[day] = mine
+    return out
 
 
 # For a day without a watch Garmin still answers: the date, the profile, empty or null fields.

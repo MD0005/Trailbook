@@ -31,6 +31,8 @@ const WB_LOOK_ICON = {
 };
 let WB_GROUPS = []; // the chart groups of the page (destroyed on the next draw)
 
+const wbFitness = () => api("fitness?" + new URLSearchParams({ person: CURRENT })).catch(() => null);
+
 async function renderWellbeing(tab, params) {
   tab = WB_TABS.some(([k]) => k === tab) ? tab : "movement";
   const chosen = Object.fromEntries(TIME_KEYS.filter((k) => params[k]).map((k) => [k, params[k]]));
@@ -71,11 +73,10 @@ async function renderWellbeing(tab, params) {
   };
   const { types, workouts, ...q } = filterQuery(params);
   if (tab === "recovery") {
-    const data = await api("wellbeing/recovery?" + new URLSearchParams({ person: CURRENT, ...q }));
+    const [data, f] = await Promise.all([api("wellbeing/recovery?" + new URLSearchParams({ person: CURRENT, ...q })), wbFitness()]);
     WB_GROUPS.forEach((g) => g.destroy());
     WB_GROUPS = [];
     // Fitness's daily load: the Additional series of the HRV and the resting heart rate
-    const f = await api("fitness?" + new URLSearchParams({ person: CURRENT })).catch(() => null);
     data.fitness = f?.series || [];
     data.loads = Object.fromEntries(data.fitness.map((d) => [d.date, d.load || 0]));
     // a redraw (Show, Additional series) empties the page for a moment: keep its height and the
@@ -92,10 +93,9 @@ async function renderWellbeing(tab, params) {
   }
   let draw;
   if (tab === "body") {
-    const data = await api("wellbeing/body?" + new URLSearchParams({ person: CURRENT, ...q }));
+    const [data, f] = await Promise.all([api("wellbeing/body?" + new URLSearchParams({ person: CURRENT, ...q })), wbFitness()]);
     data.years = yearList(params);
     // Fitness's whole series, once: the daily load (Additional series) and VO2 max (its tile)
-    const f = await api("fitness?" + new URLSearchParams({ person: CURRENT })).catch(() => null);
     data.fitness = f?.series || [];
     data.age = f?.age ?? null;
     data.loads = Object.fromEntries(data.fitness.map((d) => [d.date, d.load || 0]));

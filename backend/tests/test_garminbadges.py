@@ -158,6 +158,11 @@ def test_api(tmp_path):
     data = client.get("/api/stats/badges?person=alice").json()
     assert data["days"] == [["2025-03-01", 4, 1], ["2026-07-01", 8, 1]]
     assert data["undated"] == {"points": 8, "badges": 2}
+    assert data["total"] == {"points": 20, "badges": 4}
+    assert [(b["points"], b["day"]) for b in data["latest"]] == [
+        (8, "2026-07-01"),
+        (4, "2025-03-01"),
+    ]
     url = "/api/stats/totals?person=alice&by=month&badges=1"
     assert client.get(url).json()["badges"] == [
         {"period": "2025-03", "garmin_points": 4}, {"period": "2026-07", "garmin_points": 8},

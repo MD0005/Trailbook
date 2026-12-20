@@ -39,7 +39,10 @@ const ICON_RECORDS = svg(`<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><p
 // watch's monitoring files, the whole day); days without them from today on: the day length
 // and the forecast at the start of the latest activity. Activities: a header (type, distance,
 // training type) over the small chart of Activities › Charts.
+// Two people (Compare): the activities of both, each in its person's colour, sums of the two;
+// no targets, plans or next workout.
 const CAL_BATCH = 6; // weeks per load
+const calPeople = () => (PAIR ? { person: PAIR.join(",") } : personParam());
 const calIcon = (body, color) => `<svg class="cal-ic" viewBox="0 0 24 24" style="color:var(${color})" aria-hidden="true">${body}</svg>`;
 const CAL_ICONS = {
   steps: () => metricIcon("steps", 12),
@@ -78,9 +81,9 @@ const hmShort = (s) => { const m = Math.round(s / 60); return `${Math.floor(m / 
 
 let CAL_FORECAST = null; // {key, at, data}: forecast of the person, kept for 30 minutes
 async function calForecast() {
-  const key = CURRENT;
+  const key = PAIR ? PAIR.join(",") : CURRENT;
   if (CAL_FORECAST?.key === key && Date.now() - CAL_FORECAST.at < 30 * 60000) return CAL_FORECAST.data;
-  const data = await api("forecast?" + new URLSearchParams(personParam())).catch(() => ({ lat: null, days: [] }));
+  const data = await api("forecast?" + new URLSearchParams(calPeople())).catch(() => ({ lat: null, days: [] }));
   CAL_FORECAST = { key, at: Date.now(), data };
   return data;
 }
@@ -145,7 +148,7 @@ function stepTarget(key, kind, dir, typed = null) {
   return T;
 }
 
-// `embed` (a Home Assistant card, hacards.js): only `weeks` weeks up to this one (and the next
+// `embed` (a Home Assistant card, hacards.js; Home, in its `box`): only `weeks` weeks up to this one (and the next
 // with `ahead`), without the page's header, panels and loading more.
 async function renderCalendar(params, embed = null) {
   const mode = params.view === "year" && !embed ? "year" : "month";
@@ -162,7 +165,7 @@ async function renderCalendar(params, embed = null) {
   const isAll = CURRENT === "all";
   CAL_MONTHS.clear(); // data may have changed since the last visit
 
-  const fetchWeeks = (a, b) => api("calendar?" + new URLSearchParams({ from: a, to: addDays(b, 6), chart: "1", planned: "1", ...personParam() }));
+  const fetchWeeks = (a, b) => api("calendar?" + new URLSearchParams({ from: a, to: addDays(b, 6), chart: "1", planned: "1", ...calPeople() }));
   const [data, fc] = await Promise.all([fetchWeeks(bottom, top), calForecast()]);
   if (!embed && data.last_planned && addDays(mondayOf(data.last_planned), 7) > newest) {
     const later = addDays(mondayOf(data.last_planned), 7);
@@ -180,8 +183,8 @@ async function renderCalendar(params, embed = null) {
   const card = (a, plan) => {
     const kind = workoutOf(a) ? workoutLabel(workoutOf(a)) : "";
     const chart = a.tile_chart ? tileChart(a.tile_chart) : "";
-    return `<a class="cal-act" href="#/activity/${a.id}" title="${esc(a.name || typeLabel(a.activity_type))} · ${esc(typeLabel(a.activity_type))}${isAll ? " · " + esc(personLabel(a.person_id)) : ""}">
-      <span class="cal-act-head">${isAll ? `<span class="cal-dot" style="background:${personColor(person(a.person_id))}"></span>` : ""}${typeIcon(a.activity_type, 16)}
+    return `<a class="cal-act ${PAIR ? "who" : ""}" ${PAIR ? `style="--who:${pairColor(a.person_id)}"` : ""} href="#/activity/${a.id}" title="${esc(a.name || typeLabel(a.activity_type))} · ${esc(typeLabel(a.activity_type))}${isAll ? " · " + esc(personLabel(a.person_id)) : ""}">
+      <span class="cal-act-head">${isAll && !PAIR ? `<span class="cal-dot" style="background:${personColor(person(a.person_id))}"></span>` : ""}${typeIcon(a.activity_type, 16)}
         <span class="cal-act-text">${esc((DISTANCE_GROUPS.has(a.category) && shortDist(a.distance_m)) || shortDur(a.time_s))}</span>${plan ? plannedFlag(plan) : ""}${kind ? `<span class="cal-kind">${esc(kind)}</span>` : ""}</span>
       ${chart.startsWith("<svg") ? `<span class="cal-act-chart">${chart}${factsPill(a)}</span>` : `<span class="cal-act-chart" title="${esc(actFacts(a))}"><span class="tile-sport">${typeIcon(a.activity_type, 26)}</span></span>`}</a>`;
   };
@@ -211,7 +214,7 @@ async function renderCalendar(params, embed = null) {
     const parts = [];
     let weather = "";
     const k = (n) => (n < 10000 ? `${num(n / 1000, 1)}k` : `${num(n / 1000, 0)}k`);
-    if (d === today) v = null; // today: the day is not over, only the forecast (as the coming days)
+    if (d === today || PAIR) v = null; // today: the day is not over, only the forecast (as the coming days); two people: only their sums, in the week
     if (v?.steps != null) parts.push(`<span class="cal-m cal-steps" title="${num(v.steps)} steps">${CAL_ICONS.steps()}${both(num(v.steps), k(v.steps))}</span>`);
     if (v?.floors != null) parts.push(`<span class="cal-m cal-floors" title="${num(v.floors)} floors climbed">${CAL_ICONS.floors()}${num(v.floors)}</span>`);
     else if (v?.ascent_m != null) parts.push(`<span class="cal-m cal-floors" title="${meters(v.ascent_m)} ascent">${CAL_ICONS.ascent()}${both(meters(v.ascent_m), num(v.ascent_m, 0))}</span>`);
@@ -265,7 +268,7 @@ async function renderCalendar(params, embed = null) {
   // and, with planned workouts, how much the plan adds (plan colour); without a target only
   // the value. Planned weeks show the same, their planned sums in the plan colour.
   const weekSummary = (wdays, wacts, days, ws, wplans = [], wopen = []) => {
-    const T = weekTargets();
+    const T = PAIR ? {} : weekTargets();
     const life = wdays.map((d) => days[d]).filter(Boolean);
     if (!wacts.length && !life.length && !wplans.length) return `<div class="cal-week empty"></div>`;
     const lines = [];
@@ -303,6 +306,17 @@ async function renderCalendar(params, embed = null) {
         ${bar(done[g] || 0, planned[g] || 0, T.sports[g])}<span class="cw-val">${done[g] ? shortDur(done[g]) : planned[g] ? `<span class="cw-planned">${shortDur(planned[g])}</span>` : ""}</span></div>`);
     const free = [...new Set([...Object.keys(done), ...Object.keys(planned)])].filter((g) => !goals.includes(g))
       .sort((a, b) => (done[b] || 0) + (planned[b] || 0) - (done[a] || 0) - (planned[a] || 0));
+    // two people: a bar per sport, as long as its share of the week's longest sport, split into
+    // the time of one and of the other
+    if (PAIR) {
+      const most = Math.max(1, ...Object.values(done));
+      for (const g of free) {
+        const each = PAIR.map((id) => [id, wacts.reduce((x, a) => x + (a.person_id === id && a.category === g ? a.time_s || 0 : 0), 0)]);
+        rows.push(`<div class="cw-sport" title="${esc(`${groupLabel(g)}: ${each.map(([id, t]) => `${personLabel(id)} ${t ? dur(t) : "–"}`).join(", ")}`)}">${groupIcon(g, 13)}
+        <span class="cw-bar">${each.map(([id, t]) => (t ? `<i style="width:${(t / most) * 100}%;background:${pairColor(id)}"></i>` : "")).join("")}</span><span class="cw-val">${shortDur(done[g])}</span></div>`);
+      }
+      free.length = 0;
+    }
     if (rows.length) lines.push(`<div class="cw-sports">${rows.join("")}</div>`);
     if (free.length) lines.push(`<div class="cw-free">${free.map((g) => `<span class="cw-f" title="${esc(groupLabel(g))}: ${dur(done[g] || 0)}${planned[g] ? ` + ${dur(planned[g])} planned` : ""}">${groupIcon(g, 13)}${done[g] ? shortDur(done[g]) : ""}${planned[g] ? `<span class="cw-planned">${done[g] ? "+" : ""}${shortDur(planned[g])}</span>` : ""}</span>`).join("")}</div>`);
     if (!wacts.length && !wplans.length) lines.push(`<div class="cw-line hint">No activities</div>`);
@@ -338,7 +352,7 @@ async function renderCalendar(params, embed = null) {
   };
 
   if (embed) {
-    view.innerHTML = `<div class="embed-cal${embed.summary ? "" : " no-week"}"><div class="cal-heads">${WEEKDAYS.map((w) => `<div class="cal-head">${w}</div>`).join("")}<div class="cal-head"></div></div>
+    (embed.box || view).innerHTML = `<div class="embed-cal${embed.summary ? "" : " no-week"}"><div class="cal-heads">${WEEKDAYS.map((w) => `<div class="cal-head">${w}</div>`).join("")}<div class="cal-head"></div></div>
       <div class="cal-card"><div class="cal-weeks" data-weeks>${rowsHtml(bottom, top, data)}</div></div></div>`;
     return;
   }
@@ -595,7 +609,8 @@ const FATIGUE_LEVELS = [[FATIGUE_LIMIT, "Within your usual load", null], [FATIGU
   [Infinity, "Excessive load: reduce training", "#e53935"]]; // null: the fatigue colour (COLORS.atl)
 // The limits come from Gabbett (2016); later work questions the ratio as an injury predictor,
 // so the tile speaks of load only (Manual › Next workout › Fatigue).
-function fatigueItem(d) {
+// `usual` (Home): the 6-week average named and marked too.
+function fatigueItem(d, usual = false) {
   const FATIGUE_SOURCE = nxSource("Gabbett (2016)", "#/manual/next/fatigue");
   const f = d.fatigue;
   if (!f) return "";
@@ -606,8 +621,8 @@ function fatigueItem(d) {
   const more = f.after != null && f.after > f.now ? f.after - f.now : 0;
   const tip = `7-day load against your 6-week average. Limit: ${num(FATIGUE_LIMIT, 1)} × the average; over ${num(FATIGUE_HIGH, 1)} × excessive.${more ? " Hatched: after the planned workouts." : ""}`;
   return `<div class="stat-item nx-fatigue" data-tip="${esc(tip)}"><span class="stat-label">Fatigue</span>${FATIGUE_SOURCE}
-    <span class="stat-value">${num(f.now, 0)}<small> · limit ${num(limit, 0)}</small></span>
-    <span class="nx-bar"><i style="width:${pct(f.now)}%;background:${color}"></i>${more ? `<b style="width:${pct(more)}%;--c:${level(f.after)[2]}"></b>` : ""}<u style="left:${pct(limit)}%"></u></span>
+    <span class="stat-value">${num(f.now, 0)}<small>${usual ? ` · usual ${num(f.usual, 0)}` : ""} · limit ${num(limit, 0)}</small></span>
+    <span class="nx-bar"><i style="width:${pct(f.now)}%;background:${color}"></i>${more ? `<b style="width:${pct(more)}%;--c:${level(f.after)[2]}"></b>` : ""}${usual ? `<u class="usual" style="left:${pct(f.usual)}%"></u>` : ""}<u style="left:${pct(limit)}%"></u></span>
     <span class="stat-note">${note}</span>${f.after != null ? `<span class="stat-note nx-after">Estimated after plan: <b>${num(f.after, 0)}</b></span>` : ""}</div>`;
 }
 // The study a tile is based on, on its own line under the tile's label (docs/CHARTS.md, 8):
@@ -616,7 +631,10 @@ const nxSource = (who, href) => `<a class="chart-source nx-source" href="${href}
 // Polarization index of the last 4 weeks (Treff et al. 2019; Manual › Next workout › Polarization
 // index): its own segment, from the done sessions only, with the shares it is made of.
 const PI_TIP = "Polarization index of the last 4 weeks: log₁₀(easy ÷ moderate × hard × 100), from the shares of easy, moderate and hard time. Over 2 = polarized. No value when there is more hard than easy time.";
-function polarizationItem(d) {
+// `bar` (Home, where Intensity shows the shares): the index on a scale of 0–3 with the limit
+// marked, instead of the shares.
+const PI_POLARIZED = 2, PI_TOP = 3;
+function polarizationItem(d, bar = false) {
   const p = d.polarization;
   if (!p) return "";
   const t = p.time, tot = t.easy + t.moderate + t.hard;
@@ -624,9 +642,9 @@ function polarizationItem(d) {
     : p.index == null ? "Not polarized: more hard than easy time."
     : p.polarized ? "Polarized: mostly easy, some hard, little in between."
     : t.hard ? "Not polarized: too little hard, or too much moderate." : "Not polarized: no hard time.";
-  const shares = tot ? NEXT_LEVELS.map(([k, l]) => `${l} ${num((t[k] / tot) * 100)} %`).join(" · ") : "";
+  const shares = tot && !bar ? NEXT_LEVELS.map(([k, l]) => `${l} ${num((t[k] / tot) * 100)} %`).join(" · ") : "";
   return `<div class="stat-item nx-pi" data-tip="${esc(PI_TIP)}"><span class="stat-label">Polarization · last 4 weeks</span>${nxSource("Treff et al. (2019)", "#/manual/next/polarization")}
-    <span class="stat-value">${p.index == null ? "–" : num(p.index, 2)}</span><span class="stat-note">${esc(note)}</span>${shares ? `<span class="stat-note nx-pi-shares">${esc(shares)}</span>` : ""}</div>`;
+    <span class="stat-value">${p.index == null ? "–" : num(p.index, 2)}</span>${bar ? `<span class="nx-bar"><i style="width:${Math.max(0, Math.min(1, (p.index ?? 0) / PI_TOP)) * 100}%;background:${p.polarized ? NEXT_LEVELS[0][2] : COLORS.ctl}"></i><u style="left:${(PI_POLARIZED / PI_TOP) * 100}%"></u></span>` : ""}<span class="stat-note">${esc(note)}</span>${shares ? `<span class="stat-note nx-pi-shares">${esc(shares)}</span>` : ""}</div>`;
 }
 async function renderNextPanel(box, today) {
   const model = UI.data["training-model"] || "polarized";
@@ -663,7 +681,7 @@ async function calMonthSummary(m) {
   const key = `${CURRENT} ${m}`;
   if (!CAL_MONTHS.has(key)) {
     const last = isoDay(new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 0)));
-    CAL_MONTHS.set(key, api("calendar?" + new URLSearchParams({ from: `${m}-01`, to: last, ...personParam() })));
+    CAL_MONTHS.set(key, api("calendar?" + new URLSearchParams({ from: `${m}-01`, to: last, ...calPeople() })));
   }
   const data = await CAL_MONTHS.get(key);
   const acts = data.activities, days = Object.values(data.days || {});
@@ -692,7 +710,7 @@ async function calMonthSummary(m) {
 async function renderCalendarYear(params) {
   const today = todayIso();
   const year = /^\d{4}$/.test(params.year || "") ? params.year : today.slice(0, 4);
-  const data = await api("calendar?" + new URLSearchParams({ from: `${year}-01-01`, to: `${year}-12-31`, ...personParam() }));
+  const data = await api("calendar?" + new URLSearchParams({ from: `${year}-01-01`, to: `${year}-12-31`, ...calPeople() }));
   const acts = data.activities;
   const days = new Set(acts.map((a) => a.day));
   const rsum = (k) => acts.reduce((s, a) => s + (a[k] || 0), 0);
@@ -703,10 +721,14 @@ async function renderCalendarYear(params) {
     ["Elevation gain", meters(rsum("ascent_m"))],
     ["Training load", loadUnit(rsum("load"))],
   ]);
-  const dayTime = {};
-  for (const a of acts) dayTime[a.day] = (dayTime[a.day] || 0) + (a.time_s || 0);
+  const dayTime = {}, ofTwo = {}; // the day's time: all of it, and of each of two people
+  for (const a of acts) {
+    dayTime[a.day] = (dayTime[a.day] || 0) + (a.time_s || 0);
+    if (PAIR) (ofTwo[a.day] ||= [0, 0])[PAIR.indexOf(a.person_id)] += a.time_s || 0;
+  }
   const level = (s) => (!s ? 0 : s < 1800 ? 1 : s < 3600 ? 2 : s < 7200 ? 3 : 4);
-  const body = `<div class="cal-year">${MONTHS.map((name, mi) => {
+  const two = PAIR ? `style="--one:${pairColor(PAIR[0])};--two:${pairColor(PAIR[1])}"` : "";
+  const body = `<div class="cal-year" ${two}>${MONTHS.map((name, mi) => {
     const m = `${year}-${String(mi + 1).padStart(2, "0")}`;
     const lastDay = new Date(Date.UTC(+year, mi + 1, 0)).getUTCDate();
     const lead = (parseDay(m + "-01").getUTCDay() + 6) % 7;
@@ -717,10 +739,12 @@ async function renderCalendarYear(params) {
       <div class="cal-mini-head"><b>${name}</b><span class="hint">${macts.length ? `${hours(ms("time_s"))} · ${km(ms("distance_m"))}` : "–"}</span></div>
       <div class="cal-mini-grid">${"<span></span>".repeat(lead)}${[...Array(lastDay)].map((_, i) => {
         const d = `${m}-${String(i + 1).padStart(2, "0")}`;
+        const each = ofTwo[d]; // two people: the square cut across, a half each
+        if (each) return `<span class="duo a${level(each[0])} b${level(each[1])} ${d === today ? "today" : ""}" title="${esc(`${d} · ${PAIR.map((id, k) => `${personLabel(id)} ${each[k] ? dur(each[k]) : "–"}`).join(" · ")}`)}"></span>`;
         return `<span class="lv${level(dayTime[d])} ${d === today ? "today" : ""}" title="${d}${dayTime[d] ? " · " + dur(dayTime[d]) : ""}"></span>`;
       }).join("")}</div></a>`;
   }).join("")}</div>
-  <div class="cal-legend hint">Time per day: <span class="lv1"></span> &lt; 30 min <span class="lv2"></span> &lt; 1 h <span class="lv3"></span> &lt; 2 h <span class="lv4"></span> 2 h +</div>`;
+  <div class="cal-legend hint" ${two}>Time per day: ${["&lt; 30 min", "&lt; 1 h", "&lt; 2 h", "2 h +"].map((t, i) => `<span class="${PAIR ? `duo a${i + 1} b${i + 1}` : `lv${i + 1}`}"></span> ${t}`).join(" ")}</div>`;
   const showSummary = TAB.kpis ?? false;
   const sw = switchHtml("calview", [["month", `${ICON_CAL_MONTH}<span>Weeks</span>`], ["year", `${ICON_CAL_YEAR}<span>Year</span>`]], "year");
   view.innerHTML = `${pageHead(`Calendar <span class="hint">${year}</span>`, `${gotoBadge(year === today.slice(0, 4) ? today : `${year}-12-31`)}<button class="badge ${showSummary ? "on" : ""}" data-ckpis>Summary</button>`, sw)}
@@ -1342,7 +1366,8 @@ async function renderStats(params) {
   }
   const sw = switchHtml("stab", [["years", `${ICON_YEARS}<span>Compare years</span>`], ["timeline", `${ICON_TIMELINE}<span>Timeline</span>`],
     ["records", `${ICON_RECORDS}<span>Records</span>`]], tab);
-  if (tab === "records") await renderRecords(params, sw);
+  if (PAIR) await { years: renderPairStats, timeline: renderPairTimeline, records: renderPairRecords }[tab](params, sw); // two people side by side (together.js)
+  else if (tab === "records") await renderRecords(params, sw);
   else if (tab === "timeline") await renderTimeline(params, sw);
   else await renderStatCharts(params, sw, tab);
   // on a phone the switch scrolls sideways: the open tab stays in sight
@@ -1530,8 +1555,8 @@ function daySpanText(a, b) {
 
 // Years: one series per year over its weeks or months, for each metric the values and their
 // running total; a year's series covers only the filtered days (the current year ends today).
-async function yearCharts(params, by) {
-  const data = await api("stats/totals?" + new URLSearchParams({ person: CURRENT, by, steps: 1, badges: 1, ...filterQuery(params) }));
+async function yearCharts(params, by, person = CURRENT) {
+  const data = await api("stats/totals?" + new URLSearchParams({ person, by, steps: 1, badges: 1, ...filterQuery(params) }));
   if (!data.rows.length) return null;
   const n = by === "month" ? 12 : 53;
   const xs = [...Array(n)].map((_, i) => i + 1);
@@ -1605,6 +1630,8 @@ const REC_MAIN = "#86aef5", REC_POWER = "#b9a2f2";
 
 // The records tables of one person (GET stats/records): a tile per sport, as Statistics › Records
 // and the Home Assistant records card show them.
+// the same record of two people
+const recordId = (e) => (e.segment ? `segment:${e.segment.id}` : `${e.group}:${e.kind}:${e.v}:${e.key}`);
 function recordTiles(data, rangeLabel) {
   const filtered = data.filtered;
   const find = (list, kind, v = 0) => list.filter((e) => e.kind === kind && e.v === v).sort((p, q) => p.key - q.key);
@@ -1642,7 +1669,7 @@ function recordTiles(data, rangeLabel) {
   // a row whose result is a point of a curve beside it: data-curve / data-key (lit both ways)
   const curveOf = (e) => (e.segment ? null : e.kind === "pace" ? "run" : e.kind === "ride" && !e.v ? "ride" : e.kind === "power" ? "power" : null);
   const table = (rows) => `<div class="efforts rec-efforts" style="--rec-cols:${cols.length}"><div class="effort effort-head"><span></span>${cols.map(([c, tip]) => `<span class="eh-col" data-tip="${tip}">${c}</span>`).join("")}</div>
-    ${rows.map((e) => `<div class="effort"${curveOf(e) ? ` data-curve="${curveOf(e)}" data-key="${e.key}"` : ""}><span class="effort-name">${name(e)}</span>${filtered ? (sameBest(e.range, e.ever[0]) ? laurelCell : cell(e, e.range)) + cell(e, e.ever[0]) : [0, 1, 2].map((k) => cell(e, e.ever[k])).join("")}</div>`).join("")}</div>`;
+    ${rows.map((e) => `<div class="effort" data-item="${recordId(e)}"${curveOf(e) ? ` data-curve="${curveOf(e)}" data-key="${e.key}"` : ""}><span class="effort-name">${name(e)}</span>${filtered ? (sameBest(e.range, e.ever[0]) ? laurelCell : cell(e, e.range)) + cell(e, e.ever[0]) : [0, 1, 2].map((k) => cell(e, e.ever[k])).join("")}</div>`).join("")}</div>`;
   // a table tile's title: the sport, then the laurel and BEST EFFORTS
   const be = (what) => `${what}</span>${LAUREL_SVG}<span class="rec-be">Best efforts`;
   const tile = (icon, title, body, cls = "", tip = "") => `<div class="card act-tile rec-tile ${cls}"><h3 class="tile-title"${tip ? ` data-tip="${tip}"` : ""}>${icon}<span>${title}</span></h3>${body}</div>`;
@@ -1652,14 +1679,39 @@ function recordTiles(data, rangeLabel) {
   const walkRows = [...find(walk, "longest"), ...find(walk, "steps"), ...find(walk, "ascent"), ...find(walk, "climb"), ...find(walk, "grade")];
   const powAll = find(ride, "power"), powRows = powAll.filter((e) => REC_POWER_ROWS.includes(e.key));
   const segRows = data.segments || [];
-  return { filtered, find, tile, run, ride, powAll, parts: {
-    run: runRows.length ? tile(typeIcon("run"), be("Running"), table(runRows)) : "",
-    power: powRows.length ? tile(metricIcon("power", 18), be("Cycling power"), table(powRows), "", "Power of every ride, outdoor and indoor") : "",
-    ride: outRows.length ? tile(typeIcon("ride"), be("Cycling"), table(outRows), "", "Outdoor rides") : "",
-    virtual: inRows.length ? tile(typeIcon("virtual_ride"), be("Cycling virtual"), table(inRows), "", "Virtual and indoor rides: a trainer's distance and speed are records of their own") : "",
-    walk: walkRows.length ? tile(typeIcon("walk"), be("Walking & hiking"), table(walkRows), "", "Walks and hikes together: distance, steps and climbing, no speeds") : "",
-    segments: segRows.length ? tile(metricIcon("route", 18), be("Segment"), table(segRows), "", "Every segment you have an effort on: the fastest times") : "",
-  } };
+  // the tables: [icon, title, explanation, rows]
+  const tables = {
+    run: [typeIcon("run"), be("Running"), "", runRows],
+    power: [metricIcon("power", 18), be("Cycling power"), "Power of every ride, outdoor and indoor", powRows],
+    ride: [typeIcon("ride"), be("Cycling"), "Outdoor rides", outRows],
+    virtual: [typeIcon("virtual_ride"), be("Cycling virtual"), "Virtual and indoor rides: a trainer's distance and speed are records of their own", inRows],
+    walk: [typeIcon("walk"), be("Walking & hiking"), "Walks and hikes together: distance, steps and climbing, no speeds", walkRows],
+    segments: [metricIcon("route", 18), be("Segment"), "Every segment you have an effort on: the fastest times", segRows],
+  };
+  return { filtered, find, tile, table, tables, run, ride, powAll,
+    parts: Object.fromEntries(Object.entries(tables).map(([k, [icon, title, tip, rows]]) => [k, rows.length ? tile(icon, title, table(rows), "", tip) : ""])) };
+}
+
+// The Time filter as the texts name it: the critical speed and power come from that time.
+const recordPeriod = (filtered, rangeLabel) => (filtered ? rangeLabel.replace(/^Last /, "the last ") : "all time");
+// The curves beside the tables (curveChart): the best in the Time filter (or of all time) and,
+// filtered, the best of all time dashed.
+function recordCurves({ filtered, find, run, ride, powAll }, critical, rangeLabel) {
+  const crit = critical || {}, period = recordPeriod(filtered, rangeLabel);
+  const open = (p) => { if (p.activity_id) location.hash = `#/activity/${p.activity_id}`; };
+  const pts = (rows, val) => rows.map((e) => { const m = filtered ? e.range : e.ever[0];
+    return { key: e.key, value: m ? val(e, m) : null, date: m ? localTime(m).slice(0, 10) : "", activity_id: m?.activity_id,
+      compare: filtered && e.ever[0] ? val(e, e.ever[0]) : null, compareDate: filtered && e.ever[0] ? localTime(e.ever[0]).slice(0, 10) : "" }; });
+  const speedOf = (e, r) => (e.key / r.value) * 3.6;
+  const common = { mainLabel: filtered ? rangeLabel : "All time high", compareLabel: "All time high", onClick: open, dots: true, tags: true };
+  const distAxis = { keyShort: distShort, keyFull: distFull, xTitle: "Distance", xTip: "The fastest time over each distance, as a speed." };
+  return {
+    run: { ...common, ...distAxis, points: pts(find(run, "pace"), speedOf), color: REC_MAIN, unit: "km/h", label: "Speed",
+      fmt: (v) => pace(v / 3.6), level: crit.run && { value: crit.run.cs * 3.6, label: "Max critical speed", color: CRITICAL_COLOR, tip: CRITICAL_TIPS.cs(period) } },
+    ride: { ...common, ...distAxis, points: pts(find(ride, "ride"), speedOf), color: REC_MAIN, unit: "km/h", label: "Speed", fmt: (v) => `${num(v, 1)} km/h` },
+    power: { ...common, points: pts(powAll, (e, r) => r.value), color: REC_POWER, unit: "W", label: "Power",
+      level: crit.power && { value: crit.power.cp, label: "Max critical power", color: CRITICAL_COLOR, tip: CRITICAL_TIPS.cp(period) } },
+  };
 }
 
 async function renderRecords(params, sw) {
@@ -1674,7 +1726,7 @@ async function renderRecords(params, sw) {
   RECORD_CHARTS.forEach((c) => c?.destroy());
   RECORD_CHARTS = [];
   const { filtered, find, tile, run, ride, powAll, parts: P } = recordTiles(data, rangeLabel);
-  const critPeriod = filtered ? rangeLabel.replace(/^Last /, "the last ") : "all time"; // the critical speed and power come from it
+  const critPeriod = recordPeriod(filtered, rangeLabel);
   const curveTile = (key, title, icon) => tile(metricIcon(icon, 18), title, `<div class="curve-box" data-rec-curve="${key}"></div>${criticalRow(key, data.critical, critPeriod)}`, "rec-curve-tile");
   const pair = (left, right) => `${left}${right || "<div></div>"}`;
   // the tables without a curve: side by side as many as fit, no empty places
@@ -1691,14 +1743,6 @@ async function renderRecords(params, sw) {
   view.insertAdjacentHTML("beforeend", tiles.length ? `<div class="rec-page">${tiles.join("")}</div>` : `<div class="card">${hint("No runs or rides with records yet.")}</div>`);
   fitRecordTables(view.querySelector(".rec-page"));
   if (travelTiles) bindTrRecords(view, () => fitRecordTables(view.querySelector(".rec-page")));
-  // the curves: the best in the Time filter (or of all time) and, filtered, the best of all time dashed
-  const open = (p) => { if (p.activity_id) location.hash = `#/activity/${p.activity_id}`; };
-  const pts = (rows, val) => rows.map((e) => { const m = filtered ? e.range : e.ever[0];
-    return { key: e.key, value: m ? val(e, m) : null, date: m ? localTime(m).slice(0, 10) : "", activity_id: m?.activity_id,
-      compare: filtered && e.ever[0] ? val(e, e.ever[0]) : null, compareDate: filtered && e.ever[0] ? localTime(e.ever[0]).slice(0, 10) : "" }; });
-  const speedOf = (e, r) => (e.key / r.value) * 3.6;
-  const common = { mainLabel: filtered ? rangeLabel : "All time high", compareLabel: "All time high", onClick: open, dots: true, tags: true };
-  const distAxis = { keyShort: distShort, keyFull: distFull, xTitle: "Distance", xTip: "The fastest time over each distance, as a speed." };
   // hovering a point lights its row; hovering a row shows its point (the curve's crosshair)
   const curves = {};
   const lightRow = (key, p) => view.querySelectorAll(`.effort[data-curve="${key}"]`).forEach((r) => r.classList.toggle("hot", p != null && Number(r.dataset.key) === p.key));
@@ -1709,13 +1753,7 @@ async function renderRecords(params, sw) {
     RECORD_CHARTS.push(c);
     curves[key] = c;
   };
-  const crit = data.critical || {};
-  draw("run", { ...common, ...distAxis, points: pts(find(run, "pace"), speedOf), color: REC_MAIN, unit: "km/h", label: "Speed",
-    fmt: (v) => pace(v / 3.6), level: crit.run && { value: crit.run.cs * 3.6, label: "Max critical speed", color: CRITICAL_COLOR, tip: CRITICAL_TIPS.cs(critPeriod) } });
-  draw("ride", { ...common, ...distAxis, points: pts(find(ride, "ride"), speedOf), color: REC_MAIN, unit: "km/h", label: "Speed",
-    fmt: (v) => `${num(v, 1)} km/h` });
-  draw("power", { ...common, points: pts(powAll, (e, r) => r.value), color: REC_POWER, unit: "W", label: "Power",
-    level: crit.power && { value: crit.power.cp, label: "Max critical power", color: CRITICAL_COLOR, tip: CRITICAL_TIPS.cp(critPeriod) } });
+  for (const [key, opts] of Object.entries(recordCurves({ filtered, find, run, ride, powAll }, data.critical, rangeLabel))) draw(key, opts);
   view.querySelectorAll(".effort[data-curve]").forEach((r) => {
     r.addEventListener("mouseenter", () => curves[r.dataset.curve]?.show(Number(r.dataset.key)));
     r.addEventListener("mouseleave", () => curves[r.dataset.curve]?.show(null));
@@ -1751,7 +1789,8 @@ function criticalRow(key, crit, period) {
 // takes the width of its widest cell in any table, so the dividers line up through all tiles,
 // and the tables are as wide as that needs (the curves beside them give way).
 const REC_CURVE_MIN = 280; // below this the tables take a smaller font (rec-compact)
-function fitRecordTables(page, compact = false) {
+// half: the width one table has (two people side by side), instead of the room beside a curve.
+function fitRecordTables(page, compact = false, half = null) {
   if (!page || matchMedia("(max-width: 900px)").matches) return;
   page.classList.remove("rec-fitted");
   page.classList.toggle("rec-compact", compact);
@@ -1771,7 +1810,7 @@ function fitRecordTables(page, compact = false) {
   const cols = Number(page.querySelector(".rec-efforts")?.style.getPropertyValue("--rec-cols")) || 2;
   const tableW = Math.max(420, 112 + cols * (w.v + w.s + w.d) + 28 + 4);
   // the curves need some room: first a smaller font, else the tables as they come
-  if (!compact && page.clientWidth - tableW - 12 < REC_CURVE_MIN) { fitRecordTables(page, true); return; }
+  if (!compact && (half ? tableW - 28 > half : page.clientWidth - tableW - 12 < REC_CURVE_MIN)) { fitRecordTables(page, true, half); return; }
   page.style.setProperty("--rec-table-w", `${tableW}px`);
   page.classList.add("rec-fitted");
 }
@@ -1876,8 +1915,8 @@ function activityTrainingHtml(a) {
 
 // ---- Statistics › Timeline ----------------------------------------------------------------
 // Always on top a summary strip; then half-width cards: time of day | day of the week
-// (columns or pie: two icons in each card's head, one choice for both), activity types |
-// countries (pie or columns, the same way; countries with or without virtual routes); three
+// (columns or pie: two icons in each card's head, each card its own choice), activity types |
+// countries (pie or columns; countries with or without virtual routes); three
 // table cards in a row: distance (running and cycling each a table of its own) | weather |
 // temperature breakdown; then Garmin points or badges so far (with the Garmin Connect sign-in);
 // at the bottom Explorer tiles: its summary strip and two charts
@@ -1924,7 +1963,7 @@ async function renderTimeline(params, sw) {
   const acts = data.items.map((r) => Object.fromEntries(Object.entries(F).map(([k, i]) => [k, r[i]])));
   if (!acts.length) { box.innerHTML = `<div class="card">${hint("No activities match the filters.")}</div>`; return; }
   const onFoot = acts.every((a) => ON_FOOT.has(a.group));
-  if (!DIST_CHOICES.some(([k]) => k === TAB.tlChart)) TAB.tlChart = "bars"; TAB.tlShare ??= "pie"; TAB.tlVirtual ??= "in";
+  tlDefaults();
   box.innerHTML = `${tlSummary(acts, data.steps)}
     <div class="tl-grid">
       <div class="card tl-card" data-tl-card="hours"></div><div class="card tl-card" data-tl-card="days"></div>
@@ -1936,10 +1975,10 @@ async function renderTimeline(params, sw) {
     <div class="charts" data-tl-badges></div>
     <div class="card tl-tiles" data-tl-tiles></div>`;
   const draw = () => {
-    tlCard(box, "hours", "Time of day", "timer_time", "tl-chart", TAB.tlChart, DIST_CHOICES, { ...tlHours(acts, onFoot), xTitle: "Hour" }, "Activities going on in each hour (an activity counts in every hour it spans)");
-    tlCard(box, "days", "Day of the week", "date", "tl-chart", TAB.tlChart, DIST_CHOICES, { ...tlDays(acts, onFoot), xTitle: "Day" }, "Activities by the day they started");
-    tlCard(box, "types", "Activity types", "type", "tl-share", TAB.tlShare, SHARE_CHOICES, { ...tlTypes(acts), xTitle: "Type" }, "Activities per type");
-    tlCard(box, "countries", "Countries", "route", "tl-share", TAB.tlShare, SHARE_CHOICES, { ...tlCountries(acts, data.countries, TAB.tlVirtual === "in"), xTitle: "Country" },
+    tlCard(box, "hours", "Time of day", "timer_time", DIST_CHOICES, { ...tlHours(acts, onFoot), xTitle: "Hour" }, "Activities going on in each hour (an activity counts in every hour it spans)");
+    tlCard(box, "days", "Day of the week", "date", DIST_CHOICES, { ...tlDays(acts, onFoot), xTitle: "Day" }, "Activities by the day they started");
+    tlCard(box, "types", "Activity types", "type", SHARE_CHOICES, { ...tlTypes(acts), xTitle: "Type" }, "Activities per type");
+    tlCard(box, "countries", "Countries", "route", SHARE_CHOICES, { ...tlCountries(acts, data.countries, TAB.tlVirtual === "in"), xTitle: "Country" },
       "Activities per country of the route. Indoor: without a route (treadmill, trainer) and, with virtual excluded, the virtual ones.",
       badgeHtml("tl-virtual-countries", "Virtual", TAB.tlVirtual === "in" ? "Included" : "Excluded", { panel: `<div class="opt-panel">${pickList("tl-virtual", [["in", "Included"], ["out", "Excluded"]], TAB.tlVirtual)}</div>`, right: true }));
     box.querySelector('[data-tl-card="dist"]').innerHTML = tlDistTable(acts);
@@ -1947,8 +1986,7 @@ async function renderTimeline(params, sw) {
     box.querySelector('[data-tl-card="temp"]').innerHTML = tlWeatherTable(acts, "temp");
     bindBadges(box.querySelector(".tl-grid"));
     const pick = (name, apply) => box.querySelectorAll(`[data-pick="${name}"], [data-switch="${name}"]`).forEach((b) => b.onclick = () => { apply(b.dataset.value); document.onclick?.(); draw(); });
-    pick("tl-chart", (v) => { TAB.tlChart = v; });
-    pick("tl-share", (v) => { TAB.tlShare = v; });
+    for (const key of Object.keys(TAB.tlKind)) pick(`tl-kind-${key}`, (v) => { TAB.tlKind[key] = v; });
     pick("tl-virtual", (v) => { TAB.tlVirtual = v; });
   };
   draw();
@@ -1985,11 +2023,18 @@ function tlSummary(acts, steps) {
 // Icons side by side, one per choice (no words; the name on hover), like the page's view switch.
 const iconSwitch = (name, kinds, cur, icon) => `<div class="switch icon-switch" role="group">${kinds.map(([k, l]) =>
   `<button class="${k === cur ? "on" : ""}" data-switch="${name}" data-value="${k}" data-tip="${esc(l)}" aria-label="${esc(l)}">${icon(k)}</button>`).join("")}</div>`;
+// The kind of each card's chart and the Virtual choice, kept while on the tab.
+function tlDefaults() {
+  TAB.tlKind ??= { hours: "bars", days: "bars", types: "pie", countries: "pie" };
+  TAB.tlVirtual ??= "in";
+}
+const tlKindSwitch = (key, kinds) => iconSwitch(`tl-kind-${key}`, kinds, TAB.tlKind[key], (k) => CHART_KIND_ICON[k]);
 // One card: icon and title on the left, other badges and the chart kind icons on the right.
-function tlCard(box, key, title, icon, pickName, kind, kinds, d, tip, extra = "") {
+function tlCard(box, key, title, icon, kinds, d, tip, extra = "") {
+  const kind = TAB.tlKind[key];
   const el = box.querySelector(`[data-tl-card="${key}"]`);
   el.innerHTML = `<div class="card-head"><h3 class="chart-title" data-tip="${esc(tip)}">${metricIcon(icon, 18)}<span>${title}</span></h3><span class="spacer"></span>
-    <div class="badges">${extra}${iconSwitch(pickName, kinds, kind, (k) => CHART_KIND_ICON[k])}</div></div><div class="tl-chart"></div>`;
+    <div class="badges">${extra}${tlKindSwitch(key, kinds)}</div></div><div class="tl-chart"></div>`;
   const plot = el.querySelector(".tl-chart"), W = Math.round(plot.clientWidth) || 480;
   plot.innerHTML = d.items.length ? (kind === "pie" ? tlPie(d, W) : tlBars(d, kind === "line", W)) : hint("Nothing to show.");
 }
@@ -2050,8 +2095,9 @@ function tlCountries(acts, names, withVirtual) {
 const niceStep = (v) => { const p = 10 ** Math.floor(Math.log10(v || 1)), f = v / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; };
 const TL_H = 240;
 // oneColor: every column in the series colour (hours, days); else each item its own (types).
-function tlBars({ items, every = 1, xTitle = "", yTitle = "Activities", oneColor = false }, line, W = 480) {
-  const H = TL_H, L = 52, R = 8, T = 8, B = 40, max = Math.max(1, ...items.map((i) => i.value));
+// most: the highest value the y axis has to reach (two charts on one scale).
+function tlBars({ items, every = 1, xTitle = "", yTitle = "Activities", oneColor = false, most = 0 }, line, W = 480) {
+  const H = TL_H, L = 52, R = 8, T = 8, B = 40, max = Math.max(1, most, ...items.map((i) => i.value));
   const step = Math.max(1, niceStep(max / 4)), top = Math.ceil((max * 1.05) / step) * step;
   const pw = W - L - R, ph = H - T - B, cw = pw / items.length, X = (k) => L + cw * (k + 0.5), Y = (v) => T + ph * (1 - v / top);
   const ticks = [...Array(Math.round(top / step) + 1)].map((_, k) => k * step);
@@ -2065,7 +2111,7 @@ function tlBars({ items, every = 1, xTitle = "", yTitle = "Activities", oneColor
     ? `<path d="${path}L${X(items.length - 1).toFixed(1)} ${Y(0)}L${X(0).toFixed(1)} ${Y(0)}Z" class="tl-area" style="--c:${c}"/><path d="${path}" class="tl-line" style="--c:${c}"/>
        ${items.map((it, k) => `<circle cx="${X(k)}" cy="${Y(it.value)}" r="2" class="tl-dot" style="--c:${c}"/>`).join("")}`
     : items.map((it, k) => `<rect x="${X(k) - Math.min(28, cw * 0.36)}" y="${Y(it.value)}" width="${Math.min(56, cw * 0.72)}" height="${Math.max(0, Y(0) - Y(it.value))}" rx="2" class="tl-bar" style="--c:${oneColor ? c : it.color}"/>`).join("");
-  const hits = items.map((it, k) => `<rect x="${X(k) - cw / 2}" y="${T}" width="${cw}" height="${ph}" class="tl-hit" data-tip-html="${esc(it.tip)}"/>`).join("");
+  const hits = items.map((it, k) => `<rect x="${X(k) - cw / 2}" y="${T}" width="${cw}" height="${ph}" class="tl-hit" data-item="${esc(it.label)}" data-tip-html="${esc(it.tip)}"/>`).join("");
   const titles = `<text x="12" y="${T + ph / 2}" transform="rotate(-90 12 ${T + ph / 2})" class="tl-atitle">${esc(yTitle)}</text>`
     + (xTitle ? `<text x="${L + pw / 2}" y="${H - 4}" class="tl-atitle">${esc(xTitle)}</text>` : "");
   return `<svg class="tl-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${grid}${marks}<rect x="${L + 0.5}" y="${T + 0.5}" width="${pw - 1}" height="${ph - 1}" class="tl-frame"/>${labels}${titles}${hits}</svg>`;
@@ -2074,14 +2120,18 @@ function tlBars({ items, every = 1, xTitle = "", yTitle = "Activities", oneColor
 // short leader line; labels on one side pushed apart so they never overlap. No total inside.
 // Slices under PIE_LABEL_MIN of the ring get no label (their tooltip still tells).
 const PIE_LABEL_MIN = 0.01;
+// higher with many labels: the small slices often sit on one side, one label line each
+function pieHeight(items) {
+  const total = items.reduce((t, i) => t + i.value, 0) || 1;
+  return Math.max(300, items.filter((i) => i.value / total >= PIE_LABEL_MIN).length * 17 + 30);
+}
 // middle: [count, word] in the ring (how many countries, types), or nothing (hours, days).
 // Options: `full` a pie instead of a ring; `radius`, `height`; `lines(item, share)` the label
 // as short lines under each other (the last one muted), for narrow cards. `aside`: the ring
 // stands to the right, the biggest slice named under it, so the labels need one side only.
 function tlPie({ items, middle = null, full = false, radius = null, height = null, lines = null, inline = false, aside = false, labelMin = PIE_LABEL_MIN }, W = 480) {
   const total = items.reduce((t, i) => t + i.value, 0) || 1;
-  // higher with many labels: the small slices often sit on one side, one label line each
-  const H = height || Math.max(300, items.filter((i) => i.value / total >= PIE_LABEL_MIN).length * 17 + 30), cy = H / 2;
+  const H = height || pieHeight(items), cy = H / 2;
   let cx = W / 2;
   const R = radius || Math.round(Math.min(96, Math.max(56, W * 0.17))), r = full ? 0 : Math.round(R * 0.62); // narrow cards: room for the labels
   // the biggest slice centred on the right: the rest fills the left from the bottom up, so
@@ -2131,7 +2181,7 @@ function tlPie({ items, middle = null, full = false, radius = null, height = nul
         <text y="${(ly + 4 - (own.length - 1) * 6).toFixed(1)}" text-anchor="${anchor}" class="tl-plab small" data-tip-html="${esc(it.tip)}">${own.map((t, i) => `<tspan x="${tx}" ${i ? 'dy="12"' : ""} ${i === own.length - 1 ? 'class="tl-pval"' : ""}>${esc(t)}</tspan>`).join("")}</text>`;
     }
     return `<path d="M${ax.toFixed(1)} ${ay.toFixed(1)}L${ex.toFixed(1)} ${ey.toFixed(1)}L${lx.toFixed(1)} ${ly.toFixed(1)}" class="tl-leader"/>
-      <text x="${(lx + (right ? 4 : -4)).toFixed(1)}" y="${(ly + 4).toFixed(1)}" text-anchor="${right ? "start" : "end"}" class="tl-plab" data-tip-html="${esc(it.tip)}">${esc(it.label)} <tspan class="tl-pval">${num((it.value / total) * 100)}% (${num(it.value)})</tspan></text>`;
+      <text x="${(lx + (right ? 4 : -4)).toFixed(1)}" y="${(ly + 4).toFixed(1)}" text-anchor="${right ? "start" : "end"}" class="tl-plab" data-item="${esc(it.label)}" data-tip-html="${esc(it.tip)}">${esc(it.label)} <tspan class="tl-pval">${num((it.value / total) * 100)}% (${num(it.value)})</tspan></text>`;
   }).join("");
   let under = "";
   if (aside && first && first.value / total >= labelMin) {
@@ -2141,7 +2191,7 @@ function tlPie({ items, middle = null, full = false, radius = null, height = nul
     under = `<path d="M${ax.toFixed(1)} ${ay.toFixed(1)}L${x.toFixed(1)} ${(y - 11).toFixed(1)}" class="tl-leader"/>
       <text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" class="tl-plab small" data-tip-html="${esc(first.tip)}"${first.key ? ` data-key="${esc(first.key)}"` : ""}>${esc(text.slice(0, -1).join(" "))} <tspan class="tl-pval">${esc(text[text.length - 1])}</tspan></text>`;
   }
-  const arcs = slices.map(({ it, d }) => `<path d="${d}"${it.key ? ` data-key="${esc(it.key)}"` : ""} class="tl-slice${lines && it.value / total < 0.02 ? " thin" : ""}" style="--c:${it.color}" data-tip-html="${esc(it.tip)}"/>`).join("");
+  const arcs = slices.map(({ it, d }) => `<path d="${d}"${it.key ? ` data-key="${esc(it.key)}"` : ""} class="tl-slice${lines && it.value / total < 0.02 ? " thin" : ""}" style="--c:${it.color}" data-item="${esc(it.label)}" data-tip-html="${esc(it.tip)}"/>`).join("");
   return `<svg class="tl-svg tl-pie" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${arcs}${labels}${under}
 ${middle ? `<text x="${cx}" y="${cy + 2}" class="tl-pie-total${typeof middle[0] === "string" ? " word" : ""}">${typeof middle[0] === "string" ? esc(middle[0]) : num(middle[0])}</text><text x="${cx}" y="${cy + 20}" class="tl-pie-sub">${esc(middle[1])}</text>` : ""}</svg>`;
 }
@@ -2149,23 +2199,30 @@ ${middle ? `<text x="${cx}" y="${cy + 2}" class="tl-pie-total${typeof middle[0] 
 // A breakdown: one table per section [heading html | null, rows [label html, activities]],
 // each with its column heads (count, distance, share of the section's activities) and its
 // heading in the first of them.
-function tlTable(title, icon, sections, tip) {
-  const tables = sections.map(([headHtml, rows]) => {
+function tlTables(sections) {
+  return sections.map(([headHtml, rows], n0) => {
     const n = rows.reduce((t, [, l]) => t + l.length, 0) || 1;
     // tables one under another: one set of column widths, so they line up
     const cols = sections.length > 1 ? `<colgroup><col><col style="width:21%"><col style="width:31%"><col style="width:15%"></colgroup>` : "";
     return `<table class="data tl-table${cols ? " tl-fixed" : ""}">${cols}<thead><tr><th class="tl-sub">${headHtml || ""}</th><th class="num">Activities</th><th class="num">Distance</th><th class="num">Share</th></tr></thead>
-      <tbody>${rows.map(([label, l]) => `<tr${l.length ? "" : ' class="tl-zero"'}><td>${label}</td><td class="num">${num(l.length)}</td>
+      <tbody>${rows.map(([label, l], k) => `<tr data-item="${n0}:${k}"${l.length ? "" : ' class="tl-zero"'}><td>${label}</td><td class="num">${num(l.length)}</td>
       <td class="num">${km(l.reduce((t, a) => t + a.distance_m, 0))}</td><td class="num">${num((l.length / n) * 100)}%</td></tr>`).join("")}</tbody></table>`;
   }).join("");
-  return `<div class="card-head"><h3 class="chart-title" data-tip="${esc(tip)}">${metricIcon(icon, 18)}<span>${title}</span></h3></div>${tables}`;
+}
+function tlTable(title, icon, sections, tip) {
+  return `<div class="card-head"><h3 class="chart-title" data-tip="${esc(tip)}">${metricIcon(icon, 18)}<span>${title}</span></h3></div>${tlTables(sections)}`;
+}
+// The distance bands of runs and rides; a sport without activities in `any` is left out.
+const DIST_TIP = "Runs and rides by their distance";
+function tlDistSections(acts, any = acts) {
+  return [["run", "Running"], ["ride", "Cycling"]].filter(([g]) => any.some((a) => a.group === g)).map(([g, headText]) => {
+    const list = acts.filter((a) => a.group === g);
+    return [`${typeIcon(g)}<span>${headText}</span>`, DIST_BANDS[g].map(([a, b, l]) => [l, list.filter((x) => x.distance_m >= a && x.distance_m < b)])];
+  });
 }
 function tlDistTable(acts) {
-  const secs = [["run", "Running"], ["ride", "Cycling"]].map(([g, headText]) => {
-    const list = acts.filter((a) => a.group === g);
-    return list.length ? [`${typeIcon(g)}<span>${headText}</span>`, DIST_BANDS[g].map(([a, b, l]) => [l, list.filter((x) => x.distance_m >= a && x.distance_m < b)])] : null;
-  }).filter(Boolean);
-  return secs.length ? tlTable("Distance breakdown", "distance_total", secs, "Runs and rides by their distance")
+  const secs = tlDistSections(acts);
+  return secs.length ? tlTable("Distance breakdown", "distance_total", secs, DIST_TIP)
     : `<div class="card-head"><h3 class="chart-title">${metricIcon("distance_total", 18)}<span>Distance breakdown</span></h3></div>${hint("No runs or rides.")}`;
 }
 // Outdoors for sure: a route was recorded, the activity is not marked indoor and not virtual.
@@ -2209,20 +2266,25 @@ function tlBadges(el, data, params, by, shared) {
   el.innerHTML = "";
   el.hidden = !data.days.length;
   if (el.hidden) return;
+  const b = badgeChart(data, params, by, data.days[0][0]);
+  TL_BADGES = chartGroup(el, { ...b, shared, series: b.series.map((s) => ({ ...s, headHtml: badgeSwitch() })) });
+  el.querySelectorAll('[data-switch="tl-badges"]').forEach((b) => b.onclick = () => { TAB.tlBadges = b.dataset.value; tlBadges(el, data, params, by, shared); realignTimeline(); });
+}
+const badgeSwitch = () => iconSwitch("tl-badges", BADGE_VIEWS, TAB.tlBadges, (k) => (k === "points" ? ICON_POINTS : ICON_BADGES));
+// Its x values and series; since: the first day with a badge (the axis starts there at the earliest).
+function badgeChart(data, params, by, since) {
   const what = TAB.tlBadges ??= "points", isPoints = what === "points", label = isPoints ? "Points" : "Badges";
-  const [lo0, hi] = statWindow(params), first = [data.days[0][0], TIME_RANGE.first].filter(Boolean).sort()[0];
+  const [lo0, hi] = statWindow(params), first = [since, TIME_RANGE.first].filter(Boolean).sort()[0];
   const starts = periodStarts(lo0 < first ? first : lo0, hi, by);
   let j = 0, sum = 0;
   const total = periodEnds(starts, hi).map((e) => { for (; j < data.days.length && data.days[j][0] <= e; j++) sum += data.days[j][isPoints ? 1 : 2]; return sum; });
   const last = total.length - 1, color = cssVar("--m-badge"), open = data.undated[what];
-  TL_BADGES = chartGroup(el, {
-    x: { date: starts.map((d) => dayMs(d) / 1000) }, kind: "date", shared,
+  return {
+    x: { date: starts.map((d) => dayMs(d) / 1000) }, kind: "date",
     series: [{ key: "badges-total", label, title: `Garmin ${what}, cumulative`, icon: "garmin_badge", yTitle: label, unit: "", dec: 0, values: total, color, height: 300,
-      headHtml: iconSwitch("tl-badges", BADGE_VIEWS, what, (k) => (k === "points" ? ICON_POINTS : ICON_BADGES)),
       tip: `${isPoints ? "Points of all Garmin badges" : "All Garmin badges"} earned by the end of each period; a repeated badge counts every time.${open ? ` Not shown: ${num(open)} whose day is not known yet.` : ""}`,
       tags: [{ label, value: total[last], i: last, color, text: num(total[last]) }] }],
-  });
-  el.querySelectorAll('[data-switch="tl-badges"]').forEach((b) => b.onclick = () => { TAB.tlBadges = b.dataset.value; tlBadges(el, data, params, by, shared); realignTimeline(); });
+  };
 }
 
 // Explorer tiles: the Size badge drives the summary strip and both charts.

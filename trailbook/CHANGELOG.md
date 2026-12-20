@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+- Home: a new start page, also under the logo, with the latest activities, the calendar of these
+  weeks, intensity, polarization, fatigue, fitness, sleep, HRV, VO2 max, resting heart rate and
+  Garmin badges.
+- Compare two people: Calendar, with the activities of both and the weeks added up.
+- Compare two people: Map, the heatmap and tiles of both, with a line colour for each.
+- Compare two people: Statistics side by side — Compare years, Timeline and Records. Pointing at
+  a value shows the same place at the other person.
+
+### Changed
+- Sleep, Wellbeing and the page of a night open much faster; the first import after the update
+  takes longer once.
+- Sleep: Bedtime and wake-up runs from 20:00 to 12:00, so a few odd nights no longer squeeze it.
+- Statistics › Timeline: the choice of columns or pie changes only its own card.
+
+### Fixed
+- Statistics › Records: unbroken column lines and one highlight colour.
+- Paces close to a full minute no longer show as 7:60 /km.
+
 ## 0.2.17
 
 ### Added

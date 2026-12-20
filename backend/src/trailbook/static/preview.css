@@ -818,6 +818,12 @@ tr.filters-row .tpick { min-width: 150px; }
 .cal-act-head { display: flex; align-items: center; gap: 5px; padding: 0 5px; height: 20px; flex: none; font-size: 12px; min-width: 0;
                 background: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
 .cal-act:hover .cal-act-head { background: color-mix(in srgb, var(--accent) 18%, var(--surface)); }
+/* two people: the header in the person's colour, light enough to read */
+.cal-act.who { border-color: color-mix(in srgb, var(--who) 35%, var(--line)); }
+.cal-act.who:hover { border-color: color-mix(in srgb, var(--who) 70%, var(--line)); }
+.cal-act.who .cal-act-head { background: color-mix(in srgb, var(--who) 28%, var(--surface)); }
+.cal-act.who:hover .cal-act-head { background: color-mix(in srgb, var(--who) 40%, var(--surface)); }
+.cal-act.who .cal-kind { color: color-mix(in srgb, var(--fg) 75%, var(--muted)); }
 .cal-act-text { flex: none; white-space: nowrap; }
 .cal-kind { margin-left: auto; font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .cal-act-chart { display: flex; align-items: center; justify-content: center; height: 41px; flex: none; background: var(--surface); }
@@ -837,7 +843,7 @@ tr.filters-row .tpick { min-width: 150px; }
 .cw-sports { display: flex; flex-direction: column; gap: 2px; margin-top: 3px; }
 .cw-sport { display: grid; grid-template-columns: 13px minmax(12px, 1fr) 34px; align-items: center; gap: 4px; } /* bars of one width */
 .cw-val { text-align: right; overflow: hidden; text-overflow: ellipsis; }
-.cw-sport svg, .cw-sport .cal-ic { width: 13px; height: 13px; flex: none; }
+.cw-sport svg, .cw-sport .cal-ic { display: block; width: 13px; height: 13px; flex: none; }
 .cw-bar { display: flex; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--line) 70%, transparent); overflow: hidden; }
 .cw-bar i { display: block; height: 100%; background: color-mix(in srgb, var(--accent) 70%, var(--surface)); }
 .cw-bar b { display: block; height: 100%; background: var(--plan); }  /* what the planned workouts add */
@@ -960,6 +966,12 @@ tr.filters-row .tpick { min-width: 150px; }
 .lv2 { background: color-mix(in srgb, var(--accent) 50%, var(--surface-2)) !important; }
 .lv3 { background: color-mix(in srgb, var(--accent) 75%, var(--surface-2)) !important; }
 .lv4 { background: var(--accent) !important; }
+/* two people: a day cut across, a half each in their colour, the more time the stronger */
+.duo { --a: 0%; --b: 0%;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--one) var(--a), var(--surface-2)) calc(50% - .5px), var(--surface) calc(50% - .5px) calc(50% + .5px),
+    color-mix(in srgb, var(--two) var(--b), var(--surface-2)) calc(50% + .5px)) !important; }
+.duo.a1 { --a: 30%; } .duo.a2 { --a: 55%; } .duo.a3 { --a: 78%; } .duo.a4 { --a: 100%; }
+.duo.b1 { --b: 30%; } .duo.b2 { --b: 55%; } .duo.b3 { --b: 78%; } .duo.b4 { --b: 100%; }
 .cal-mini-grid span.today { outline: 1.5px solid var(--fg); }
 
 /* ---- Fitness / statistics charts ---- */
@@ -2150,7 +2162,7 @@ svg.tile-chart { width: 100%; height: 100%; display: block; }
 .rec-measure .rec-efforts { grid-template-columns: 112px repeat(var(--rec-cols), max-content max-content max-content); }
 .rec-efforts .effort > * { white-space: nowrap; }
 .rec-fitted .rec-efforts { grid-template-columns: 112px repeat(var(--rec-cols), var(--rc-v) var(--rc-s) var(--rc-d)); }
-.rec-efforts .effort > .rec-laurel { grid-column: span 3; justify-self: stretch; justify-content: center; }
+.rec-efforts .effort > .rec-laurel { grid-column: span 3; justify-self: stretch; justify-content: center; border-left: 1px solid var(--line); }
 .rec-laurel .laurel { width: 18px; height: 18px; }
 .rec-compact .rec-efforts { font-size: 11.5px; }
 .rec-compact .rec-efforts .effort-speed { font-size: 9.5px; }
@@ -2170,9 +2182,10 @@ svg.tile-chart { width: 100%; height: 100%; display: block; }
 .curve-tag-dash .chart-ribbon { box-shadow: none; }
 /* one column: the curve takes the whole width, the pills go under it, like the other charts */
 @media (max-width: 900px) {
-  .rec-curve-tile .curve-box > .curve-row { position: static; flex-direction: column; }
-  .rec-curve-tile .curve-row > .curve-frame { flex: none; height: 220px; }
-  .rec-curve-tile .curve-tags { width: auto; justify-content: center; }
+  :is(.rec-curve-tile, .ps-rec) .curve-box > .curve-row { position: static; flex-direction: column; }
+  :is(.rec-curve-tile, .ps-rec) .curve-row > .curve-frame { flex: none; height: 220px; }
+  :is(.rec-curve-tile, .ps-rec) .curve-tags { width: auto; justify-content: center; }
+  .ps-rec .curve-box { height: auto; }
 }
 .chart-plot.clickable { cursor: pointer; }
 /* Calendar: hovering an activity shows its values in the middle of its bar chart, on the soft pill of the chart values */
@@ -2295,6 +2308,70 @@ svg.tile-chart { width: 100%; height: 100%; display: block; }
 .yb-xaxis span.yb-skip { visibility: hidden; }
 @media (max-width: 900px) { .year-bars { grid-template-columns: 1fr; } }
 
+/* Statistics of two people: one line down the middle, the first person left, the second right */
+.ps-page { position: relative; --ps-room: 120px; } /* room for the value and its label beside the longest bar */
+.ps-page::before { content: ""; position: absolute; z-index: 1; top: 0; bottom: -12px; left: 50%; width: 2px; margin-left: -1px;
+  background: color-mix(in srgb, var(--muted) 55%, var(--surface)); pointer-events: none; }
+.ps-names { display: grid; grid-template-columns: 1fr 1fr; padding: 2px 0 14px; font-size: 16px; font-weight: 600; }
+.ps-names span { display: inline-flex; align-items: center; }
+.ps-names > span { gap: 8px; padding: 0 14px; min-width: 0; }
+.ps-names > span:first-child { justify-content: flex-end; }
+.ps-card > .card-head > *:not(.spacer), .ps-none { position: relative; z-index: 2; background: var(--surface); }
+.ps-none { text-align: center; }
+.ps-head { display: flex; justify-content: center; margin: 12px 0 6px; }
+.ps-head:first-child { margin-top: 2px; }
+.ps-head span { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; background: var(--surface); font-size: 13px; font-weight: 600; }
+.ps-row { display: grid; grid-template-columns: 1fr 1fr; }
+.ps-side { display: flex; align-items: center; height: 29px; min-width: 0; font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ps-side:first-child { flex-direction: row-reverse; }
+.ps-row:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+/* a bar: lighter at the line, its person's colour towards the end */
+.ps-side i { --from: color-mix(in srgb, var(--c) 38%, var(--surface)); --to: color-mix(in srgb, var(--c) 82%, var(--surface));
+  display: block; flex: none; height: 22px; border-radius: 0 6px 6px 0; background: linear-gradient(90deg, var(--from), var(--to)); }
+.ps-side:first-child i { border-radius: 6px 0 0 6px; background: linear-gradient(270deg, var(--from), var(--to)); }
+.ps-side i.parts { display: flex; gap: 1px; overflow: hidden; background: none; } /* shades as in the columns per year */
+.ps-side:first-child i.parts { flex-direction: row-reverse; background: none; }
+.ps-side u { flex: 1 1 0; min-width: 0; background: color-mix(in srgb, var(--c) var(--p), var(--surface)); }
+/* the tooltip of a row: both people, the divider on the line */
+.tb-tip:has(.ps-tip) { max-width: none; white-space: nowrap; }
+.ps-tip { display: grid; grid-template-columns: 1fr 1fr; font-variant-numeric: tabular-nums; }
+.ps-tip > b { grid-column: 1 / -1; text-align: center; margin-bottom: 4px; }
+.ps-tip > div { display: flex; flex-direction: column; padding: 0 10px; }
+.ps-tip > div:nth-of-type(1) { text-align: right; border-right: 1px solid color-mix(in srgb, var(--surface) 45%, transparent); }
+.ps-tip > div > b { font-size: 14px; }
+.ps-side:first-child span svg { transform: scaleX(-1); } /* the sports face the line from both sides */
+.ps-side b { margin: 0 8px; font-weight: 600; }
+.ps-side b.none { color: var(--muted); font-weight: 400; }
+.ps-side span { color: var(--muted); display: inline-flex; }
+.ps-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; margin: 0 -6px; } /* 10 px to the line and to the edges */
+.ps-two .chart-row { gap: 2px; }
+.ps-two .card-resize { display: none; } /* one grip on the card, for both */
+.ps-two .chart-block { padding: 0; margin: 0; background: none; box-shadow: none; border: 0; }
+.ps-two .chart-block > .card-head, .ps-who { display: none; }
+/* Timeline of two: the item hovered at one person, marked at the other */
+.tl-hit.ps-on { fill: color-mix(in srgb, var(--fg) 6%, transparent); }
+.tl-pie.ps-mark .tl-slice:not(.ps-on) { opacity: .55; }
+.ps-two tr.ps-on td { background: var(--surface-2); }
+/* Records of two: the tables as wide as their half (a narrow one scrolls under the names) */
+.ps-rec { font-family: Roboto, system-ui, sans-serif; }
+.ps-rec .curve-box { position: relative; height: 260px; }
+.ps-rec .chart-title > .tb-activity-icon { color: var(--accent); } /* the sports as in the tiles of one person */
+@media (min-width: 901px) {
+  .ps-rec .rec-efforts { overflow-x: auto; scrollbar-width: thin; }
+  .ps-rec .rec-efforts .effort { margin: 0; padding-inline: 4px; }
+  .ps-rec.rec-compact .rec-efforts .effort > .effort-name { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+  .ps-rec.rec-fitted .rec-efforts { grid-template-columns: 116px repeat(var(--rec-cols), minmax(var(--rc-v), 1fr) minmax(var(--rc-s), 1fr) minmax(var(--rc-d), 1fr)); }
+}
+@media (max-width: 900px) { /* one under the other: the line only beside the bars */
+  .ps-two { grid-template-columns: minmax(0, 1fr); row-gap: 16px; }
+  [data-ps-charts] { position: relative; z-index: 2; background: var(--bg); } /* covers the line */
+  .ps-page::before { bottom: 0; }
+  .ps-page { --ps-room: 96px; }
+  .ps-side b { margin: 0 4px; }
+  .ps-side:last-child span { display: none; }
+  .ps-who { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-weight: 600; }
+}
+
 /* Statistics › Timeline: half-width cards, two per row */
 .tl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; }
 .tl-grid3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -2306,7 +2383,7 @@ svg.tile-chart { width: 100%; height: 100%; display: block; }
 .tl-sky { display: inline-flex; align-items: center; gap: 7px; }
 .tl-sky svg, .tl-sky i { width: 18px; height: 18px; flex: none; }
 /* Records: the row of a curve point being hovered (and the other way round) */
-.rec-efforts .effort.hot { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.rec-efforts .effort:hover, .rec-efforts .effort.hot, .rec-efforts .effort.ps-on { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .tl-card { min-width: 0; }
 .tl-card .card-head, .tl-tiles .card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .tl-card .chart-title, .tl-tiles .chart-title { font-family: Roboto, system-ui, sans-serif; } /* as Compare years */
@@ -3095,3 +3172,101 @@ button.gn-icon.on { color: var(--accent); }
 .gn-date input { border: 0; padding: 0; margin: 0; height: 100%; background: transparent; color: inherit; font: inherit; line-height: 1; }
 .gn-error { color: var(--danger, #c0392b); margin-top: 8px; }
 .gn-dialog .wo-foot { margin-top: 14px; margin-bottom: 16px; }
+
+/* ---- Home (home.js): tiles on a grid of 20, their places set by homeArrange ---- */
+.home { display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 12px; font-variant-numeric: tabular-nums; }
+.home-tile { margin: 0; padding: 12px 14px; display: flex; flex-direction: column; min-width: 0; }
+.home-tile > .tile-title { flex-wrap: wrap; gap: 0 10px; }
+.home-tile > .tile-title a { display: inline-flex; align-items: center; gap: 7px; color: var(--fg); font-weight: 600; }
+.home-tile > .tile-title a > svg:not(.tb-metric-icon) { width: 18px; height: 18px; color: var(--muted); }
+.home-fill { flex: 1; display: flex; flex-direction: column; justify-content: space-evenly; gap: 10px; }
+.home-ends { display: flex; justify-content: space-between; margin-top: 2px; font-size: 10px; color: var(--muted); }
+/* a row of large values, each with its word under it */
+.home-nums { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 22px; }
+.home-num b { display: block; font-size: 16px; font-weight: 600; line-height: 1.3; }
+.home-num small { font-size: 11.5px; color: var(--muted); }
+.home-num.ok b { color: #2e9e6b; }
+.home-num.short b { color: #d98324; }
+.home-num:has(.sl-list-score) { display: flex; align-items: center; gap: 8px; }
+/* activities: six tiles in one row, lower than on their page */
+.home-acts { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.home-acts .tile { padding: 8px; gap: 5px; }
+.home-acts .tile-map { height: 100px; }
+.home-acts .tile-title b { font-size: 12.5px; }
+/* one line of values: what has no room in it is left out */
+.home-acts .tile-stats { gap: 12px 5px; height: 26px; overflow: hidden; }
+.home-acts .tile-stats > span { font-size: 10.5px; line-height: 13px; white-space: nowrap; }
+.home-acts .tile-stats .hint { font-size: 9px; }
+.home-acts .tile-icon { width: 25.2px; }
+/* calendar: lower days; its charts and the week's column stay */
+[data-home-cal] .cw-sport:has(.cw-val:empty) { display: none; } /* a goal without any of it this week */
+@media (min-width: 761px) {
+  /* as high as the tiles beside it: the weeks share the room */
+  [data-home-cal], [data-home-cal] .embed-cal, [data-home-cal] .cal-card, [data-home-cal] .cal-weeks { flex: 1; display: flex; flex-direction: column; }
+  [data-home-cal] .cal-row { flex: 1 0 auto; }
+  [data-home-cal] .cal-day { --cal-act-h: 44px; min-height: calc(25px + 2 * (4px + var(--cal-act-h))); }
+  [data-home-cal] .cal-act-chart { height: 25px; }
+  [data-home-cal] .cal-act-head { height: 17px; gap: 4px; padding: 0 4px; font-size: 11.5px; }
+  [data-home-cal] .cal-act-head svg { width: 13px; height: 13px; }
+  [data-home-cal] .cal-week { gap: 1px; padding-top: 0; }
+  [data-home-cal] .cw-big b { font-size: 14px; }
+  [data-home-cal] .cw-sports { gap: 1px; margin-top: 1px; }
+  [data-home-cal] .cw-life { gap: 1px; margin-top: 1px; }
+  [data-home-cal] .cw-life .cal-m svg { display: block; }
+}
+/* the week's number (wide screens) inside the tile, not in the page's margin */
+@media (min-width: 1740px) {
+  [data-home-cal] .embed-cal { padding-left: 34px; }
+  [data-home-cal] .cal-wk { right: calc(100% + 7px); }
+}
+/* sleep */
+.home-stagebar { display: flex; height: 16px; border-radius: 8px; overflow: hidden; }
+.home-nightplot, .home-vo2plot, .home-fitplot { min-width: 0; overflow: hidden; }
+.home-lane { fill: color-mix(in srgb, var(--surface-2) 60%, transparent); }
+.home-step { fill: none; stroke: color-mix(in srgb, var(--muted) 55%, transparent); stroke-width: 1.2; }
+.home-hour { stroke: var(--chart-grid, var(--line)); stroke-dasharray: 3 3; }
+.home-axis { stroke: var(--chart-frame); }
+.home-edge { fill: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; }
+.home-legend { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.home-legend i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; }
+.home-legend b { color: var(--fg); font-weight: 600; }
+/* training */
+.home-pyramid { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.home-pyramid > div { display: grid; grid-template-columns: 58px minmax(0, 1fr) 40px; gap: 8px; align-items: center; }
+.home-pyramid > div > div { position: relative; height: 30px; }
+.home-pyramid span { color: var(--muted); }
+.home-pyramid b { text-align: right; }
+.home-pyramid i, .home-pyramid u { position: absolute; top: 0; bottom: 0; left: 50%; min-width: 2px; transform: translateX(-50%); border-radius: 4px; }
+.home-pyramid u { border: 1.5px dashed color-mix(in srgb, var(--fg) 45%, transparent); }
+.home-nx { flex: 1; display: flex; }
+.home-nx .stat-item { flex: 1; justify-content: space-evenly; padding: 0; }
+.home-nx .stat-label, .home-nx .nx-source { display: none; }
+.home-nx .stat-value { font-size: 22px; }
+.home-nx .nx-bar { margin: 8px 0 7px; }
+.home-nx .nx-pi .nx-bar i { border-radius: 5px; }
+.home-nx .stat-note { font-size: 12px; }
+.home-nx .nx-bar u.usual { opacity: .4; }
+.home-vo2 { justify-content: space-evenly; text-align: center; gap: 6px 10px; }
+.home-vo2 b { display: flex; align-items: center; justify-content: center; gap: 6px; }
+/* the chart takes the height the tiles beside give */
+.home-vo2plot { flex: 1 1 0; min-height: 138px; margin-top: 8px; position: relative; }
+.home-vo2plot svg { position: absolute; inset: 0; }
+.home-hrv { margin-top: auto; }
+.home-hrv .sl-plot { margin-left: var(--cut); }
+.home-hrv .chart-stats, .home-hrv .wb-xtitle { display: none; }
+.badge-sum small { font-size: 13px; }
+/* as many rows as the tile beside leaves room for (at least 5): the others wrap out of sight */
+.home-badges { flex: 1 1 0; min-height: 135px; margin-top: 8px; font-size: 13px; display: flex; flex-flow: column wrap; align-content: flex-start; overflow: hidden; }
+.home-badges > div { flex: 1 0 27px; max-height: 36px; width: 100%; align-items: center; display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; border-top: 1px solid var(--line); }
+.home-badges span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-badges small { flex: none; color: var(--muted); }
+@media (max-width: 1100px) {
+  .home-acts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .home { display: flex; flex-direction: column; }
+  .home-nums { gap: 6px 16px; }
+  .home-acts { display: flex; overflow-x: auto; scroll-snap-type: x proximity; }
+  .home-acts > .tile { flex: 0 0 82%; scroll-snap-align: start; }
+  [data-home-cal] .cal-row:not(:has(.today)) { display: none; } /* a day a row: this week only */
+}

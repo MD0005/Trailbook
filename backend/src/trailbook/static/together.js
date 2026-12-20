@@ -338,3 +338,342 @@ function bindPairBadges(columns) {
     columns.forEach((c) => c.setPowerAvg(Number(b.dataset.value)));
   });
 }
+
+// ---- Statistics of two -------------------------------------------------------------------
+// One vertical line down the page: the first person on its left, the second on its right. On
+// top bars growing from the line (a row per year, or per year and sport group; both on one scale), then the
+// charts of Compare years for each: the running total by week and the values by month.
+
+const PS_BY = [["total", "Total"], ["year", "Year"], ["group", "Activity type"]];
+const psMetrics = () => [...YEAR_BARS, ["time_s", "Time", "h", (v) => v / 3600, "timer_time"]];
+const PS_GROUPS = 6; // the largest sport groups of the metric; the rest together as Other
+
+// The page of both views: the header, the names over the line and the box the cards go to.
+function pairStatsPage(params, tab, sw) { // Records: the Time filter only
+  const pair = [...PAIR];
+  view.innerHTML = `${pageHead("Statistics", timeBadge(params) + (tab === "records" ? "" : typeBadge(params)), sw)}
+    <div class="ps-page">
+      <div class="ps-names">${pair.map((id, k) => (k ? `<span>${avatar(person(id), 26)}${esc(personLabel(id))}</span>` : `<span>${esc(personLabel(id))}${avatar(person(id), 26)}</span>`)).join("")}</div>
+      <div data-ps><div class="page-loader">${loaderHtml()}</div></div>
+    </div>`;
+  const head = view.querySelector(".page-head");
+  bindBadges(head);
+  bindFilterBadges(head, "#/stats", { ...params, tab }, { allTime: "all" });
+  return { pair, head, box: view.querySelector("[data-ps]") };
+}
+// A card with a half for each person; icon: a metric's name or the icon itself; `tip` explains the title.
+function pairCard(pair, icon, title, badges = "", tip = "") {
+  const card = document.createElement("div");
+  card.className = "card ps-card";
+  card.innerHTML = `<div class="card-head"><h3 class="chart-title"${tip ? ` data-tip="${esc(tip)}"` : ""}>${icon.startsWith("<") ? icon : metricIcon(icon, 18)}<span>${title}</span></h3><span class="spacer"></span>
+      ${badges ? `<div class="badges">${badges}</div>` : ""}</div>
+    <div class="ps-two">${pair.map((id) => `<div><div class="ps-who">${personTag(id)}</div><div data-half></div></div>`).join("")}</div>`;
+  return card;
+}
+
+async function renderPairStats(params, sw) {
+  const { pair, box } = pairStatsPage(params, "years", sw);
+  const of = (load) => Promise.all(pair.map(load));
+  const [totals, weeks, months] = await Promise.all([
+    of((id) => api("stats/totals?" + new URLSearchParams({ person: id, by: "year", by_group: 1, ...filterQuery(params) }))),
+    of((id) => yearCharts(params, "week", id)), of((id) => yearCharts(params, "month", id))]);
+  STAT_CHARTS.forEach((c) => c?.destroy?.());
+  STAT_CHARTS = [];
+  if (!box.isConnected) return;
+  if (!weeks.some(Boolean)) { box.innerHTML = `<div class="card ps-none">${hint("No activities match the filters.")}</div>`; return; }
+  box.innerHTML = `<div class="card ps-card" data-ps-bars></div><div data-ps-charts></div>`;
+  pairBars(box.querySelector("[data-ps-bars]"), pair, totals.map((t) => t.by_group));
+  pairCharts(box.querySelector("[data-ps-charts]"), pair, weeks, months);
+}
+
+// The choice badges in a card's head: [name, label, options, value, on choose].
+function pairPicks(el, picks) {
+  bindBadges(el);
+  for (const [name, set] of picks) el.querySelectorAll(`[data-pick="${name}"]`).forEach((b) => b.onclick = () => { document.onclick?.(); set(b.dataset.value); });
+}
+const pairPickBadge = (name, label, options, value) => badgeHtml(name, label, options.find(([k]) => k === value)[1],
+  { right: true, panel: `<div class="opt-panel">${pickList(name, options, value)}</div>` });
+
+function pairBars(el, pair, rows) {
+  const by = PS_BY.some(([k]) => k === TAB.psBy) ? TAB.psBy : PS_BY[0][0]; // both kept while on the tab
+  const [key, title, unit, conv, icon] = psMetrics().find(([k]) => k === TAB.psMetric) || YEAR_BARS[0];
+  // Total: a year a row, its bar split as the columns of Compare years (running at the line)
+  const partOf = (g) => (BAR_PARTS.some(([p]) => p === g) ? g : "other");
+  const total = {};
+  for (const r of rows.flat()) total[r.category] = (total[r.category] || 0) + conv(r[key] || 0);
+  const ranked = Object.keys(total).filter((g) => g !== "other" && total[g] >= 0.5).sort((a, b) => total[b] - total[a]);
+  const main = ranked.slice(0, PS_GROUPS);
+  const groups = Object.keys(total).some((g) => !main.includes(g) && total[g] >= 0.5) ? [...main, "other"] : main;
+  const val = (k, y, g) => conv(rows[k].reduce((s, r) => s + (r.period === y && (main.includes(r.category) ? r.category : "other") === g ? r[key] || 0 : 0), 0));
+  const years = [...new Set(rows.flat().map((r) => r.period))].sort().reverse();
+  const sumOf = (k, y, part = null) => conv(rows[k].reduce((s, r) => s + (r.period === y && (!part || partOf(r.category) === part) ? r[key] || 0 : 0), 0));
+  const max = by === "total" ? Math.max(1e-9, ...years.flatMap((y) => [sumOf(0, y), sumOf(1, y)])) : Math.max(1e-9, ...groups.flatMap((g) => years.flatMap((y) => [val(0, y, g), val(1, y, g)])));
+  const fmt = (v) => (v ? `${num(v, (unit === "km" || unit === "h") && v < 10 ? 1 : 0)}${unit ? ` ${unit}` : ""}` : "–");
+  const name = (g) => (g === "other" ? "Other" : groupLabel(g));
+  const line = (y, g = null) => {
+    const v = g ? [val(0, y, g), val(1, y, g)] : [sumOf(0, y), sumOf(1, y)];
+    if (Math.max(...v) < 0.05) return "";
+    const label = by === "year" ? groupIcon(g, 15) : y;
+    const parts = g ? [] : BAR_PARTS.map(([p, t, shade]) => ({ t, shade, v: [sumOf(0, y, p), sumOf(1, y, p)] })).filter((p) => Math.max(...p.v) >= 0.05);
+    // one tooltip for both, its divider on the line
+    const tip = `<div class="ps-tip"><b>${g ? `${esc(name(g))} ${y}` : y}</b>${v.map((x, k) => `<div><span>${esc(personLabel(pair[k]))}</span><b>${fmt(x)}</b>${
+      parts.map((p) => `<span>${p.t} <b>${fmt(p.v[k])}</b>${p.v[k] ? ` · ${num((p.v[k] / x) * 100)}%` : ""}</span>`).join("")}</div>`).join("")}</div>`;
+    return `<div class="ps-row" data-tip-at="center" data-tip-html="${esc(tip)}">${v.map((x, k) => `<div class="ps-side">
+        <i class="${g ? "" : "parts"}" style="min-width:${x ? 3 : 0}px;width:calc((100% - var(--ps-room)) * ${(x / max).toFixed(4)});--c:${pairColor(pair[k])}">${
+          parts.filter((p) => p.v[k]).map((p) => `<u style="flex-grow:${(p.v[k] / x).toFixed(4)};--p:${p.shade}%"></u>`).join("")}</i><b class="${x ? "" : "none"}">${fmt(x)}</b><span>${label}</span></div>`).join("")}</div>`;
+  };
+  const clusters = by === "total" ? [["", years.map((y) => line(y))]] : by === "group" ? groups.map((g) => [`${groupIcon(g, 18)}${esc(name(g))}`, years.map((y) => line(y, g))])
+    : years.map((y) => [y, groups.map((g) => line(y, g))]);
+  el.innerHTML = `<div class="card-head"><h3 class="chart-title">${metricIcon(icon, 18)}<span>${title} per year</span></h3><span class="spacer"></span>
+      <div class="badges">${pairPickBadge("ps-by", "Group by", PS_BY, by)}${pairPickBadge("ps-metric", "Data", psMetrics().map(([k, t]) => [k, t]), key)}</div></div>
+    <div class="ps-bars">${clusters.map(([t, lines]) => (lines.some(Boolean) ? `${t ? `<div class="ps-head"><span>${t}</span></div>` : ""}${lines.join("")}` : "")).join("") || `<div class="ps-none">${hint("None of it in this time.")}</div>`}</div>`;
+  const redraw = () => pairBars(el, pair, rows);
+  pairPicks(el, [["ps-by", (v) => { TAB.psBy = v; redraw(); }], ["ps-metric", (v) => { TAB.psMetric = v; redraw(); }]]);
+}
+
+// The month most of week k of year y lies in (null: the year has no such week).
+function weekMonth(y, k) {
+  const [a, b] = weekSpan(+y, k).map(dayMs);
+  return a > b ? null : new Date((a + b) / 2).getUTCMonth() + 1;
+}
+
+// The charts of Compare years, one of each person in a card, on one scale; a click on a year's
+// pill hides the year on all of them. Hovering a point shows the same week or month of that
+// year on the other three: a week its month, a month its last week.
+function pairCharts(el, pair, weeks, months) {
+  STAT_CHARTS.forEach((c) => c?.destroy?.());
+  STAT_CHARTS = [];
+  const metrics = STAT_METRICS.filter(([k]) => months.some((b) => b?.series.some((s) => s.key === k)));
+  const metric = metrics.find(([k]) => k === TAB.statMetric) || metrics[0];
+  const shared = {}; // one y axis width and one pill column: the two halves mirror each other
+  const onToggle = (label, off) => STAT_CHARTS.forEach((c) => c.toggleLine(label, off));
+  const linked = []; // { chart, kind, lines }
+  const onFocus = (from) => (f) => {
+    const { kind } = linked.find((x) => x.key === from);
+    let other = null; // the same time on the charts with the other x axis
+    if (f && kind === "week") other = weekMonth(f.label, f.i + 1) - 1;
+    else if (f) {
+      const inMonth = [...Array(53)].map((_, k) => k).filter((k) => weekMonth(f.label, k + 1) === f.i + 1);
+      const filled = linked.flatMap((x) => (x.kind === "week" ? x.lines.filter((l) => l.label === f.label) : []));
+      other = inMonth.findLast((k) => filled.some((l) => l.values[k] != null)) ?? inMonth[inMonth.length - 1];
+    }
+    for (const x of linked) if (x.key !== from) x.chart.follow(f && { label: f.label, i: x.kind === kind ? f.i : other });
+  };
+  el.innerHTML = "";
+  [[weeks, `${metric[0]}-cum`], [months, metric[0]]].forEach(([builds, key], n) => {
+    const found = builds.map((b) => b?.series.find((s) => s.key === key));
+    const first = found.find(Boolean);
+    if (!first) return;
+    const top = Math.max(0, ...found.flatMap((s) => s?.lines.flatMap((l) => l.values) || []).filter((v) => v != null));
+    const card = el.appendChild(pairCard(pair, first.icon, first.title, n ? "" : pairPickBadge("stat-metric", "Data", metrics.map(([k, t]) => [k, t]), metric[0])));
+    const groups = [];
+    card.querySelectorAll("[data-half]").forEach((half, k) => {
+      if (found[k]) {
+        const own = `${n}-${k}`;
+        const chart = chartGroup(half, { ...builds[k], series: [{ ...found[k], yMax: top * 1.06 || 1, padRight: 8 }], onToggle, onFocus: onFocus(own), shared });
+        groups.push(chart);
+        linked.push({ key: own, chart, kind: builds[k].kind, lines: found[k].lines });
+      } else half.innerHTML = hint("No data in this time.");
+    });
+    STAT_CHARTS.push(...groups);
+    cardResize(card, () => groups[0].height, (h) => groups.forEach((g) => g.setHeight(h)), 120, 640); // one grip for both
+  });
+  pairPicks(el, [["stat-metric", (v) => { TAB.statMetric = v; pairCharts(el, pair, weeks, months); }]]);
+  STAT_CHARTS.forEach((c) => c.realign());
+}
+
+// Timeline of two: the charts of Timeline (training.js), one of each person in a card on one
+// scale, the same type or country in the same colour on both sides. Hovering an hour, a day, a
+// type, a country or a distance shows the same one at the other person; on the points chart the
+// same date. Left out: the summary strip, weather, temperature and Explorer tiles.
+async function renderPairTimeline(params, sw) {
+  const { pair, box } = pairStatsPage(params, "timeline", sw);
+  const of = (load) => Promise.all(pair.map(load));
+  const [data, badges] = await Promise.all([
+    of((id) => api("stats/activities?" + new URLSearchParams({ person: id, ...filterQuery(params) }))),
+    of((id) => api("stats/badges?" + new URLSearchParams({ person: id })))]);
+  STAT_CHARTS.forEach((c) => c?.destroy?.());
+  STAT_CHARTS = [];
+  if (!box.isConnected) return;
+  const acts = data.map((d) => d.items.map((r) => Object.fromEntries(d.fields.map((f, i) => [f, r[i]]))));
+  if (!acts.some((l) => l.length)) { box.innerHTML = `<div class="card ps-none">${hint("No activities match the filters.")}</div>`; return; }
+  tlDefaults();
+  box.innerHTML = `<div data-ps-charts><div data-pt-cards></div><div data-pt-points></div></div>`;
+  const cards = box.querySelector("[data-pt-cards]"), points = box.querySelector("[data-pt-points]");
+  const onFoot = acts.flat().every((a) => ON_FOOT.has(a.group));
+  const draw = () => {
+    cards.innerHTML = "";
+    const add = (key, title, icon, tip, kinds, two, extra = "") => {
+      const kind = TAB.tlKind[key];
+      const card = cards.appendChild(pairCard(pair, icon, title, extra + tlKindSwitch(key, kinds), tip));
+      const most = Math.max(...two.flatMap((d) => d.items.map((i) => i.value))), height = Math.max(...two.map((d) => pieHeight(d.items)));
+      card.querySelectorAll("[data-half]").forEach((half, k) => {
+        const W = Math.round(half.clientWidth) || 480;
+        half.innerHTML = !acts[k].length ? hint("No data in this time.") : kind === "pie" ? tlPie({ ...two[k], height }, W) : tlBars({ ...two[k], most }, false, W);
+      });
+      pairHover(card);
+      card.querySelectorAll(`[data-switch="tl-kind-${key}"]`).forEach((b) => b.onclick = () => { TAB.tlKind[key] = b.dataset.value; draw(); }); // this card only
+    };
+    const shares = (key, two, xTitle) => pairShares(two, TAB.tlKind[key] === "pie").map((d) => ({ ...d, xTitle }));
+    add("hours", "Time of day", "timer_time", "Activities going on in each hour (an activity counts in every hour it spans)", DIST_CHOICES,
+      acts.map((l) => ({ ...tlHours(l, onFoot), xTitle: "Hour" })));
+    add("days", "Day of the week", "date", "Activities by the day they started", DIST_CHOICES, acts.map((l) => ({ ...tlDays(l, onFoot), xTitle: "Day" })));
+    add("types", "Activity types", "type", "Activities per type", SHARE_CHOICES, shares("types", acts.map(tlTypes), "Type"));
+    add("countries", "Countries", "route", "Activities per country of the route. Indoor: without a route (treadmill, trainer) and, with virtual excluded, the virtual ones.",
+      SHARE_CHOICES, shares("countries", acts.map((l, k) => tlCountries(l, data[k].countries, TAB.tlVirtual === "in")), "Country"),
+      pairPickBadge("tl-virtual", "Virtual", [["in", "Included"], ["out", "Excluded"]], TAB.tlVirtual));
+    const dist = acts.map((l) => tlDistSections(l, acts.flat()));
+    if (dist[0].length) {
+      const card = cards.appendChild(pairCard(pair, "distance_total", "Distance breakdown", "", DIST_TIP));
+      card.querySelectorAll("[data-half]").forEach((half, k) => { half.innerHTML = tlTables(dist[k]); });
+      pairHover(card);
+    }
+    pairPicks(cards, [["tl-virtual", (v) => { TAB.tlVirtual = v; draw(); }]]);
+  };
+  draw();
+  pairPoints(points, pair, badges, params);
+}
+
+// Types or countries of both: one colour for each on both sides (ranked by the two together);
+// as columns also the same order, with the ones a person does not have at 0.
+function pairShares(two, pie) {
+  const total = new Map();
+  for (const i of two.flatMap((d) => d.items)) total.set(i.label, (total.get(i.label) || 0) + i.value);
+  const order = [...total.keys()].sort((a, b) => total.get(b) - total.get(a));
+  const paint = (i) => ({ ...i, color: shareColor(order.indexOf(i.label)) });
+  return two.map((d) => ({ ...d, items: pie ? d.items.map(paint)
+    : order.map((label) => paint(d.items.find((i) => i.label === label) || { label, value: 0, tip: tlTip(label, 0, []) })) }));
+}
+
+// Hovering a column, slice or row marks the same one in the other half, with its own tooltip.
+function pairHover(card) {
+  const halves = [...card.querySelectorAll("[data-half]")];
+  const tip = card.appendChild(Object.assign(document.createElement("div"), { className: "tb-tip", hidden: true }));
+  const clear = () => {
+    tip.hidden = true;
+    card.querySelectorAll(".ps-on, .ps-mark").forEach((e) => e.classList.remove("ps-on", "ps-mark"));
+  };
+  card.onmouseleave = clear;
+  card.onmouseover = (e) => {
+    clear();
+    const item = e.target.closest("[data-item]"), half = item?.closest("[data-half]");
+    const twin = half && [...halves.find((h) => h !== half).querySelectorAll("[data-item]")].find((t) => t.dataset.item === item.dataset.item);
+    if (!twin) return;
+    twin.classList.add("ps-on");
+    twin.closest("svg")?.classList.add("ps-mark");
+    if (!twin.dataset.tipHtml) return;
+    tip.innerHTML = twin.dataset.tipHtml; // placed as the tooltip of the hovered one (charts.js)
+    tip.hidden = false;
+    const r = twin.getBoundingClientRect();
+    tip.style.left = `${Math.min(innerWidth - 290, Math.max(8, r.left))}px`;
+    tip.style.top = `${r.bottom + 6}px`;
+  };
+}
+
+// Garmin points (or badges) so far of both, week by week, on the same dates and one scale.
+function pairPoints(el, pair, data, params) {
+  STAT_CHARTS.forEach((c) => c?.destroy?.());
+  STAT_CHARTS = [];
+  el.innerHTML = "";
+  const since = data.filter((d) => d.days.length).map((d) => d.days[0][0]).sort()[0];
+  if (!since) return;
+  const builds = data.map((d) => (d.days.length ? badgeChart(d, params, "week", since) : null));
+  const own = builds.map((b) => b?.series[0]), one = own.find(Boolean), values = own.flatMap((s) => s?.values || []);
+  const card = el.appendChild(pairCard(pair, one.icon, one.title, badgeSwitch(), one.tip));
+  const shared = {}, groups = [];
+  const lo = Math.min(...values), hi = Math.max(...values);
+  const range = { yMin: lo, yMax: hi + ((hi - lo) * 0.06 || 1) };
+  let leading = false; // the other chart follows: what it reports is not sent back
+  card.querySelectorAll("[data-half]").forEach((half, k) => {
+    if (!own[k]) { half.innerHTML = hint("No data in this time."); return; }
+    groups[k] = chartGroup(half, { ...builds[k], series: [{ ...own[k], ...range }], shared, onHover: (i) => {
+      if (leading) return;
+      leading = true;
+      groups[1 - k]?.follow(i == null ? null : { i });
+      leading = false;
+    } });
+  });
+  STAT_CHARTS = groups.filter(Boolean);
+  cardResize(card, () => STAT_CHARTS[0].height, (h) => STAT_CHARTS.forEach((c) => c.setHeight(h)), 120, 640); // one grip for both
+  card.querySelectorAll('[data-switch="tl-badges"]').forEach((b) => b.onclick = () => { TAB.tlBadges = b.dataset.value; pairPoints(el, pair, data, params); });
+  STAT_CHARTS.forEach((c) => c.realign());
+}
+
+// Records of two: the tables and curves of Records (training.js) under each other, each table
+// followed by its curve, with the same rows on both sides ("–" where a person has no result) and
+// the curves on one scale. Hovering a row or a point of a curve shows the same one everywhere:
+// the rows of both tables and the points of both curves.
+async function renderPairRecords(params, sw) {
+  const { pair, box } = pairStatsPage(params, "records", sw);
+  const tq = Object.fromEntries(Object.entries(filterQuery(params)).filter(([k]) => ["from", "to", "last", "years"].includes(k)));
+  const data = await Promise.all(pair.map((id) => api("stats/records?" + new URLSearchParams({ person: id, ...tq }))));
+  RECORD_CHARTS.forEach((c) => c?.destroy());
+  RECORD_CHARTS = [];
+  if (!box.isConnected) return;
+  for (const group of ["run", "ride", "walk", "segments"]) pairRecordRows(data, group);
+  const label = timeLabel(params), sets = data.map((d) => recordTiles(d, label)), period = recordPeriod(sets[0].filtered, label);
+  const curves = sets.map((s, k) => recordCurves(s, data[k].critical, label));
+  box.innerHTML = `<div data-ps-charts class="ps-rec"></div>`;
+  const page = box.firstElementChild, charts = {}; // charts: key -> [first person's curve, second's]
+  // the row and the points of a key on both sides; null clears
+  let busy = false; // a curve told to show a point reports it as hovered
+  const light = (key, at, from = null) => {
+    if (busy) return;
+    busy = true;
+    page.querySelectorAll(`.effort[data-curve="${key}"]`).forEach((r) => r.classList.toggle("hot", at != null && Number(r.dataset.key) === at));
+    charts[key]?.forEach((c, k) => { if (k !== from) c?.show(at); });
+    busy = false;
+  };
+  const add = (icon, title, tip) => {
+    const card = page.appendChild(pairCard(pair, icon, title, "", tip));
+    card.classList.add("rec-tile");
+    return [card, [...card.querySelectorAll("[data-half]")]];
+  };
+  const curve = (key, title, icon) => {
+    const opts = curves.map((c) => c[key]), points = opts.flatMap((o) => o.points);
+    const values = points.flatMap((p) => [p.value, p.compare]).filter((v) => v != null);
+    if (opts[0].points.length < 2 || !values.length) return;
+    const all = [...values, ...opts.map((o) => o.level?.value).filter((v) => v != null)];
+    const [, halves] = add(icon, title, "");
+    charts[key] = halves.map((half, k) => {
+      half.innerHTML = `<div class="curve-box"></div>${criticalRow(key, data[k].critical, period)}`;
+      const el = half.firstElementChild;
+      const c = curveChart(el, { ...opts[k], span: [Math.min(...all), Math.max(...all)], onHover: (p) => light(key, p ? p.key : null, k) });
+      if (!c) half.innerHTML = hint("No data in this time.");
+      return c;
+    });
+    RECORD_CHARTS.push(...charts[key].filter(Boolean));
+  };
+  const table = (key) => {
+    const [icon, title, tip, rows] = sets[0].tables[key];
+    if (!rows.length) return;
+    const [card, halves] = add(icon, title, key === "segments" ? "Every segment one of them has an effort on: the fastest times" : tip);
+    halves.forEach((half, k) => { half.innerHTML = sets[k].table(sets[k].tables[key][3]); });
+    const lists = halves.map((half) => half.querySelector(".rec-efforts")); // too wide for a half: both scroll together
+    lists.forEach((l, k) => { l.onscroll = () => { lists[1 - k].scrollLeft = l.scrollLeft; }; });
+    pairHover(card);
+  };
+  table("run"); curve("run", "Running speed curve", "speed");
+  table("power"); curve("power", "Power curve", "power");
+  table("ride"); curve("ride", "Cycling speed curve", "speed");
+  ["virtual", "walk", "segments"].forEach(table);
+  if (!page.children.length) { box.innerHTML = `<div class="card ps-none">${hint("No runs or rides with records yet.")}</div>`; return; }
+  fitRecordTables(page, false, page.querySelector("[data-half]").clientWidth);
+  page.querySelectorAll(".effort[data-curve]").forEach((r) => {
+    r.addEventListener("mouseenter", () => light(r.dataset.curve, Number(r.dataset.key)));
+    r.addEventListener("mouseleave", () => light(r.dataset.curve, null));
+  });
+}
+
+// The records of a group in both answers: what only one person has is added empty to the other,
+// in one order (recordTiles sorts the sports; the segments go by name).
+function pairRecordRows(data, group) {
+  const all = new Map();
+  for (const e of data.flatMap((d) => d[group] || [])) if (!all.has(recordId(e))) all.set(recordId(e), { ...e, ever: [], range: null });
+  const ids = [...all.keys()];
+  if (group === "segments") ids.sort((a, b) => (all.get(a).segment.name || "").localeCompare(all.get(b).segment.name || ""));
+  for (const d of data) {
+    const own = new Map((d[group] || []).map((e) => [recordId(e), e]));
+    d[group] = ids.map((id) => own.get(id) || all.get(id));
+  }
+}

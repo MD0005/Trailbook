@@ -15,7 +15,7 @@ import sqlite3
 import statistics
 from datetime import UTC, date, datetime, timedelta
 
-from . import analysis, fitrecords, garminsleep, garminweb, nights, usual
+from . import analysis, daycache, fitrecords, garminsleep, garminweb, nights, usual
 
 STRESS_FIELDS = (  # key, the daily summary's milliseconds, the day's own summary's seconds
     ("rest", "restDurationInMillis", "restStressDuration"),
@@ -106,7 +106,15 @@ def days(conn: sqlite3.Connection, person_id: str, start: str, end: str) -> list
     """One row per day with any value, oldest first: hrv (night), hrv_week, hrv_status, hrv_low,
     hrv_from, hrv_to (the baseline), resting_hr, bb_low, bb_high, bb_charged, bb_drained,
     stress (average level), stress_max and rest_s, low_s, medium_s, high_s (seconds), and, from
-    the optional sign-in, ready (training readiness), ready_level, recovery_h, ready_parts."""
+    the optional sign-in, ready (training readiness), ready_level, recovery_h, ready_parts.
+    Kept ready by day (daycache)."""
+    found = daycache.values(
+        conn, person_id, "day", start, end, lambda a, b: _days(conn, person_id, a, b)
+    )
+    return list(found.values())
+
+
+def _days(conn: sqlite3.Connection, person_id: str, start: str, end: str) -> dict[str, dict]:
     summaries = {
         day: json.loads(text)
         for day, text in conn.execute(
@@ -122,7 +130,7 @@ def days(conn: sqlite3.Connection, person_id: str, start: str, end: str) -> list
         day: _readiness(answer)
         for day, answer in garminweb.records(conn, person_id, "readiness", start, end)
     }
-    out = []
+    out = {}
     for day in sorted(set(summaries) | set().union(*kept.values()) | set(readiness)):
         s, own = summaries.get(day, {}), kept["day"].get(day, {})
         hrv = (kept["hrv"].get(day) or {}).get("hrvSummary") or {}
@@ -146,7 +154,7 @@ def days(conn: sqlite3.Connection, person_id: str, start: str, end: str) -> list
             **readiness.get(day, {}),
         }
         if any(v is not None for k, v in row.items() if k != "day"):
-            out.append(row)
+            out[day] = row
     return out
 
 
@@ -191,7 +199,13 @@ def hours(conn: sqlite3.Connection, person_id: str, start: str, end: str) -> dic
     """{day: {"hr": [24 averages], "bb": [24 averages], "st": [24 averages]}} of the local days
     start … end; an hour without a reading is null, a day without curves is left out. Each
     curve is Garmin Connect's (stress: of the optional sign-in); only a day it has none of
-    takes the watch's (fitrecords), never hours of both."""
+    takes the watch's (fitrecords), never hours of both. Kept ready by day (daycache)."""
+    return daycache.values(
+        conn, person_id, "hours", start, end, lambda a, b: _hours(conn, person_id, a, b)
+    )
+
+
+def _hours(conn: sqlite3.Connection, person_id: str, start: str, end: str) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for key, kind, field, series in CURVES:
         found = {}
@@ -299,12 +313,17 @@ def hrv_facts(
         return {"at": f"{clock // 3600}:{clock % 3600 // 60:02d}", "hour": round(clock / 3600, 2),
                 "before_s": round(bed - last) if bed is not None else None}  # fmt: skip
 
+    calendar = [
+        (d0 + timedelta(days=n)).isoformat()
+        for n in range(-USUAL_DAYS, (date.fromisoformat(end) - d0).days + 1)
+    ]
+    place = {day: i for i, day in enumerate(calendar)}
     out = []
     for day in sorted(rows):
         r = rows[day]
         if day < start or r["hrv"] is None or r["hrv_from"] is None:
             continue
-        past = [back(day, k) for k in range(1, USUAL_DAYS + 1)]
+        past = calendar[place[day] - USUAL_DAYS : place[day]]
         n = slept.get(day)
         rhr_usual = _median([rows[d]["resting_hr"] for d in past if d in rows])
         sleeps = [slept[d]["sleep"] for d in past if d in slept]
