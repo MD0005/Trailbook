@@ -152,12 +152,18 @@ performance condition, stamina and potential stamina. Streams without data are n
   both explain this on hover and highlight their stretch.
 - **Options** badge (page header), a panel with:
   - **X-axis**: Distance | Elapsed time (pauses and stops included) | Timer time (pauses on
-    the watch left out: a gap over 30 s counts 1 s) | Percent (Distance when the activity
-    has one; fixed default every visit);
+    the watch left out: a gap over 30 s counts 1 s) | Percent (fixed default every visit:
+    Distance when the activity has one and a route; without a route — indoors, team sports —
+    Elapsed time);
   - **Power & cadence avg**: None | 5 s | 10 s | 15 s | 30 s | 1 min | 5 min | 20 min —
     trailing average of the power and cadence lines (one choice for both; stats stay on
     the raw data); default 10 s, the choice is saved per person (`ui_settings` key
     `activity-power-avg`).
+- **Heart rate curve** tile: when the device recorded seldom, a small note on the title's right
+  says the longer durations are missing (*Sparse recording*, tooltip why). Only when a longer
+  duration fits in the timer time and the gaps between records over 10 s, pauses left out, add
+  up to at least 20 % of the timer time and to that duration (`analysis.hr_sparse`): a lost
+  heart rate signal or recording every few seconds never shows it.
 - Hovering a best effort (list or a point of a duration curve in the tiles above) highlights
   its stretch on every chart (light band, bold line) and on the route map (amber line).
 - Values that clearly belong to a chart (Avg/Max HR, pace, Avg/Weighted/Max power, cadence,

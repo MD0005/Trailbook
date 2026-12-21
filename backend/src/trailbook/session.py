@@ -1090,7 +1090,7 @@ def facts(conn: sqlite3.Connection, activity_id: int) -> dict:
         return out
     th = analysis.activity_thresholds(conn, a)
     prof = workout.PROFILES[fam]
-    lt = (th.lthr or (th.hr_max or 190) * analysis.LTHR_SHARE_OF_MAX) * prof.lthr_share
+    lt = workout.sport_lthr(th, prof)
     h = workout.history(workout._history_rows(conn, a["person_id"], fam))
     out["lt"] = lt
     out["ftp"] = th.ftp

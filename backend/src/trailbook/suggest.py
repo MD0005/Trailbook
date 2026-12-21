@@ -36,7 +36,7 @@ LEVELS = ("easy", "moderate", "hard")
 WINDOW_DAYS = 7  # days back (today included)
 PLAN_DAYS = 3  # planned workouts this many days ahead (and today's): what is about to happen
 SPORT_DAYS = 28  # the usual mix of sports
-PI_DAYS = 28  # the polarization index: done sessions of this many days (today included)
+PI_DAYS = 30  # the polarization index: done sessions of this many days (today included)
 POLARIZED_PI = 2.0  # over this the split is polarized (Treff et al. 2019)
 HARD_MIN_S = 10 * 60  # a day with this much hard time was a hard day
 REST_FORM = -30  # form below this: rest
@@ -112,7 +112,11 @@ def suggest(
     acts = conn.execute(
         f"""SELECT *, {day} AS day FROM activities
             WHERE person_id = ? AND {day} BETWEEN ? AND ? ORDER BY start_time_utc""",
-        (person_id, (today - timedelta(days=SPORT_DAYS - 1)).isoformat(), today.isoformat()),
+        (
+            person_id,
+            (today - timedelta(days=max(SPORT_DAYS, PI_DAYS) - 1)).isoformat(),
+            today.isoformat(),
+        ),
     ).fetchall()
     week = [a for a in acts if a["day"] >= first.isoformat()]
     pi_first = (today - timedelta(days=PI_DAYS - 1)).isoformat()
@@ -195,6 +199,8 @@ def suggest(
     # sport: the one whose share of the time fell most against the last 4 weeks
     t28: dict[str, float] = {}
     t7: dict[str, float] = {}
+    sport_first = (today - timedelta(days=SPORT_DAYS - 1)).isoformat()
+    acts = [a for a in acts if a["day"] >= sport_first]
     for a in acts:
         t28[a["category"]] = t28.get(a["category"], 0) + (a["time_s"] or 0)
         if a["day"] >= first.isoformat():

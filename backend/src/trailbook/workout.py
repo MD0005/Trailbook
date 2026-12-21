@@ -34,10 +34,10 @@ from datetime import date
 
 from . import analysis, sports, streams
 
-WORKOUT_VERSION = 10  # v2 FTP per sport, v3 all endurance sports, v4 tempo without block, v5 games,
+WORKOUT_VERSION = 11  # v2 FTP per sport, v3 all endurance sports, v4 tempo without block, v5 games,
 # v6 race needs heart rate at threshold in every sport (rides: and IF), v7-8 tempo block stored
 # for the charts and dropped again, v9 durability (heart rate drift, efficiency), v10 heart rate
-# recovery after interval bouts
+# recovery after interval bouts, v11 the sport's own threshold HR (sport_lthr)
 
 # Durability (Maunder et al. 2021; Manual › Fitness › Durability): how much less speed (runs,
 # grade-adjusted) or weighted power (rides with a power meter) each heartbeat gives in the second
@@ -81,8 +81,9 @@ GAME_KINDS = ("match", "training", "recreation")
 @dataclass(frozen=True)
 class Profile:
     """How one family of sports is classified. `lthr_share`: threshold HR of the sport as a
-    share of the running one (the watch keeps the running value). `hills`: (m/km, m) for a
-    hilly activity, None where terrain does not apply. `long_min`: the shortest Long."""
+    share of the running one, for a threshold HR that is not the sport's own (sport_lthr).
+    `hills`: (m/km, m) for a hilly activity, None where terrain does not apply. `long_min`: the
+    shortest Long."""
 
     key: str
     en: str
@@ -191,6 +192,13 @@ PROFILES: dict[str, Profile] = {
 _BY_TYPE = {t: p for p in PROFILES.values() for t in p.types}
 
 ProgressFn = Callable[[int, int], None]
+
+
+def sport_lthr(th: analysis.Thresholds, prof: Profile | None) -> float:
+    """Threshold HR of the sport: the sport's own one from the watch as it is, any other (the
+    running or default one, set in Settings or estimated from the max HR) × the sport's share."""
+    lt = th.lthr or (th.hr_max or 190) * analysis.LTHR_SHARE_OF_MAX
+    return lt if th.lthr_own_sport or prof is None else lt * prof.lthr_share
 
 
 def profile(activity_type: str | None) -> Profile | None:
@@ -661,7 +669,7 @@ def classify(a: sqlite3.Row | dict, f: Features, th: analysis.Thresholds, h: His
     mv = a["time_s"] or 0
     dist = a["distance_m"] or 0
     asc = a["ascent_m"] or 0
-    lt = (th.lthr or (th.hr_max or 190) * analysis.LTHR_SHARE_OF_MAX) * prof.lthr_share
+    lt = sport_lthr(th, prof)
     ftp = th.ftp
     hr = f.hr
     every = [True] * len(hr)  # shares of the timer time: every recorded sample counts
@@ -1175,7 +1183,7 @@ def interval_splits(conn: sqlite3.Connection, activity_id: int) -> dict:
         return empty
     f = _features_of(conn, a)
     th = analysis.activity_thresholds(conn, a)
-    lt = (th.lthr or (th.hr_max or 190) * analysis.LTHR_SHARE_OF_MAX) * PROFILES[fam].lthr_share
+    lt = sport_lthr(th, PROFILES[fam])
     ch = _channel(f, a, lt, any(v for v in f.hr))
     if fam == "run" and any(f.spd):
         ch = (f.spd, "speed", 1.0)

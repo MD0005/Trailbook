@@ -3,8 +3,8 @@
 // give a taste of the other tabs, no page header; a tile's title opens its tab. A tile without
 // data is left out; the order is fixed. Loaded last: it draws with the helpers of the other pages.
 
-const HOME_DAYS = 30; // HRV, and the range of the resting heart rate
-const HOME_FITNESS_DAYS = 14, HOME_VO2_DAYS = 182;
+const HOME_DAYS = 30; // HRV (without it the nights' sleep), and the range of the resting heart rate
+const HOME_FITNESS_DAYS = 30, HOME_VO2_DAYS = 182;
 const HOME_ACTIVITIES = 6;
 const HOME_WEEKS = 3; // the calendar: this week and the two before, and the next one
 // The tiles in their order: columns of 20 on a wide screen and on a middle one, the rows
@@ -32,23 +32,28 @@ async function renderHome() {
     get("fitness", { from: vo2From }), get("stats/badges"),
     (async () => { BASEMAPS ??= await api("basemaps"); })().catch(() => {}),
   ]);
-  const night = rec?.nights.length ? await get(`wellbeing/sleep/${rec.nights[rec.nights.length - 1].day}`) : null;
+  // without HRV the place of its tile goes to the sleep of the nights
+  const noHrv = !homeHas(rec, "hrv").length;
+  const [night, sleeps] = await Promise.all([
+    rec?.nights.length ? get(`wellbeing/sleep/${rec.nights[rec.nights.length - 1].day}`) : null,
+    noHrv ? get("wellbeing/sleep", { from: addDays(today, 1 - HOME_DAYS) }) : null,
+  ]);
   if (turn !== routeTurn) return; // another page was opened meanwhile
   const parts = {
     activities: () => homeActivities(acts?.items || []),
     calendar: () => homeTile("calendar", ICON_CAL_MONTH, "Calendar", "#/calendar", "", `<div data-home-cal></div>`),
     sleep: () => homeSleep(night?.night, rec),
     intensity: () => homeIntensity(next), polarization: () => homePolarization(next), fatigue: () => homeFatigue(next),
-    fitness: () => (fit?.series.length ? homeTile("fitness", ICON_FITNESS, "Fitness and fatigue", "#/fitness", "Fitness: 42-day average of the daily training load. Fatigue: the same over 7 days.", `<div class="home-fitplot"></div>`, "last 2 weeks") : ""),
+    fitness: () => (fit?.series.length ? homeTile("fitness", ICON_FITNESS, "Fitness and fatigue", "#/fitness", "Fitness: 42-day average of the daily training load. Fatigue: the same over 7 days.", `<div class="home-fitplot"></div>`, `last ${HOME_FITNESS_DAYS} days`) : ""),
     vo2max: () => homeVo2(fit?.series || []),
-    hrv: () => homeHrv(rec), badges: () => homeBadges(badges),
+    hrv: () => (noHrv ? homeSleeps(sleeps?.nights || []) : homeHrv(rec)), badges: () => homeBadges(badges),
   };
   view.innerHTML = `<div class="home">${HOME_TILES.map(([k]) => parts[k]()).join("")}</div>`;
   const grid = view.firstElementChild;
   homeArrange(grid);
   const cal = grid.querySelector("[data-home-cal]");
   const drawn = renderCalendar({}, { box: cal, weeks: HOME_WEEKS, ahead: true, summary: true }).catch((e) => { cal.innerHTML = state(`Error: ${esc(e.message)}`, "bad"); });
-  const draw = () => { homeFitnessChart(grid, (fit?.series || []).slice(-HOME_FITNESS_DAYS)); homeHrvChart(grid, rec); homeNightChart(grid, night?.night); homeVo2Chart(grid, fit?.series || []); };
+  const draw = () => { homeFitnessChart(grid, (fit?.series || []).slice(-HOME_FITNESS_DAYS)); (noHrv ? homeSleepsChart(grid, sleeps?.nights || [], today) : homeHrvChart(grid, rec)); homeNightChart(grid, night?.night); homeVo2Chart(grid, fit?.series || []); };
   draw();
   // again when the window gets another width
   let width = innerWidth;
@@ -219,7 +224,7 @@ function homeIntensity(d) {
 // the tiles of Calendar › Next workout, their label given by the tile's title
 const homePolarization = (d) => {
   const t = d?.polarization?.time;
-  return t && t.easy + t.moderate + t.hard ? homeTile("polarization", ICON_BARS, "Polarization", "#/manual/next/polarization", "", `<div class="cal-next home-nx">${polarizationItem(d, true)}</div>`, "last 4 weeks") : "";
+  return t && t.easy + t.moderate + t.hard ? homeTile("polarization", ICON_BARS, "Polarization", "#/manual/next/polarization", "", `<div class="cal-next home-nx">${polarizationItem(d, true)}</div>`, "last 30 days") : "";
 };
 const homeFatigue = (d) => (d?.fatigue ? homeTile("fatigue", ICON_FORM, "Fatigue", "#/fitness", "", `<div class="cal-next home-nx">${fatigueItem(d, true)}</div>`, "last 7 days") : "");
 
@@ -233,8 +238,9 @@ function homeFitnessChart(grid, s) {
   const X = (i) => L + (i / (s.length - 1)) * (W - L - R), Y = (v) => T + ((hi - v) / (hi - lo)) * H, out = [], day = X(1) - X(0);
   const step = [0.5, 1, 2, 5, 10, 20, 50].find((x) => (hi - lo) / x <= 4.5) || 100;
   for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) out.push(`<line class="home-hour" x1="${L}" x2="${W - R}" y1="${f(Y(v))}" y2="${f(Y(v))}"/><text class="wb-tick" x="${L - 6}" y="${f(Y(v) + 4)}" text-anchor="end">${num(v, step < 1 ? 1 : 0)}</text>`);
-  // every day, or every second one where they do not fit; the month at the first and at its start
-  const every = day >= 17 ? 1 : 2;
+  // every day, or every second one (or more) where they do not fit; the month at the first and at
+  // its start
+  const every = [1, 2, 3, 5, 7].find((k) => day * k >= 17) || 7;
   s.forEach((d, i) => {
     if ((s.length - 1 - i) % every) return;
     const month = i < every || +d.date.slice(8) <= every;
@@ -319,6 +325,49 @@ function homeHrvChart(grid, rec) {
     const day = e.target.closest("[data-from]")?.dataset.from;
     if (rec.nights.some((n) => n.day === day)) location.hash = slHref(day);
   };
+}
+
+// Without HRV: the sleep of each night, a bar a night with its stages on one another (deep at
+// the bottom), so the bar is as tall as the sleep. In the HRV tile's place.
+const HOME_SLEEP_STAGES = SL_STAGES.filter(([k]) => k !== "awake");
+function homeSleeps(nights) {
+  if (!nights.some((n) => n.sleep != null)) return "";
+  return homeTile("hrv", slMoon(), "Sleep", "#/sleep", "A bar a night: the time asleep, its stages on one another.",
+    `<div class="home-sleeps"></div><div class="home-legend">${HOME_SLEEP_STAGES.map(([, label, color]) => `<span><i style="background:${muteDark(color)}"></i>${label}</span>`).join("")}</div>`,
+    `last ${HOME_DAYS} days`);
+}
+
+function homeSleepsChart(grid, nights, today) {
+  const box = grid.querySelector(".home-sleeps"), W = homeWidth(box);
+  if (!W) return;
+  const by = new Map(nights.map((n) => [n.day, n])), days = [...Array(HOME_DAYS)].map((_, i) => addDays(today, i + 1 - HOME_DAYS));
+  const L = 26, R = 8, T = 6, H = 150, f = (v) => v.toFixed(1), out = [];
+  const hi = Math.max(8, ...nights.map((n) => (n.sleep || 0) / 3600)) * 1.05;
+  const slot = (W - L - R) / days.length, X = (i) => L + (i + 0.5) * slot, Y = (h) => T + ((hi - h) / hi) * H, bar = Math.max(2, slot * 0.7);
+  for (let h = 0; h <= hi; h += 2) out.push(`<line class="home-hour" x1="${L}" x2="${W - R}" y1="${f(Y(h))}" y2="${f(Y(h))}"/><text class="wb-tick" x="${L - 6}" y="${f(Y(h) + 4)}" text-anchor="end">${num(h)}h</text>`);
+  // a day's number under its bar where they fit, else every second (or more); the month at its start
+  const every = [1, 2, 3, 5, 7].find((k) => slot * k >= 17) || 7;
+  days.forEach((day, i) => {
+    const n = by.get(day);
+    if (!((days.length - 1 - i) % every)) {
+      const month = i < every || +day.slice(8) <= every;
+      out.push(`<text class="wb-tick" x="${f(X(i))}" y="${T + H + 16}" text-anchor="middle">${+day.slice(8)}</text>${month ? `<text class="wb-tick" x="${f(X(i))}" y="${T + H + 29}" text-anchor="middle">${WB_MONTHS[+day.slice(5, 7) - 1]}</text>` : ""}`);
+    }
+    if (!n || n.sleep == null) return;
+    // the stages, else the time asleep as one bar
+    const parts = HOME_SLEEP_STAGES.some(([k]) => n[k]) ? HOME_SLEEP_STAGES.filter(([k]) => n[k]) : [["sleep", "Asleep", SL_STAGES[1][2]]];
+    let top = 0;
+    for (const [k, , color] of parts) {
+      const h = n[k] / 3600;
+      out.push(`<rect x="${f(X(i) - bar / 2)}" y="${f(Y(top + h))}" width="${f(bar)}" height="${f(Y(top) - Y(top + h))}" fill="${muteDark(color)}"/>`);
+      top += h;
+    }
+    const tip = [homeDayName(day), `Asleep ${slDur(n.sleep)}`, ...HOME_SLEEP_STAGES.filter(([k]) => n[k] != null).map(([k, label]) => `${label} ${slDur(n[k])}`)];
+    out.push(`<rect x="${f(X(i) - slot / 2)}" y="${T}" width="${f(slot)}" height="${H}" fill="transparent" data-tip="${esc(tip.join("\n"))}" data-day="${day}" style="cursor:pointer"/>`);
+  });
+  out.push(`<line class="home-axis" x1="${L}" x2="${W - R}" y1="${T + H}" y2="${T + H}"/>`);
+  box.innerHTML = `<svg class="wb-svg" width="${W}" height="${T + H + 32}">${out.join("")}</svg>`;
+  box.onclick = (e) => { const day = e.target.closest("[data-day]")?.dataset.day; if (day) location.hash = slHref(day); };
 }
 
 // ---- badges -----------------------------------------------------------------------------------

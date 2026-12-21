@@ -7,7 +7,7 @@ from datetime import date
 
 import pytest
 
-from trailbook import db, suggest
+from trailbook import analysis, db, suggest
 
 BOUNDS = [100, 120, 140, 160, 180, 200]
 
@@ -48,8 +48,8 @@ def test_split_and_suggestions(tmp_path):
     _act(c, "2026-11-05", "ride", 3600, [0, 3600, 0, 0, 0, 0, 0])
     out = suggest.suggest(c, "anna", date(2026, 11, 23))
     assert out["done"] == {"easy": 9600, "moderate": 0, "hard": 0}
-    # the polarization index: 4 weeks done (the rides too), no hard time = 0
-    assert out["polarization"] == {"index": 0.0, "polarized": False, "days": 28,
+    # the polarization index: 30 days done (the rides too), no hard time = 0
+    assert out["polarization"] == {"index": 0.0, "polarized": False, "days": 30,
                                    "time": {"easy": 16800, "moderate": 0, "hard": 0}}  # fmt: skip
     assert out["next"]["kind"] == "long" and out["next"]["day"] == "2026-11-23"
     assert out["next"]["sport"] == "ride"  # rides fell from the usual mix
@@ -119,3 +119,27 @@ def test_split_by_thresholds(tmp_path):
     assert planner.estimate(w, ctx)["intensity"] == [0, 600, 0]
     step["target"] = {"zone": [5, 5]}
     assert planner.estimate(w, ctx)["intensity"] == [0, 0, 600]
+
+
+def test_ride_without_its_own_threshold_takes_the_last_rides(tmp_path):
+    from trailbook import streams
+
+    c = db.connect(tmp_path / "t.db")
+    c.execute("INSERT INTO persons (id, label) VALUES ('anna', 'Anna')")
+    _act(c, "2026-11-10", "ride", 1500)  # the watch: cycling zones
+    _act(c, "2026-11-21", "run", 1500)  # the watch: running zones
+    _act(c, "2026-11-22", "ride", 1500)  # a ride app: no threshold HR in the file
+    ids = [r[0] for r in c.execute("SELECT id FROM activities ORDER BY start_time_utc")]
+    c.execute("UPDATE activities SET watch_lthr = 161 WHERE id = ?", (ids[0],))
+    c.execute("UPDATE activities SET watch_lthr = 174 WHERE id = ?", (ids[1],))
+    hr = [150.0] * 1501
+    for name, values in (("time", [float(i) for i in range(len(hr))]), ("hr", hr)):
+        enc, blob = streams.encode(values)
+        c.execute(
+            "INSERT INTO streams (activity_id, channel, encoding, length, data) VALUES (?,?,?,?,?)",
+            (ids[2], name, enc, len(values), blob),
+        )
+    out = suggest.suggest(c, "anna", date(2026, 11, 23))
+    assert out["limits_by_sport"]["ride"] == [143, 161]  # not the run's 174
+    ride = c.execute("SELECT * FROM activities WHERE id = ?", (ids[2],)).fetchone()
+    assert analysis.activity_thresholds(c, ride).lthr_own_sport

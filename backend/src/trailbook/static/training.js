@@ -628,9 +628,9 @@ function fatigueItem(d, usual = false) {
 // The study a tile is based on, on its own line under the tile's label (docs/CHARTS.md, 8):
 // beside what uses it, never for the whole panel (Next training is Trailbook's own rules).
 const nxSource = (who, href) => `<a class="chart-source nx-source" href="${href}" data-tip="How it is computed and the source, in the Manual">Based on ${who}</a>`;
-// Polarization index of the last 4 weeks (Treff et al. 2019; Manual › Next workout › Polarization
+// Polarization index of the last 30 days (Treff et al. 2019; Manual › Next workout › Polarization
 // index): its own segment, from the done sessions only, with the shares it is made of.
-const PI_TIP = "Polarization index of the last 4 weeks: log₁₀(easy ÷ moderate × hard × 100), from the shares of easy, moderate and hard time. Over 2 = polarized. No value when there is more hard than easy time.";
+const PI_TIP = "Polarization index of the last 30 days: log₁₀(easy ÷ moderate × hard × 100), from the shares of easy, moderate and hard time. Over 2 = polarized. No value when there is more hard than easy time.";
 // `bar` (Home, where Intensity shows the shares): the index on a scale of 0–3 with the limit
 // marked, instead of the shares.
 const PI_POLARIZED = 2, PI_TOP = 3;
@@ -638,12 +638,12 @@ function polarizationItem(d, bar = false) {
   const p = d.polarization;
   if (!p) return "";
   const t = p.time, tot = t.easy + t.moderate + t.hard;
-  const note = !tot ? "No sessions with heart rate in the last 4 weeks."
+  const note = !tot ? "No sessions with heart rate in the last 30 days."
     : p.index == null ? "Not polarized: more hard than easy time."
     : p.polarized ? "Polarized: mostly easy, some hard, little in between."
     : t.hard ? "Not polarized: too little hard, or too much moderate." : "Not polarized: no hard time.";
   const shares = tot && !bar ? NEXT_LEVELS.map(([k, l]) => `${l} ${num((t[k] / tot) * 100)} %`).join(" · ") : "";
-  return `<div class="stat-item nx-pi" data-tip="${esc(PI_TIP)}"><span class="stat-label">Polarization · last 4 weeks</span>${nxSource("Treff et al. (2019)", "#/manual/next/polarization")}
+  return `<div class="stat-item nx-pi" data-tip="${esc(PI_TIP)}"><span class="stat-label">Polarization · last 30 days</span>${nxSource("Treff et al. (2019)", "#/manual/next/polarization")}
     <span class="stat-value">${p.index == null ? "–" : num(p.index, 2)}</span>${bar ? `<span class="nx-bar"><i style="width:${Math.max(0, Math.min(1, (p.index ?? 0) / PI_TOP)) * 100}%;background:${p.polarized ? NEXT_LEVELS[0][2] : COLORS.ctl}"></i><u style="left:${(PI_POLARIZED / PI_TOP) * 100}%"></u></span>` : ""}<span class="stat-note">${esc(note)}</span>${shares ? `<span class="stat-note nx-pi-shares">${esc(shares)}</span>` : ""}</div>`;
 }
 async function renderNextPanel(box, today) {
@@ -1826,11 +1826,20 @@ function fitRecordTables(page, compact = false, half = null) {
 
 const ICON_PENCIL = svg(`<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>`);
 
+// The watch's threshold HR of running and of cycling when they differ (each sport uses its own),
+// else null: one value for all. `bold`: the values in bold (the People table).
+const TH_SPORTS = [["run", "running"], ["ride", "cycling"]];
+function lthrBySport(st, bold = false) {
+  const by = st.lthr_by_sport || {};
+  if (st.effective.sources?.lthr !== "watch" || by.run == null || by.ride == null || by.run === by.ride) return null;
+  return TH_SPORTS.map(([g, label]) => `${label} ${bold ? `<b>${bpm(by[g])}</b>` : bpm(by[g])}`).join(" · ");
+}
+
 // Short line for the People table: the values in use, estimated ones marked.
 function thresholdSummary(st) {
-  const eff = st.effective, src = eff.sources || {};
+  const eff = st.effective, src = eff.sources || {}, sports = lthrBySport(st, true);
   const parts = THRESHOLD_ITEMS.filter(([k]) => eff[k] != null).map(([k, l, fmt]) =>
-    `<span class="th-sum ${src[k] === "auto" || src[k] === "default" ? "est" : ""}" title="${esc(l)}${esc(SOURCE_LABEL[src[k]] || "")}">${esc(l)} <b>${fmt(eff[k])}</b></span>`);
+    `<span class="th-sum ${src[k] === "auto" || src[k] === "default" ? "est" : ""}" title="${esc(l)}${esc(SOURCE_LABEL[src[k]] || "")}">${esc(l)} ${k === "lthr" && sports ? sports : `<b>${fmt(eff[k])}</b>`}</span>`);
   return parts.join("") || `<span class="hint">–</span>`;
 }
 
@@ -1850,7 +1859,7 @@ async function renderThresholds(el, pid, onChange) {
     return `<div class="th-field">
       <div class="th-field-head"><span class="th-label">${l}</span>${sourceChip(eff[k] == null ? null : src[k])}</div>
       <div class="th-value">${eff[k] == null ? "–" : fmt(eff[k])}</div>
-      <div class="hint">${w != null ? `Watch: ${fmt(w)}` : "Not in watch files"}</div>
+      <div class="hint">${k === "lthr" && lthrBySport(st) ? `Watch: ${lthrBySport(st)}` : w != null ? `Watch: ${fmt(w)}` : "Not in watch files"}</div>
       <input name="${k}" ${isPace ? 'placeholder="min:s, e.g. 4:30"' : 'inputmode="numeric" placeholder="Your value"'}>
       ${acceptBtn}
     </div>`;

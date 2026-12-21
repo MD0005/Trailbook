@@ -1,7 +1,7 @@
 """Home Assistant sensors per person (hasensors.py, SPEC §12c)."""
 
 import json
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from starlette.testclient import TestClient
@@ -227,6 +227,29 @@ def test_custom_sums(tmp_path):
         ("", "year", "distance_year"),
     ):
         assert _series(c, sport, "distance", period) == dict(built_in[key]["history"])
+
+
+def test_custom_rolling_windows_match_a_plain_count(tmp_path):
+    c = db.connect(tmp_path / "t.db")
+    _person(c, "ann", "Ann")
+    start, rows = date(2024, 1, 1), {}
+    for k in range(0, 790, 3):  # gaps, equal values and highs that drop out of the window
+        day, hr = start + timedelta(days=k), 100 + k * 7 % 61
+        if k % 150 < 40:
+            continue
+        rows[day] = (1000 + k * 13, 600 + k, hr)
+        _measured(c, day.isoformat(), "ride", distance_m=rows[day][0], time_s=rows[day][1],
+                  avg_hr=hr, max_hr=hr + 20)  # fmt: skip
+    for period, n in hasensors.ROLLING.items():
+        got = {m: _series(c, "", m, period) for m in ("distance", "avg_hr", "max_hr")}
+        for day in list(got["distance"])[::5]:
+            seen = [v for d, v in rows.items() if day - timedelta(days=n) < d <= day]
+            assert got["distance"][day] == pytest.approx(sum(v[0] for v in seen) / 1000, abs=0.051)
+            time = sum(v[1] for v in seen)
+            mean = sum(v[2] * v[1] for v in seen) / time if seen else None
+            assert got["avg_hr"][day] == (pytest.approx(mean, abs=0.51) if seen else None)
+            assert got["max_hr"][day] == (max(v[2] for v in seen) + 20 if seen else None)
+    assert hasensors._custom_spec("g:ride", "distance", "365d")["name"] == "Cycling, 12 months"
 
 
 def test_custom_averages_and_what_was_not_measured(tmp_path):

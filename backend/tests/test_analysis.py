@@ -333,6 +333,7 @@ def test_training_api(tdb):
         assert r["pending"] == 3  # recomputed by the background job
         r = client.delete("/api/thresholds/anna/2026-01-01").json()
         assert r["rows"] == []
+        assert isinstance(r["lthr_by_sport"], dict)  # the watch's, of running and cycling
 
         detail = client.get("/api/activities/1").json()
         assert detail["best_efforts"] and "load" in detail
@@ -453,6 +454,34 @@ def test_default_running_ftp_is_no_threshold(tdb):
     c.execute("INSERT INTO person_thresholds (person_id, valid_from, ftp)"
               " VALUES ('anna', '2026-01-01', 200)")  # fmt: skip
     assert result(easy)[::2] == ("power", 200)
+
+
+def test_running_ftp_that_never_moved_is_no_threshold(tdb):
+    _, c = tdb
+    c.execute("INSERT INTO persons (id, label) VALUES ('ola', 'Ola')")
+
+    def runs(watts_by_day):
+        c.execute("DELETE FROM activities WHERE person_id = 'ola'")
+        for i, (day, watt) in enumerate(watts_by_day):
+            c.execute(
+                """INSERT INTO activities (person_id, fit_uid, start_time_utc, category,
+                                           activity_type, watch_ftp, importer_version)
+                   VALUES ('ola', ?, ?, 'run', 'run', ?, 1)""",
+                (f"ola-{i}", f"{day}T08:00:00Z", watt),
+            )
+        return analysis.run_default_ftp(c, "ola")
+
+    days = [f"2026-{m:02d}-{d:02d}" for m in range(1, 8) for d in (5, 10, 15)]  # 21 runs, 6 months
+    # one value from the first run on, over many runs and months: the watch never measured it
+    assert runs([(d, 300) for d in days]) == (300, None)
+    # then a measured one: the steady value up to it
+    assert runs([*[(d, 300) for d in days], ("2026-08-01", 320)]) == (300, "2026-08-01T08:00:00Z")
+    # a measured one moves: the first value kept only a few weeks
+    assert runs([(d, 300 if d < "2026-02-01" else 310) for d in days]) is None
+    # too few runs or too short to tell: kept
+    assert runs([(d, 300) for d in days[:10]]) is None
+    # Garmin's 200 W from the first run on
+    assert runs([("2026-01-05", 200), ("2026-01-10", 410)]) == (200, "2026-01-10T08:00:00Z")
 
 
 def test_default_running_ftp_counts_when_there_is_nothing_else(tdb):
@@ -769,3 +798,43 @@ def test_session_cadence_of_a_ride_at_the_same_power():
     assert out["early"] == 90 and out["late"] == pytest.approx(80, abs=1) and out["power"] == 200
     f.pw = [200.0] * 3600 + [120.0] * 1800
     assert session._cadence(f, cad, session._Clock(0)) is None
+
+
+def test_sport_lthr_takes_the_sports_own_value():
+    # a ride app writes no threshold HR: the latest ride's, not the run of the day before
+    h = [("2026-12-14", "ride", 161), ("2026-12-14", "team", 174), ("2026-12-19", "run", 174)]
+    assert analysis.sport_lthr(h, "ride", "2026-12-20") == (161, True)
+    assert analysis.sport_lthr(h, "ride", "2026-12-01") == (161, True)  # the earliest after
+    # the same value as another sport of that time: the watch's default zones
+    assert analysis.sport_lthr(h, "team", "2026-12-20") == (174, False)
+    assert analysis.sport_lthr(h, "ride", "2026-12-20", own=174) == (174, False)
+    # no value of the sport: none (the caller takes any sport's)
+    assert analysis.sport_lthr(h, "row", "2026-12-20") == (None, False)
+    # another sport's value from long ago says nothing about the default zones
+    old = [("2026-01-05", "hike", 161), ("2026-12-14", "ride", 161)]
+    assert analysis.sport_lthr(old, "ride", "2026-12-20") == (161, True)
+
+
+def test_sport_share_only_for_a_threshold_not_of_the_sport():
+    from trailbook import workout
+
+    ride = workout.PROFILES["ride"]
+    th = analysis.Thresholds(hr_max=190, lthr=161)
+    assert workout.sport_lthr(th, ride) == 161 * ride.lthr_share  # the running or default one
+    th.lthr_own_sport = True
+    assert workout.sport_lthr(th, ride) == 161  # the ride's own: as it is
+
+
+def test_hr_sparse_only_for_a_device_that_recorded_seldom():
+    full = list(range(0, 3600, 1))
+    smart = list(range(0, 3600, 7))  # smart recording: every few seconds
+    sparse = [t for t in range(0, 3600, 2) if t % 60 < 20]  # 40 s without a record every minute
+    paused = list(range(0, 1200)) + list(range(2400, 3600))  # a 20 min pause
+    keys = [10, 30, 60]
+    assert analysis.hr_sparse(sparse, 3600, 3600, keys)
+    assert not analysis.hr_sparse(full, 3600, 3600, keys)
+    assert not analysis.hr_sparse(smart, 3600, 3600, keys)
+    assert not analysis.hr_sparse(paused, 2400, 3600, keys)  # the gap is the pause
+    assert not analysis.hr_sparse(sparse, 3600, 3600, list(analysis.HR_DURATIONS_S))  # complete
+    assert not analysis.hr_sparse(sparse[:30], 50, 50, [10, 30])  # nothing longer fits
+    assert not analysis.hr_sparse(sparse, 3600, 3600, [])

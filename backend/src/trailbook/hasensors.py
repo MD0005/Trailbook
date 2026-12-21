@@ -19,6 +19,7 @@ import re
 import sqlite3
 import threading
 import unicodedata
+from collections import deque
 from datetime import date, timedelta
 
 from . import analysis, db, hacards, homeassistant, sports
@@ -187,10 +188,11 @@ PERIODS = {
     "year": ("This year", "this year", "since 1 January"),
     "7d": ("Last 7 days", "7 days", "in the last 7 days, today included"),
     "28d": ("Last 4 weeks", "4 weeks", "in the last 28 days, today included"),
+    "365d": ("Last 12 months", "12 months", "in the last 365 days, today included"),
     "all_time": ("All time", "all time", "since the first activity"),
     LATEST: ("Latest activity", "latest activity", "of the latest activity"),
 }
-ROLLING = {"7d": 7, "28d": 28}
+ROLLING = {"7d": 7, "28d": 28, "365d": 365}
 # Home Assistant's class of a unit: (device class of the state, unit class of the statistics)
 UNIT_CLASSES = {
     "km": ("distance", "distance"),
@@ -293,6 +295,30 @@ def _add(how: str, a: tuple, b: tuple) -> tuple:
     return (max(a[0], b[0]) if how == "max" else a[0] + b[0], a[1] + b[1])
 
 
+class _Window:
+    """The last `days` days added up as they pass. Each day costs the same however long the
+    window is: what comes in is added and what drops out taken off (for a maximum: only the
+    values nothing later beats are kept)."""
+
+    def __init__(self, how: str, days: int):
+        self.how, self.days = how, days
+        self.parts: deque[tuple[date, tuple]] = deque()
+        self.total = (0.0, 0.0)
+
+    def step(self, day: date, part: tuple | None) -> tuple:
+        parts, total = self.parts, self.total
+        while parts and parts[0][0] <= day - timedelta(days=self.days):
+            old = parts.popleft()[1]
+            total = (total[0] - old[0], total[1] - old[1])
+        if part:
+            while self.how == "max" and parts and parts[-1][1][0] <= part[0]:
+                parts.pop()
+            parts.append((day, part))
+            total = (total[0] + part[0], total[1] + part[1])
+        self.total = total if parts else (0.0, 0.0)  # exactly nothing, not a rounding rest
+        return parts[0][1] if self.how == "max" and parts else self.total
+
+
 def custom_series(
     c: sqlite3.Connection, person_id: str, today: date, spec: dict
 ) -> list[tuple[date, float | None, dict]]:
@@ -334,16 +360,14 @@ def custom_series(
 
     out: list[tuple[date, float | None, dict]] = []
     total, value, attributes = zero, None, {}
+    window = _Window(how, ROLLING[period]) if period in ROLLING else None
     day = date.fromisoformat(rows[0]["day"])
     while day <= today:
         if period == LATEST:
             if day in latest:
                 value, attributes = latest[day], {"date": day.isoformat()}
-        elif period in ROLLING:
-            total = zero
-            for back in range(ROLLING[period]):
-                total = _add(how, total, days.get(day - timedelta(days=back), zero))
-            value = result(total)
+        elif window:
+            value = result(window.step(day, days.get(day)))
         else:
             if (
                 (period == "week" and day.weekday() == 0)

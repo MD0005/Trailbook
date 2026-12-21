@@ -288,8 +288,10 @@ Checked after Intervals, before Hills, Long, Tempo. All conditions must hold:
 
 - **Intensity** = the median power while in motion when the family's history has power, else
   the median speed while in motion (per-activity medians in `workout_stats`).
-- **Threshold HR of the sport** = threshold HR (watch, else 90 % of max HR) × the sport's share
-  (cycling 0,95, running 1,0; Help › Training types › Sports).
+- **Threshold HR of the sport** = the sport's own threshold HR from the watch as it is (the
+  activity's, else the latest of the same sport); any other (running or default zones, yours, or
+  90 % of max HR) × the sport's share (cycling 0,95, running 1,0; Help › Training types › Sports).
+  A watch value is the sport's own when no other sport had it within 60 days.
 - Without heart rate an activity is never a Race. The heart rate condition keeps hard group
   rides and solo efforts with high power but a moderate heart rate out (they become Tempo or
   Long); a hot treadmill run has the heart rate of a race but not the intensity.
@@ -297,7 +299,8 @@ Checked after Intervals, before Hills, Long, Tempo. All conditions must hold:
 ## Easy on the charts (above the tempo line)
 
 **Limit** = the tempo line of the training type detection: 90 % of the sport's threshold HR
-(threshold HR from the watch, else 90 % of max HR; × the sport's share, e.g. cycling 0,95). The
+(as in Training types: the sport's own from the watch, else × the sport's share, e.g. cycling
+0,95). The
 same line decides Tempo, so the stat and the training type never disagree. Garmin's zones are not
 used here: they are often set from % of max HR, and their zone 2 ends far lower (e.g. 136 bpm
 with max HR 191, while the tempo line at threshold HR 173 is 156 bpm), so an easy run would show
@@ -633,7 +636,8 @@ takes longer.
   further ahead is an intention, and it would weigh as much as the week already done.
 - **Split** by the two thresholds the models are defined by: easy below the aerobic threshold
   (LT1), moderate between it and the lactate threshold (LTHR), hard above LTHR. LTHR is the
-  activity's (the watch's, yours, or 90 % of the max HR); Garmin records no aerobic threshold, so
+  activity's (the watch's, yours, or 90 % of the max HR; without one in its file, e.g. a ride app,
+  the latest of the same sport); Garmin records no aerobic threshold, so
   LT1 = 89 % of LTHR (LTHR 167 → LT1 149 bpm). The time comes from every second of the heart rate.
   Each sport is split by its own threshold (a run's LTHR is usually higher than a ride's); the
   tooltip lists the bpm per sport. Garmin's zone 5 often starts below LTHR, so the hard time
@@ -664,7 +668,7 @@ takes longer.
 - **Models** (easy / moderate / hard): Polarized 80 / 5 / 15, Pyramidal 75 / 20 / 5, Threshold
   55 / 35 / 10.
 - **Polarization** (`suggest.polarization_index`, `PI_DAYS`, `POLARIZED_PI`): its own segment
-  after the split, from the sessions done in the last 4 weeks (28 days, today included; no
+  after the split, from the sessions done in the last 30 days (today included; no
   plan), split the same way. Treff et al. (2019, Front Physiol 10: 707): PI = log₁₀(easy ÷
   moderate × hard × 100), the shares as fractions; over 2,00 polarized. No hard time: 0; more
   hard than easy: no value (not valid in the study); no moderate time: 0,01 for it and 0,01 off
@@ -1018,11 +1022,12 @@ Every sport. The first method the activity has data for; duration = the timer ti
 
 1. The person's own (Settings › People, pencil; rows with a *valid from* date).
 2. The watch's, from the activity's FIT file; missing: the nearest activity's (latest before,
-   else first after). FTP only within the sport (rides, runs). A **running FTP of 200 W** up to
+   else first after). FTP only within the sport (rides, runs). A **running FTP of 200 W**, or the
+   person's first running FTP when it stays the same for at least 20 runs over 180 days, up to
    the person's first run with another value is the watch's default, not a measured one (some
-   models never measure it): it is left out, so those runs take their load from the pace or the
+   models never measure it; a measured one moves within weeks): it is left out, so those runs take their load from the pace or the
    heart rate, and their training type does not use it. With neither, the load still comes from
-   the power and the 200 W, as an estimate. After another value 200 W counts, and so does one the
+   the power and that value, as an estimate. After another value it counts, and so does one the
    person set. Cycling keeps its 200 W.
 3. Estimate: HR max = highest recorded max HR (100–230 bpm), resting HR = 60 bpm, threshold
    HR = 90 % of HR max.
@@ -1537,8 +1542,8 @@ underscores (`Michał Nowak` → `michal_nowak`); renaming the person changes on
 | Average heart rate, power, speed | The activities' averages weighted by their time; activities without the measurement are left out. |
 | Maximum heart rate | The highest of the activities. |
 
-- Periods: this week (from Monday), this month, this year, the last 7 or 28 days with today
-  included, all time, or the latest activity of the sport (its own value; attribute `date`; not
+- Periods: this week (from Monday), this month, this year, the last 7, 28 or 365 days with
+  today included, all time, or the latest activity of the sport (its own value; attribute `date`; not
   for the activity count). An average, a maximum or a latest activity with nothing measured is
   `unknown`, and its history has no value on such days.
 - **Sent** after each import, then checked every 5 minutes: a new day, an edited or deleted

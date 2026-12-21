@@ -41,8 +41,10 @@ from . import countries, streams
 # the file has none (virtual rides), with borrowed zone limits; the country of the route;
 # v9: top speed also from smart recording (samples up to 12 s apart); v10: heart rate load
 # counts the timer time without heart rate samples, the power method needs power for most of the
-# activity, best stretches may also end on a sample
-ANALYSIS_VERSION = 10
+# activity, best stretches may also end on a sample; v11: a running FTP that never moved from the
+# first value is no threshold (run_default_ftp), and an activity without its own threshold HR
+# takes the latest one of its sport (sport_lthr), not of any sport
+ANALYSIS_VERSION = 11
 
 # Best efforts (SPEC §7.5). Pace: metres → best time in s. Power / HR: seconds → best mean.
 # Ride: kilometres → best time in s (kind "ride"). Efforts also keep where they happened
@@ -129,6 +131,9 @@ class Thresholds:
     sex: str | None = None  # the person's ("male" | "female"; None: not set) — TRIMP weights
     # the watch's never measured running FTP (DEFAULT_RUN_FTP): only for a load with no other way
     ftp_default: float | None = None
+    # the threshold HR is the sport's own (watch_lthr_of): a sport's share of it
+    # (workout.Profile.lthr_share) must not be taken again
+    lthr_own_sport: bool = False
 
 
 def auto_hr_max(conn: sqlite3.Connection, person_id: str) -> int | None:
@@ -156,24 +161,43 @@ WATCH_FIELDS = ("hr_max", "hr_rest", "lthr", "ftp", "weight")
 FTP_GROUPS = ("run", "ride")
 
 
-# The running FTP a Garmin carries before it has measured one (some models never do). Up to the
-# person's first run with another value, 200 W is this default and no threshold: an easy run would
-# count as an hour at the limit. Cycling keeps it: 200 W is a common FTP there.
+# The running FTP a Garmin carries before it has measured one (some models never do): no threshold,
+# an easy run would count as an hour at the limit. 200 W is Garmin's; any value is taken for such a
+# default when it is the person's first and stays the same for at least DEFAULT_RUN_FTP_RUNS runs
+# over DEFAULT_RUN_FTP_DAYS days (a measured one moves within weeks). Either holds up to the
+# person's first run with another value. Cycling keeps its 200 W: a common FTP there.
 DEFAULT_RUN_FTP = 200
+DEFAULT_RUN_FTP_RUNS = 20
+DEFAULT_RUN_FTP_DAYS = 180
 
 
-def run_ftp_since(conn: sqlite3.Connection, person_id: str) -> str | None:
-    """Start (UTC) of the person's first run with a running FTP other than the default."""
-    return conn.execute(
-        """SELECT MIN(start_time_utc) FROM activities
-           WHERE person_id = ? AND category = 'run' AND watch_ftp != ?""",
-        (person_id, DEFAULT_RUN_FTP),
-    ).fetchone()[0]
+def run_default_ftp(conn: sqlite3.Connection, person_id: str) -> tuple[float, str | None] | None:
+    """The person's never measured running FTP and the start (UTC) of their first run with
+    another value (None: none yet), or None when their first one is a real threshold."""
+    rows = conn.execute(
+        """SELECT watch_ftp, start_time_utc FROM activities
+           WHERE person_id = ? AND category = 'run' AND watch_ftp IS NOT NULL
+           ORDER BY start_time_utc""",
+        (person_id,),
+    ).fetchall()
+    if not rows:
+        return None
+    first = rows[0][0]
+    same = [r[1] for r in rows if r[0] == first]
+    since = next((r[1] for r in rows if r[0] != first), None)
+    before = [t for t in same if since is None or t < since]
+    days = (datetime.fromisoformat(before[-1][:10]) - datetime.fromisoformat(before[0][:10])).days
+    steady = len(before) >= DEFAULT_RUN_FTP_RUNS and days >= DEFAULT_RUN_FTP_DAYS
+    return (first, since) if first == DEFAULT_RUN_FTP or steady else None
 
 
-def is_default_run_ftp(ftp: float | None, start_utc: str, since: str | None) -> bool:
-    """Is the FTP of a run's file the watch's default (`since`: run_ftp_since)?"""
-    return ftp == DEFAULT_RUN_FTP and (since is None or start_utc < since)
+def is_default_run_ftp(
+    ftp: float | None, start_utc: str, default: tuple[float, str | None] | None
+) -> bool:
+    """Is the FTP of a run's file the watch's default (`default`: run_default_ftp)?"""
+    return (
+        default is not None and ftp == default[0] and (default[1] is None or start_utc < default[1])
+    )
 
 
 def ftp_group(category: str | None) -> str | None:
@@ -187,7 +211,7 @@ def watch_history(
     """(local day, watch thresholds) of the person's activities that have any, by day. The FTP
     comes only from activities of `group` (see FTP_GROUPS; default: cycling, the FTP shown in
     Settings), without the default running FTP."""
-    since = run_ftp_since(conn, person_id) if group == "run" else None
+    default = run_default_ftp(conn, person_id) if group == "run" else None
     cols = ", ".join(f"watch_{k}" for k in WATCH_FIELDS)
     out = []
     for r in conn.execute(
@@ -199,7 +223,7 @@ def watch_history(
         v = {k: r[i + 2] for i, k in enumerate(WATCH_FIELDS)}
         if group is None or r["category"] != group:
             v["ftp"] = None
-        elif group == "run" and is_default_run_ftp(v["ftp"], r["start_time_utc"], since):
+        elif group == "run" and is_default_run_ftp(v["ftp"], r["start_time_utc"], default):
             v["ftp"] = None
         out.append((r[0], v))
     return out
@@ -242,6 +266,59 @@ def watch_lookup(history: list[tuple[str, dict]]) -> Callable[[str], tuple[dict,
         )
 
     return on
+
+
+# Another sport's threshold HR further away than this says nothing about the default zones of
+# the day (sport_lthr).
+SPORT_LTHR_DAYS = 60
+
+
+def lthr_history(conn: sqlite3.Connection, person_id: str) -> list[tuple[str, str | None, float]]:
+    """(local day, category, threshold HR) of the person's activities whose file has one, by
+    time."""
+    return [
+        (r[0], r[1], r[2])
+        for r in conn.execute(
+            f"""SELECT {LOCAL_DAY_SQL}, category, watch_lthr FROM activities
+                WHERE person_id = ? AND watch_lthr IS NOT NULL ORDER BY start_time_utc""",
+            (person_id,),
+        )
+    ]
+
+
+def sport_lthr(
+    history: list[tuple[str, str | None, float]],
+    category: str | None,
+    day: str,
+    own: float | None = None,
+) -> tuple[float | None, bool]:
+    """Threshold HR for an activity of `category` on `day` and whether it is the sport's own.
+    `own`: the activity's file value; without it the sport's value of that time (the latest on
+    or before the day, else the earliest after, as watch_days; `history`: lthr_history). A watch
+    keeps heart rate zones of its own for some sports (Garmin: running, cycling, swimming) and
+    the default ones for the rest, so a value is the sport's own only when no other sport has it
+    at that time (each other sport's value as above, from at most SPORT_LTHR_DAYS away; the same
+    value: the default zones). (None, False) when no activity of the sport has one."""
+
+    def near(rows: list[tuple[str, float]], within: int | None = None) -> float | None:
+        before = [(d, v) for d, v in rows if d <= day]
+        d, v = before[-1] if before else rows[0] if rows else (None, None)
+        if (
+            d is None
+            or within is not None
+            and abs((date.fromisoformat(d) - date.fromisoformat(day)).days) > within
+        ):
+            return None
+        return v
+
+    by_sport: dict[str | None, list[tuple[str, float]]] = {}
+    for d, c, v in history:
+        by_sport.setdefault(c, []).append((d, v))
+    value = own if own is not None else near(by_sport.get(category, [])) if category else None
+    if value is None:
+        return None, False
+    others = {near(rows, SPORT_LTHR_DAYS) for c, rows in by_sport.items() if c != category}
+    return value, value not in others
 
 
 def watch_on(history: list[tuple[str, dict]], day: str) -> tuple[dict, str | None]:
@@ -306,6 +383,26 @@ def resample_1hz(time: list, values: list, max_gap: float = MAX_GAP_S) -> list[f
             out[ti] = v
         last_t, last_v = ti, v
     return out
+
+
+SPARSE_SHARE = 0.2  # of the timer time in gaps between records that are not pauses
+
+
+def hr_sparse(time: list, timer_s: float | None, elapsed_s: float | None, hr_keys: list) -> bool:
+    """True when the heart rate curve (best efforts `hr_keys`, s) ends early because the device
+    recorded sparsely: a longer duration of HR_DURATIONS_S fits in the timer time, and gaps
+    between records over MAX_GAP_S, beyond the pauses (elapsed - timer time), add up to at least
+    SPARSE_SHARE of the timer time and to that duration. A lost heart rate signal keeps the
+    records coming, so it never counts; neither does a device that records every few seconds."""
+    if not hr_keys or not timer_s or not time:
+        return False
+    longer = next((s for s in HR_DURATIONS_S if s > max(hr_keys)), None)
+    if longer is None or longer > timer_s:
+        return False
+    stamps = [t for t in time if t is not None]
+    gaps = sum(b - a for a, b in zip(stamps, stamps[1:], strict=False) if b - a > MAX_GAP_S)
+    sparse = gaps - max(0.0, (elapsed_s or timer_s) - timer_s)
+    return sparse >= max(SPARSE_SHARE * timer_s, longer)
 
 
 def best_mean(series: list[float | None], window: int) -> float | None:
@@ -975,21 +1072,30 @@ def activity_thresholds(
     if (pid, group) not in per:
         per[(pid, group)] = (
             threshold_rows(conn, pid), auto_hr_max(conn, pid), watch_history(conn, pid, group),
-            run_ftp_since(conn, pid) if group == "run" else None,
+            run_default_ftp(conn, pid) if group == "run" else None,
         )  # fmt: skip
-    rows, auto_max, history, since = per[(pid, group)]
+    rows, auto_max, history, default = per[(pid, group)]
     day = _local_day(a)
     watch, _ = watch_on(history, day)
     own = {k: a[f"watch_{k}"] for k in WATCH_FIELDS if a[f"watch_{k}"] is not None}
     if group is None:
         own.pop("ftp", None)
     default_ftp = None
-    if group == "run" and is_default_run_ftp(own.get("ftp"), a["start_time_utc"], since):
+    if group == "run" and is_default_run_ftp(own.get("ftp"), a["start_time_utc"], default):
         # nor one borrowed from a later run: the load would change once the watch measures it
         default_ftp = own.pop("ftp")
         watch.pop("ftp", None)
+    # threshold HR: the sport's own before one of another sport (a ride without one in its file
+    # must not take a run's)
+    lthrs = (cache if cache is not None else {}).setdefault("lthr", {})
+    if pid not in lthrs:
+        lthrs[pid] = lthr_history(conn, pid)
+    lthr, own_sport = sport_lthr(lthrs[pid], a["category"], day, own.get("lthr"))
+    if lthr is not None:
+        own["lthr"] = lthr
     th = thresholds_for(rows, day, auto_max, {**watch, **own})
     th.ftp_default = default_ftp
+    th.lthr_own_sport = own_sport and (th.sources or {}).get("lthr") == "watch"
     if a["ftp_override"]:  # the person corrected the FTP of this activity
         th.ftp = a["ftp_override"]
         th.sources = {**(th.sources or {}), "ftp": "activity"}

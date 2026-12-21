@@ -955,6 +955,7 @@ const CHART_DEFS = [
 const chartDefault = (key, a) => ["hr", "speed", "altitude"].includes(key) || (a.category === "ride" && ["power", "cadence"].includes(key));
 
 var SHOWN_TRACK = null; // the route of the activity page shown (a card fits its map to it)
+var SHOWN_CHARTS = null; // its charts: { root, keys(), shown(key), draw() } (a card picks its own)
 
 // `col`: one column of a shared activity (together.js › renderTogether) - drawn into col.root
 // without the page header, map, segments and files; the charts wait for mount() and share the
@@ -975,7 +976,7 @@ async function renderActivity(id, col = null) {
     a.has_gps && !col ? api(`activities/${id}/track`).catch(() => null) : null,
     workoutOf(a) === "intervals" ? (savedLines ? { splits: savedLines.splits } : api(`activities/${id}/intervals`).catch(() => null)) : null,
   ]);
-  if (!col) SHOWN_TRACK = track;
+  if (!col) { SHOWN_TRACK = track; SHOWN_CHARTS = null; }
   const st = s.streams;
   const onFoot = ["run", "walk", "hike"].includes(a.category);
   const cadUnit = onFoot ? "spm" : "rpm";
@@ -1269,7 +1270,8 @@ async function renderActivity(id, col = null) {
   const climbs = chartX ? climbSections(workoutOf(a) === "hills") : null;
   if (chartX && workoutOf(a) === "easy") easyAccents();
   const chartChoice = () => ({ ...(UI.data["activity-charts"] || {}) });
-  const isShown = (key) => chartChoice()[key] ?? chartDefault(key, a);
+  const embedParts = !col && typeof EMBED_PARTS !== "undefined" && document.body.classList.contains("embed-detail") ? EMBED_PARTS : null; // a Home Assistant card's own choice
+  const isShown = (key) => embedParts?.chart(key) ?? chartChoice()[key] ?? chartDefault(key, a);
   let common = null; // a column: the charts both people have, shown first
   const visibleSeries = () => {
     const list = available.filter((x) => isShown(x.key));
@@ -1280,7 +1282,7 @@ async function renderActivity(id, col = null) {
   // power, cadence, ascent...) live only next to their chart, visible or not; they stay in the
   // tiles only when the activity has no such chart.
   const stat = (label, raw, value = raw, icon = null) => (raw == null || raw === "" || raw === 0 ? ""
-    : `<div class="card stat-card"><h3 class="tile-title">${icon ? metricIcon(icon, 18) : ""}<span>${label}</span></h3><b>${value}</b></div>`);
+    : `<div class="card stat-card" data-stat="${label}"><h3 class="tile-title">${icon ? metricIcon(icon, 18) : ""}<span>${label}</span></h3><b>${value}</b></div>`);
   const active = a.calories != null && a.metabolic_calories != null ? a.calories - a.metabolic_calories : null;
   const TE_SCALE = [[5, "overreaching"], [4, "highly improving"], [3, "improving"], [2, "maintaining"], [1, "minor benefit"], [0, "no benefit"]];
   // Garmin's primary benefit of an activity: [code, name, what it means].
@@ -1370,7 +1372,7 @@ async function renderActivity(id, col = null) {
     // column of four squeezed them while the cards beside got the width); more: as above
     if (n <= 2) return `<div class="stat-col">${a1}${colB}</div>`;
     if (n <= 4) {
-      const cards = (a1 + colB).split(/(?=<div class="card stat-card">)/).filter((x) => x.trim());
+      const cards = (a1 + colB).split(/(?=<div class="card stat-card")/).filter((x) => x.trim());
       const half = Math.ceil(cards.length / 2);
       return `<div class="stat-col">${cards.slice(0, half).join("")}</div><div class="stat-col">${cards.slice(half).join("")}</div>`;
     }
@@ -1415,7 +1417,8 @@ async function renderActivity(id, col = null) {
   const lapsN = laps.options.includes(lapKmStep(a)) ? lapKmStep(a) : laps.options[0];
   const X_KINDS = col ? [["together", "Clock time"]]
     : [chartX?.distance && ["distance", "Distance"], ["time", "Elapsed time"], chartX?.timer && ["timer", "Timer time"], ["percent", "Percent"]].filter(Boolean);
-  const xKind = X_KINDS[0]?.[0];
+  // without a route (indoors, team sports) the charts start along the elapsed time
+  const xKind = !col && !a.has_gps && X_KINDS.some(([k]) => k === "time") ? "time" : X_KINDS[0]?.[0];
   // Averaging of the power and cadence lines (one choice for both): remembered per person, default 10 s.
   const POWER_AVG = [[0, "None"], [5, "5 s"], [10, "10 s"], [15, "15 s"], [30, "30 s"], [60, "1 min"], [300, "5 min"], [1200, "20 min"]];
   let powerAvg = UI.data["activity-power-avg"] ?? 10;
@@ -1437,7 +1440,7 @@ async function renderActivity(id, col = null) {
   const chartsPanel = `<div class="opt-panel"><div class="checks checks-col">${available.map((x) =>
     `<label class="check"><input type="checkbox" data-chart-key="${x.key}" ${isShown(x.key) ? "checked" : ""}> ${metricIcon(x.icon, 16)} ${esc(x.label)}</label>`).join("")}</div></div>`;
   const chartsBox = available.length && chartX ? `<div class="charts" data-charts></div>` : "";
-  const lapsCard = laps.options.length ? `<div class="card"><div class="card-head"><h3 class="tile-title"${tileTip(TILE_TIPS.laps)}>${metricIcon("laps", 18)}<span>Laps</span></h3><span class="spacer"></span>
+  const lapsCard = laps.options.length ? `<div class="card act-laps"><div class="card-head"><h3 class="tile-title"${tileTip(TILE_TIPS.laps)}>${metricIcon("laps", 18)}<span>Laps</span></h3><span class="spacer"></span>
         <div class="badges">${badgeHtml("laps-n", "Group", lapsLabel(lapsN), { panel: `<div class="opt-panel">${pickList("laps-n", laps.options.map((n) => [n, lapsLabel(n)]), lapsN)}</div>`, right: true })}</div></div>
       <div data-laps>${lapsTable(a, laps, lapsN)}</div></div>` : "";
   const owner = `${avatar(person(a.person_id), 22)} <b>${esc(personLabel(a.person_id))}</b>`;
@@ -1592,13 +1595,13 @@ async function renderActivity(id, col = null) {
     // a column: every group has its place (an empty one too), so both sides line up
     const place = (name, html) => `<div class="t-stack t-${name}">${html}</div>`;
     top.innerHTML = col ? statsBox + place("gear", devicesHtml(a) + surfaceCardHtml(a)) + place("zones", hrZonesCard(a) + powerZonesCard(a) + roomTile())
-      + place("curve", powerCard(a, efforts) || hrCurveCard(efforts)) + place("efforts", efforts_()) : `${statsBox}${(a.devices || []).length + (a.equipment || []).length <= 1
+      + place("curve", powerCard(a, efforts) || hrCurveCard(efforts, a.hr_sparse)) + place("efforts", efforts_()) : `${statsBox}${(a.devices || []).length + (a.equipment || []).length <= 1
       // no device tile: the surface goes under the heart rate zones (no column of its own that
       // would take room from the power curve)
       // Power in zones goes under the heart rate zones
       ? (devicesHtml(a) ? `<div class="act-col-dev">${devicesHtml(a)}${surfaceCardHtml(a)}</div>${stack(hrZonesCard(a), powerZonesCard(a), roomTile())}`
         : stack(hrZonesCard(a), powerZonesCard(a), roomTile(), surfaceCardHtml(a)))
-      : `${devicesHtml(a)}${stack(hrZonesCard(a), powerZonesCard(a), roomTile(), surfaceCardHtml(a))}`}${powerCard(a, efforts) || hrCurveCard(efforts)}${efforts_()}`;
+      : `${devicesHtml(a)}${stack(hrZonesCard(a), powerZonesCard(a), roomTile(), surfaceCardHtml(a))}`}${powerCard(a, efforts) || hrCurveCard(efforts, a.hr_sparse)}${efforts_()}`;
     // A zone row: where the heart rate (or power, as drawn) was in that zone, on charts and map.
     top.querySelectorAll("[data-zone]").forEach((el) => {
       const [kind, lo, hi] = el.dataset.zone.split(":");
@@ -1744,6 +1747,8 @@ async function renderActivity(id, col = null) {
     applySurface(); // the map data may be here already
   };
   if (!col) mountCharts();
+  if (!col && chartsEl) SHOWN_CHARTS = { root: chartsEl, keys: () => available.map((x) => x.key), shown: isShown,
+    draw: () => { charts.setSeries(visibleSeries()); setTimeout(applySurface, 200); } };
   // The text under the route (summaries.js › sessionSummary): the stretches it names, pointed
   // at, light up on the charts and the map.
   const brief = root.querySelector("[data-brief]");
@@ -1787,7 +1792,7 @@ async function renderActivity(id, col = null) {
   if (track) {
     route.charts = charts;
     const draw = () => drawActivityRoute(route);
-    showRouteMap("route-map", track.polyline, { offset: routeOffset }).then(() => { route.ready = true; bindRouteHover(route); draw(); newTilesCard(root, a, track); }).catch((e) => {
+    if (embedParts?.map !== false) showRouteMap("route-map", track.polyline, { offset: routeOffset }).then(() => { route.ready = true; bindRouteHover(route); draw(); newTilesCard(root, a, track); }).catch((e) => {
       document.getElementById("route-map").outerHTML = state("Map unavailable: " + esc(e.message), "bad") + trackSvg(track.polyline);
     });
     pickBadge("route-color", routeModeLabel, (v) => { route.mode = v; draw(); });
@@ -2071,9 +2076,11 @@ function fitZoneStrip(root) {
   });
 }
 // Heart rate curve tile (shown instead of the power tile when there is none).
-function hrCurveCard(efforts) {
+function hrCurveCard(efforts, sparse = false) {
   if (efforts.filter((e) => e.kind === "hr").length < 2) return "";
-  return `<div class="card act-tile act-power"><div class="slides"><div class="slide"><h3 class="tile-title"${tileTip(TILE_TIPS.hrCurve)}>${metricIcon("heart_rate", 18)}<span>Heart rate curve</span></h3>
+  // the device recorded seldom (analysis.hr_sparse): why the curve ends early
+  const note = sparse ? `<span class="tile-note" data-tip="The device saved a heart rate value only every several seconds. A gap over 10 s breaks a stretch, so longer durations could not be measured.">Sparse recording: longer durations missing</span>` : "";
+  return `<div class="card act-tile act-power"><div class="slides"><div class="slide"><h3 class="tile-title"${tileTip(TILE_TIPS.hrCurve)}>${metricIcon("heart_rate", 18)}<span>Heart rate curve</span>${note}</h3>
     <div class="curve-box" data-hr-curve></div></div></div></div>`;
 }
 // Sliding tiles: dots switch, horizontal scroll (trackpad, touch) moves the dots.

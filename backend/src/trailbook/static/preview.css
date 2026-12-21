@@ -85,6 +85,7 @@ h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
 
 /* Typography roles — used everywhere, never mixed. */
 .hint { font-size: 12px; color: var(--muted); }                 /* descriptions */
+.tile-title .tile-note { margin-left: auto; padding-left: 8px; font-size: 10.5px; font-weight: 400; color: var(--muted); align-self: center; } /* a short remark on the tile's right */
 .title-note { font-size: 12px; font-weight: 400; color: var(--muted); text-transform: none; letter-spacing: 0; }
 .state { font-size: 12px; color: var(--state); }               /* states: next scan, saved … */
 .state.warn { color: var(--warn); }
@@ -2535,6 +2536,17 @@ body.embed-detail .act-top { margin-bottom: 22px; }
 body.embed-detail main > .card { margin-bottom: 22px; }
 body.embed-detail .charts { margin-bottom: 22px; }
 body.embed-detail .charts .card, body.embed-detail .act-top .card { margin-bottom: 0; }
+/* the card's own choice of parts: out of their columns, one under another in the order set */
+body.embed-detail .ed-off { display: none !important; }
+body.ed-flat main { display: flex; flex-direction: column; gap: 22px; }
+body.ed-flat main.ed-card-first { padding-top: 8px; }
+body.ed-flat .act-top, body.ed-flat .act-top > .act-col-hr, body.ed-flat .act-top > .act-col-dev, body.ed-flat .charts { display: contents; }
+body.ed-flat.embed-detail main > .card, body.ed-flat .act-top .card, body.ed-flat .charts > .card { flex: none !important; min-width: 0; margin: 0; }
+body.ed-flat .act-top .act-col-stats { flex: none !important; }
+body.ed-flat .act-col-stats:not(.two) { display: flex; flex-direction: column; gap: 6px; }
+body.ed-flat .act-col-stats > .stat-col { display: contents; }
+body.ed-flat .ed-head { margin-bottom: -22px; }
+body.ed-flat .route-wrap.ed-to-title { margin-bottom: -22px; }
 /* no attribution on the card's map (it covered the scale); the full page shows it */
 body.embed-detail .maplibregl-ctrl-attrib { display: none; }
 body.embed-detail h3, body.embed-detail .tile-title { font-size: 13px; margin-bottom: 4px; }
@@ -2560,6 +2572,35 @@ body.embed-detail #route-map { margin-top: 0; }
 .ha-dialog .wo-head h3 { margin: 0; }
 .ha-dialog .badge-panel { max-height: 58vh; overflow-y: auto; }
 .ha-dialog .ha-frame { margin-top: 12px; }
+/* New sensor › Sport: the groups as in the Type filter, their types inset with an icon */
+.ha-sports .pick-item[data-value^="t:"] { padding-left: 28px; }
+.ha-sports .pick-item[data-value^="g:"] { font-weight: 600; }
+.ha-sports .pick-item svg { width: 16px; height: 16px; flex: none; }
+/* Activity detailed: the preview and beside it the card's parts (a tick, a handle, the map's height) */
+.ha-split { display: flex; align-items: flex-start; gap: 16px; margin-top: 12px; }
+.ha-split > .ha-frame { flex: 1 1 420px; margin-top: 0; }
+.ha-parts { position: sticky; top: 0; flex: 1 1 300px; min-width: 0; max-width: 420px; max-height: calc(100vh - 80px); overflow-y: auto;
+  box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.ha-parts:empty { display: none; }
+.ha-parts-head { display: flex; align-items: center; gap: 6px; min-height: 28px; margin-bottom: 6px; }
+.ha-parts-label { font-size: 12px; color: var(--muted); } /* as the labels of the badges above */
+.ha-part-row { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 6px 0 2px; border-radius: 6px; font-size: 12px; }
+.ha-part-row:hover, .ha-part.moving > .ha-part-row { background: var(--surface-2); }
+.ha-part-row .opt { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; min-height: 28px; }
+.ha-part-row .opt input { margin: 0; }
+.ha-part-row.away { color: var(--muted); }
+.ha-grip { display: grid; place-items: center; width: 22px; height: 26px; flex: none; border-radius: 5px; color: var(--muted); cursor: grab; touch-action: none; }
+.ha-grip svg { width: 15px; height: 15px; }
+.ha-part.moving .ha-grip { cursor: grabbing; }
+.ha-part-sub, .ha-part-height { margin-left: 28px; }
+.ha-part-height { display: flex; align-items: center; gap: 10px; padding: 2px 6px 6px 0; font-size: 12px; color: var(--muted); }
+.ha-part-height input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.ha-part-height b { min-width: 48px; text-align: right; color: var(--fg); }
+@media (max-width: 760px) { /* the parts above the preview */
+  .ha-split { flex-direction: column-reverse; align-items: stretch; }
+  .ha-split > .ha-frame, .ha-parts { flex: none; max-width: none; }
+  .ha-parts { position: static; max-height: 300px; }
+}
 
 /* Wellbeing › Movement: the steps as a grid of dots (wellbeing.js) */
 .wb-grid { min-width: 0; }
@@ -3233,7 +3274,7 @@ button.gn-icon.on { color: var(--accent); }
 }
 /* sleep */
 .home-stagebar { display: flex; height: 16px; border-radius: 8px; overflow: hidden; }
-.home-nightplot, .home-vo2plot, .home-fitplot { min-width: 0; overflow: hidden; }
+.home-nightplot, .home-vo2plot, .home-fitplot, .home-sleeps { min-width: 0; overflow: hidden; }
 .home-lane { fill: color-mix(in srgb, var(--surface-2) 60%, transparent); }
 .home-step { fill: none; stroke: color-mix(in srgb, var(--muted) 55%, transparent); stroke-width: 1.2; }
 .home-hour { stroke: var(--chart-grid, var(--line)); stroke-dasharray: 3 3; }
@@ -3263,7 +3304,7 @@ button.gn-icon.on { color: var(--accent); }
 /* the chart takes the height the tiles beside give */
 .home-vo2plot { flex: 1 1 0; min-height: 138px; margin-top: 8px; position: relative; }
 .home-vo2plot svg { position: absolute; inset: 0; }
-.home-hrv { margin-top: auto; }
+.home-hrv, .home-sleeps { margin-top: auto; }
 .home-hrv .sl-plot { margin-left: var(--cut); }
 .home-hrv .chart-stats, .home-hrv .wb-xtitle { display: none; }
 .badge-sum small { font-size: 13px; }

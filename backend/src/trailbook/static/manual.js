@@ -163,7 +163,7 @@ function manualTypes() {
     },
     {
       id: "sports", title: "Sports and their settings", sum: "Families, threshold HR share, Long and Hilly",
-      body: `<p>Threshold HR is the share of your threshold heart rate the sport uses — the watch keeps the running value, and on a bike or in water the heart rate runs lower. Long from is the shortest Long session; it must also be ${mX(R.long_median)} your usual length of the sport.</p>
+      body: `<p>Threshold HR is the share of your threshold heart rate the sport uses when the watch has no threshold of the sport's own: on a bike or in water the heart rate runs lower. The sport's own threshold from the watch is used as it is. Long from is the shortest Long session; it must also be ${mX(R.long_median)} your usual length of the sport.</p>
         ${mTable(["Family", "Sports", "Training types", "Threshold HR", "Long from", "Hilly from"], F.map((f) => {
           const measured = f.auto && f.key !== "foot";
           return [`<b>${esc(f.en)}</b>`, esc(f.types.map((t) => typeLabel(t)).join(", ")), mTypes(f.kinds),
@@ -551,7 +551,7 @@ function manualFitness() {
       body: `<p>Each value separately, the first source from the top that has it. Set or correct them with the pencil in Settings › People.</p>
         ${mTable(["Source", "Values", "Rule"], [
           ["<b>Yours</b>", "Any", "Settings › People, valid from a date: older activities keep older values. Replaces the watch."],
-          ["<b>The watch</b>", "HR max, threshold HR, FTP, resting HR", `What the watch had set for the activity (FIT file); missing: the nearest activity's. FTP only within the sport (${esc((R.ftp_groups || ["ride", "run"]).map((g) => groupLabel(g)).join(", "))}); a running FTP that has always been 200 W is the watch's default and is left out. One activity's FTP can be corrected in its Edit panel.`],
+          ["<b>The watch</b>", "HR max, threshold HR, FTP, resting HR", `What the watch had set for the activity (FIT file); missing: the nearest activity's. FTP only within the sport (${esc((R.ftp_groups || ["ride", "run"]).map((g) => groupLabel(g)).join(", "))}); a running FTP that has always been 200 W, or the same value over 20 runs in half a year, is the watch's default and is left out. One activity's FTP can be corrected in its Edit panel.`],
           ["<b>Estimate</b>", "HR max, resting HR, threshold HR", `HR max = your highest recorded HR (${num(R.hr_max_range?.[0] ?? 100)}–${num(R.hr_max_range?.[1] ?? 230)} bpm); resting HR = ${num(R.default_hr_rest ?? 60)} bpm; threshold HR = ${mPct(R.lthr_share_of_max ?? 0.9)} of HR max.`],
         ], ["fit", "fit", "*"])}
         ${mPanel("The ⚠ next to Fitness")}
@@ -694,22 +694,22 @@ function manualNext() {
         ])}`,
     },
     {
-      id: "polarization", title: "Polarization index", sum: "One number for the split of the last 4 weeks",
-      body: `<p>One number for how your easy, moderate and hard time was split in the last 4 weeks: over 2 means polarized. Next workout shows it after the split of the last 7 days, from the sessions done (no plan), split by the same thresholds.</p>
+      id: "polarization", title: "Polarization index", sum: "One number for the split of the last 30 days",
+      body: `<p>One number for how your easy, moderate and hard time was split in the last 30 days: over 2 means polarized. Next workout shows it after the split of the last 7 days, from the sessions done (no plan), split by the same thresholds.</p>
         ${mTable(["You see", "It means"], [
           [`<b>${num(2.38, 2)} · polarized</b>`, "Mostly easy, a real share of hard, little in between. The polarized model (80 / 5 / 15) gives this."],
           [`<b>${num(1.07, 2)} · not polarized</b>`, "Too little hard, or too much moderate: a pyramidal or threshold mix. Not wrong, just not polarized."],
-          [`<b>${num(0, 2)} · not polarized</b>`, "No hard time at all in the 4 weeks."],
+          [`<b>${num(0, 2)} · not polarized</b>`, "No hard time at all in the 30 days."],
           ["<b>– · not polarized</b>", "More hard than easy time: the index is not valid then."],
         ], ["fit", "*"])}
         ${mTable(["Value", "How"], [
           ["<b>Index</b>", "log₁₀(easy ÷ moderate × hard × 100), each a share of the time (0–1). Over 2,00 = polarized."],
           ["<b>No moderate time</b>", `0,01 for it and 0,01 off hard, as in the study: 80 / 0 / 20 gives ${num(3.18, 2)}.`],
-          ["<b>Shares</b>", "Under the value: easy, moderate and hard time of the 4 weeks, every second of the heart rate."],
+          ["<b>Shares</b>", "Under the value: easy, moderate and hard time of the 30 days, every second of the heart rate."],
         ], ["fit", "*"])}
         ${mSource([
           ["Study", `Treff, Winkert, Sareban, Steinacker & Sperlich (2019). <i>The Polarization-Index: A Simple Calculation to Distinguish Polarized From Non-polarized Training Intensity Distributions.</i> Frontiers in Physiology 10: 707 (${mDoi("10.3389/fphys.2019.00707", "article")}, free to read).`],
-          ["Trailbook takes", "The three intensities of Next workout over the last 4 weeks, done sessions only."],
+          ["Trailbook takes", "The three intensities of Next workout over the last 30 days, done sessions only."],
           ["Scale", "The 2,00 line is from the study."],
         ])}`,
     },

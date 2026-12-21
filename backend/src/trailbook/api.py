@@ -1205,9 +1205,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             # the tempo line of the training type detection (90 % of the sport's threshold HR):
             # Easy's "Above tempo" on the heart rate chart uses it
             prof = workout.profile(row["activity_type"])
-            lt = (th.lthr or (th.hr_max or 190) * analysis.LTHR_SHARE_OF_MAX) * (
-                prof.lthr_share if prof else 1.0
-            )
+            lt = workout.sport_lthr(th, prof)
             a["tempo_hr"] = round(lt * workout.RULES["tempo_hr"])
             a["workout_options"] = list(workout.options(row["activity_type"]))
             # heart rate recovery: the usual of the earlier similar Intervals sessions
@@ -1254,6 +1252,17 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                     (a["person_id"], a["category"], aid),
                 )
             ]
+            # a heart rate curve cut short by a device that recorded sparsely: said on the tile
+            hr_keys = [b["key"] for b in a["best_efforts"] if b["kind"] == "hr"]
+            r = None
+            if hr_keys and max(hr_keys) < analysis.HR_DURATIONS_S[-1]:
+                r = c.execute(
+                    "SELECT encoding, data FROM streams WHERE activity_id = ? AND channel = 'time'",
+                    (aid,),
+                ).fetchone()
+            a["hr_sparse"] = bool(r) and analysis.hr_sparse(
+                streams.decode(r["encoding"], r["data"]), a["time_s"], a["elapsed_s"], hr_keys
+            )
             # the all-time best before this activity (the tooltip of a new record)
             prev = _prev_bests(
                 c, row, ["oa.person_id = ?", "oa.category IS ?"], [a["person_id"], a["category"]]
@@ -2080,9 +2089,13 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         today = importer.now_iso()[:10]
         watch, watch_day = analysis.watch_on(analysis.watch_history(c, pid), today)
         th = analysis.thresholds_for(rows, today, auto_max, watch)
+        # the watch's threshold HR of running and of cycling (each sport's own, analysis.sport_lthr)
+        lthrs = analysis.lthr_history(c, pid)
+        by_sport = {g: analysis.sport_lthr(lthrs, g, today)[0] for g in analysis.FTP_GROUPS}
         return {
             "rows": [dict(r) for r in rows],
             "watch": {**watch, "day": watch_day},
+            "lthr_by_sport": {g: v for g, v in by_sport.items() if v is not None},
             "effective": {
                 "hr_max": th.hr_max, "hr_rest": th.hr_rest, "lthr": th.lthr, "ftp": th.ftp,
                 "threshold_pace": th.threshold_pace, "sources": th.sources,

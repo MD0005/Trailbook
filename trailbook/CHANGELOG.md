@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.2
+
+### Added
+- Home: without HRV data the HRV tile shows a sleep chart of the last 30 days, one bar a night
+  with light, deep and REM sleep.
+- Home Assistant › Activity detailed: Parts beside the preview choose, order and hide the map,
+  small cards, charts and the other parts; the map gets its own height.
+- Home Assistant › Sensors: a 12 months period for your own sensors.
+- Activity › Heart rate curve: a note when the device recorded too seldom for the longer
+  durations.
+- Settings › People: threshold HR for running and cycling apart when the watch has both.
+
+### Changed
+- Home: Fitness and fatigue and Polarization show the last 30 days; Training › Polarization too.
+- Activity: without a route (indoors, team sports) the charts start along the elapsed time.
+
+### Fixed
+- Rides without a threshold HR in their file (ride apps) take the latest one of a ride, not of
+  a run; intensity, training types and the hard limit of cycling are calculated again.
+- A running FTP that never changed over many runs counts as the watch's default, like 200 W.
+
 ## 0.3.1
 
 ### Added
