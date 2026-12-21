@@ -551,7 +551,7 @@ function manualFitness() {
       body: `<p>Each value separately, the first source from the top that has it. Set or correct them with the pencil in Settings › People.</p>
         ${mTable(["Source", "Values", "Rule"], [
           ["<b>Yours</b>", "Any", "Settings › People, valid from a date: older activities keep older values. Replaces the watch."],
-          ["<b>The watch</b>", "HR max, threshold HR, FTP, resting HR", `What the watch had set for the activity (FIT file); missing: the nearest activity's. FTP only within the sport (${esc((R.ftp_groups || ["ride", "run"]).map((g) => groupLabel(g)).join(", "))}); one activity's FTP can be corrected in its Edit panel.`],
+          ["<b>The watch</b>", "HR max, threshold HR, FTP, resting HR", `What the watch had set for the activity (FIT file); missing: the nearest activity's. FTP only within the sport (${esc((R.ftp_groups || ["ride", "run"]).map((g) => groupLabel(g)).join(", "))}); a running FTP that has always been 200 W is the watch's default and is left out. One activity's FTP can be corrected in its Edit panel.`],
           ["<b>Estimate</b>", "HR max, resting HR, threshold HR", `HR max = your highest recorded HR (${num(R.hr_max_range?.[0] ?? 100)}–${num(R.hr_max_range?.[1] ?? 230)} bpm); resting HR = ${num(R.default_hr_rest ?? 60)} bpm; threshold HR = ${mPct(R.lthr_share_of_max ?? 0.9)} of HR max.`],
         ], ["fit", "fit", "*"])}
         ${mPanel("The ⚠ next to Fitness")}

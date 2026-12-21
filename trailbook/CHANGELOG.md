@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.1
+
+### Added
+- Home Assistant › Sensors: Add sensor makes your own ones for each person — pick a sport, a
+  measure (distance, time, elevation gain, heart rate, power and more) and a period.
+
+### Changed
+- Statistics › Compare years: the charts per month and week show the average month or week of
+  each year; pointing at a year highlights its whole line.
+
+### Fixed
+- Statistics › Timeline: Countries with virtual activities excluded no longer counts them as
+  Indoor.
+- Training load of runs no longer uses the 200 W running FTP a watch has before it measures one;
+  these runs are calculated again after the update.
+
 ## 0.3.0
 
 ### Added

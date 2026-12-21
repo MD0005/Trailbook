@@ -59,7 +59,9 @@ const fillAlpha = (a) => (dark() ? a * 0.65 : a);
 //              hovered dot (nearest line) gets the value flag and the same line's dot is lit on
 //              every multi chart of the group; tagsInside: the pills carry label and value
 //              inside (smaller); a click on a pill hides / shows that series (by its label)
-//              on every chart of the group, the pill stays grey
+//              on every chart of the group, the pill stays grey; a tag with whole: true (its value
+//              is of the whole line, e.g. an average) marks the whole line instead of the last dot,
+//              note: words after its value in the tooltip; tagsHead: a small text over the pills
 //   marks: [{ x, icon, tip, href }] icons in a strip under the x axis (marksHidden: start hidden;
 //              marksPerX: one icon per x value, hovering it marks that column; narrow columns get
 //              smaller icons, then dots that open the list (onMarks with { hover: true }))
@@ -171,7 +173,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     el.dataset.key = s.key;
     const xt = X_TITLE[g.kind];
     const side = s.tags ? s.tags.map((t, k) => (s.tagsInside
-      ? `<div class="chart-stat chart-tag inside${t.off ? " off" : ""}" data-tag="${k}" data-tip="${esc(t.tip || `${t.label}: ${t.text} · click to ${t.off ? "show" : "hide"}`)}"><span class="chart-ribbon" style="--c:${t.color}"><span class="chart-ribbon-label">${t.label}</span>${t.text}</span></div>`
+      ? `<div class="chart-stat chart-tag inside${t.off ? " off" : ""}" data-tag="${k}" data-tip="${esc(t.tip || `${t.label}: ${t.text}${t.note || ""} · click to ${t.off ? "show" : "hide"}`)}"><span class="chart-ribbon" style="--c:${t.color}"><span class="chart-ribbon-label">${t.label}</span>${t.text}</span></div>`
       : `<div class="chart-stat chart-tag" data-tag="${k}"${t.tip ? ` data-tip="${esc(t.tip)}"` : ""}><span class="chart-stat-label">${t.label}</span><span class="chart-ribbon" style="--c:${t.color}">${t.text}</span></div>`)).join("")
       : (s.lines?.length && s.legend !== false ? [{ label: s.label, color: s.color }, ...s.lines].map((l) => `<div class="chart-legend-item"><i style="background:${l.color}${l.dash ? ";opacity:.9" : ""}" class="${l.dash ? "dash" : ""}"></i>${l.label}</div>`).join("") : "");
     // with tags: a pill like theirs (label inside), placed at its value's height among them
@@ -188,7 +190,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
           ${s.health?.length ? `<div class="chart-marks chart-health" hidden></div>` : ""}
           ${xt ? `<div class="chart-xlabel" data-tip="${esc(xt[1])}">${xt[0]}</div>` : ""}
         </div>
-        <div class="chart-stats${s.tags ? " chart-tags" : ""}">${side}${statPills}</div>
+        <div class="chart-stats${s.tags ? " chart-tags" : ""}">${s.tags && s.tagsHead ? `<div class="chart-tag chart-tags-head">${esc(s.tagsHead)}</div>` : ""}${side}${statPills}</div>
       </div>${s.summary ? `<div class="chart-summary"></div>` : ""}`;
     el.hidden = g.hidden.has(s.key);
     return el;
@@ -429,8 +431,8 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     const statEls = [...box.querySelectorAll(".chart-tag-stat")]; // e.g. Max: at its value too
     // the column is as wide as the widest pill of the group (no empty strip on the right, and
     // every plot of the group ends at the same x); with `shared` of every group of the page
-    const store = shared || g;
-    const tw = store.tagW = Math.max(store.tagW || 0, Math.ceil(Math.max(0, ...[...items, ...statEls].map((el) => el.offsetWidth))));
+    const store = shared || g, headEl = box.querySelector(".chart-tags-head");
+    const tw = store.tagW = Math.max(store.tagW || 0, Math.ceil(Math.max(0, ...[...items, ...statEls, ...(headEl ? [headEl] : [])].map((el) => el.offsetWidth))));
     box.style.width = `${tw}px`;
     const off = u.over.getBoundingClientRect().top - box.getBoundingClientRect().top;
     // pills with the label inside are lower; a hidden series' pill keeps its height (grey)
@@ -443,6 +445,9 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
       const y = v == null ? 0 : off + u.valToPos(Math.min(u.scales[sc].max, Math.max(u.scales[sc].min, v)), sc) - (s.tagsInside ? h / 2 : h - 8); // ribbon centre on the value
       return { el, y };
     }).sort((p, q) => p.y - q.y);
+    // tagsHead: what the pills' values are, right over the first series pill
+    const first = want.findIndex((p) => p.el.dataset.tag != null);
+    if (headEl && first >= 0) want.splice(first, 0, { el: headEl, y: want[first].y - step });
     // Pills that would overlap form a cluster centred on their wanted heights: each gives
     // way by the same amount. Clusters that then touch merge; a cluster stays inside the box.
     let clusters = [];
@@ -836,6 +841,14 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     const y = s.tipAll ? Math.max(0, Math.min(top - 22, u.over.clientHeight - b.tip.offsetHeight)) : Math.max(0, top - 22);
     b.tip.style.transform = `translate(${left + 14 + Math.max(150, b.tip.offsetWidth) > w ? left - 14 - b.tip.offsetWidth : left + 14}px, ${y}px)`;
   }
+  // One series (by label) of the multi charts stands out, the other lines fade; null: all alike.
+  function fadeOthers(label) {
+    for (const { u, s } of g.plots) {
+      if (!s.multi) continue;
+      s.lines.forEach((l, k) => { l._alpha = label == null || l.label === label ? 1 : 0.18; u.series[k + 2].alpha = l._alpha; });
+      u.redraw(false);
+    }
+  }
   // Show or hide one series (by label) on every multi chart of the group; its pills turn grey.
   // onToggle(label, off) tells other groups of the page (api.toggleLine sets it from outside).
   function toggleLine(label, set = null) {
@@ -852,11 +865,12 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
         t.off = off;
         const pill = el.querySelector(`[data-tag="${k}"]`);
         pill?.classList.toggle("off", off);
-        pill?.setAttribute("data-tip", t.tip || `${t.label}: ${t.text} · click to ${off ? "show" : "hide"}`);
+        pill?.setAttribute("data-tip", t.tip || `${t.label}: ${t.text}${t.note || ""} · click to ${off ? "show" : "hide"}`);
       });
       placeTags(u, s);
     }
     if (g.focus?.label === label) g.focus = null;
+    if (off) fadeOthers(g.emphasized ?? null);
     g.plots.forEach(({ u }) => u.redraw(false));
     if (set == null) onToggle(label, off);
   }
@@ -1174,8 +1188,13 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     // A value pill highlights its point (current value, max, min) in its own colour.
     el.querySelectorAll("[data-tag]").forEach((st) => {
       const t = s.tags[st.dataset.tag];
-      if (s.multi) { // a series pill: hovering lights its last dot, a click hides / shows it
+      if (s.multi) { // a series pill: hovering lights its last dot (`whole`: the whole line), a click hides / shows it
         st.onclick = () => toggleLine(t.label);
+        if (t.whole) {
+          st.onmouseenter = () => { if (!t.off) { fadeOthers(t.label); st.classList.add("on"); } };
+          st.onmouseleave = () => { fadeOthers(g.emphasized ?? null); st.classList.remove("on"); };
+          return;
+        }
         st.onmouseenter = () => {
           if (t.off || t.i == null) return;
           g.focus = { label: t.label, i: t.i }; st.classList.add("on");
@@ -1438,11 +1457,8 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     },
     // Another part of the page points at one series (by label): the other lines fade; null clears.
     emphasize(label) {
-      for (const { u, s } of g.plots) {
-        if (!s.multi) continue;
-        s.lines.forEach((l, k) => { l._alpha = label == null || l.label === label ? 1 : 0.18; u.series[k + 2].alpha = l._alpha; });
-        u.redraw(false);
-      }
+      g.emphasized = label;
+      fadeOthers(label);
     },
     // Groups sharing `shared` (one page): after all are built, take the widest y axis and pill
     // column of the page.

@@ -215,6 +215,9 @@ The activity charts of both people, one column each (SPEC §10a), coupled on one
   other, for the metric picked in the **Data** badge at the right of the first chart's head:
   Distance (on entering the tab, kept while on it) | Activities | Elevation gain | Time | Steps
   (daily data) | Garmin points (the Type filter does not apply to these two); the titles and icons follow the metric.
+  The year pills of the running totals show the last value (the year's total), those of the
+  per-period charts the year's average week or month (small "Avg per month" over them,
+  `tagsHead`); hovering such a pill keeps its line and fades the others (`whole` on a tag).
   The per-period charts (not the running totals) have a **Max** pill among the year pills, at
   its height (pushed aside like them when they would overlap): the highest week or month of all
   years in that year's colour; hovering it marks the point and the tooltip names the period and

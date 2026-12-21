@@ -509,7 +509,7 @@ async function renderPairTimeline(params, sw) {
       const most = Math.max(...two.flatMap((d) => d.items.map((i) => i.value))), height = Math.max(...two.map((d) => pieHeight(d.items)));
       card.querySelectorAll("[data-half]").forEach((half, k) => {
         const W = Math.round(half.clientWidth) || 480;
-        half.innerHTML = !acts[k].length ? hint("No data in this time.") : kind === "pie" ? tlPie({ ...two[k], height }, W) : tlBars({ ...two[k], most }, false, W);
+        half.innerHTML = !acts[k].length ? hint("No data in this time.") : !two[k].items.some((i) => i.value) ? hint("Nothing to show.") : kind === "pie" ? tlPie({ ...two[k], height }, W) : tlBars({ ...two[k], most }, false, W);
       });
       pairHover(card);
       card.querySelectorAll(`[data-switch="tl-kind-${key}"]`).forEach((b) => b.onclick = () => { TAB.tlKind[key] = b.dataset.value; draw(); }); // this card only
@@ -519,7 +519,7 @@ async function renderPairTimeline(params, sw) {
       acts.map((l) => ({ ...tlHours(l, onFoot), xTitle: "Hour" })));
     add("days", "Day of the week", "date", "Activities by the day they started", DIST_CHOICES, acts.map((l) => ({ ...tlDays(l, onFoot), xTitle: "Day" })));
     add("types", "Activity types", "type", "Activities per type", SHARE_CHOICES, shares("types", acts.map(tlTypes), "Type"));
-    add("countries", "Countries", "route", "Activities per country of the route. Indoor: without a route (treadmill, trainer) and, with virtual excluded, the virtual ones.",
+    add("countries", "Countries", "route", "Activities per country of the route. Indoor: without a route (treadmill, trainer). Virtual excluded: the virtual ones are not counted.",
       SHARE_CHOICES, shares("countries", acts.map((l, k) => tlCountries(l, data[k].countries, TAB.tlVirtual === "in")), "Country"),
       pairPickBadge("tl-virtual", "Virtual", [["in", "Included"], ["out", "Excluded"]], TAB.tlVirtual));
     const dist = acts.map((l) => tlDistSections(l, acts.flat()));

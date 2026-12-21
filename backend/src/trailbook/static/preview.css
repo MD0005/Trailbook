@@ -2131,6 +2131,7 @@ svg.tile-chart { width: 100%; height: 100%; display: block; }
 /* Statistics: series pills with the label inside; a click hides the series (the pill greys) */
 .chart-tag.inside { cursor: pointer; }
 .chart-tag.inside .chart-ribbon { font-size: 11px; line-height: 14px; padding: 2px 8px 2px 6px; }
+.chart-tags-head { font-size: 11px; line-height: 18px; padding-left: 2px; color: var(--muted); }
 .chart-ribbon-label { font-weight: 500; opacity: .85; margin-right: 5px; }
 .chart-tag.inside.off .chart-ribbon { background: var(--surface-2); color: var(--muted); box-shadow: none; }
 /* Statistics › Records: tiles like the activity's top tiles - a table of best efforts (one width

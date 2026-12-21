@@ -1598,8 +1598,13 @@ async function yearCharts(params, by, person = CURRENT) {
         // the current year's running total runs on dashed and level to the end of the year
         return { label: y, values, color: color(k), notes: xs.map((p) => days(y, p)), extend: cumulative && y === thisYear && endsToday };
       });
+      // the pills: the total of the year; per period the average week or month of the year
       const tags = lines.map((l) => {
         const i = l.values.findLastIndex((v) => v != null);
+        if (!cumulative && i >= 0) {
+          const v = l.values.filter((x) => x != null), avg = v.reduce((a, b) => a + b, 0) / v.length;
+          return { label: l.label, value: avg, i, color: l.color, text: fmt(avg), whole: true, note: ` a ${by} on average` };
+        }
         return { label: l.label, value: i >= 0 ? l.values[i] : null, i, color: l.color, text: i >= 0 ? fmt(l.values[i]) : "–" };
       });
       // per period: a Max pill - the highest week or month of all years; hovering marks it
@@ -1611,7 +1616,7 @@ async function yearCharts(params, by, person = CURRENT) {
         `Highest ${title.toLowerCase()} in one ${by}: ${fmt(top.v)} in ${periodName(top.i)} ${top.l.label}${note ? ` (${note})` : ""}`]] : [];
       charts.push({ key: `${key}${cumulative ? "-cum" : ""}`, label: title, title: `${title} per ${by}${cumulative ? ", cumulative" : ""}`, icon,
         yTitle: title, unit, dec, multi: true, points: true, tagsInside: true, lines, tags, stats, yMin: 0, height: cumulative ? 325 : 260, color: color(0),
-        tipAll: cumulative });
+        tipAll: cumulative, tagsHead: cumulative ? "" : `Avg per ${by}` });
     }
   }
   return { x: { [by]: xs }, kind: by, series: charts };
@@ -1979,7 +1984,7 @@ async function renderTimeline(params, sw) {
     tlCard(box, "days", "Day of the week", "date", DIST_CHOICES, { ...tlDays(acts, onFoot), xTitle: "Day" }, "Activities by the day they started");
     tlCard(box, "types", "Activity types", "type", SHARE_CHOICES, { ...tlTypes(acts), xTitle: "Type" }, "Activities per type");
     tlCard(box, "countries", "Countries", "route", SHARE_CHOICES, { ...tlCountries(acts, data.countries, TAB.tlVirtual === "in"), xTitle: "Country" },
-      "Activities per country of the route. Indoor: without a route (treadmill, trainer) and, with virtual excluded, the virtual ones.",
+      "Activities per country of the route. Indoor: without a route (treadmill, trainer). Virtual excluded: the virtual ones are not counted.",
       badgeHtml("tl-virtual-countries", "Virtual", TAB.tlVirtual === "in" ? "Included" : "Excluded", { panel: `<div class="opt-panel">${pickList("tl-virtual", [["in", "Included"], ["out", "Excluded"]], TAB.tlVirtual)}</div>`, right: true }));
     box.querySelector('[data-tl-card="dist"]').innerHTML = tlDistTable(acts);
     box.querySelector('[data-tl-card="weather"]').innerHTML = tlWeatherTable(acts, "kind");
@@ -2078,11 +2083,13 @@ function tlTypes(acts) {
   for (const a of acts) { const k = typeLabel(a.type); by.set(k, [...(by.get(k) || []), a]); }
   return { ...tlShares(by, (l) => l.every((a) => ON_FOOT.has(a.group))), middle: [by.size, by.size === 1 ? "type" : "types"] };
 }
+// withVirtual false: the virtual activities are left out, so the shares are of the others only.
 function tlCountries(acts, names, withVirtual) {
   const by = new Map();
   for (const a of acts) {
     const virtual = String(a.type || "").startsWith("virtual_");
-    const k = a.country && (withVirtual || !virtual) ? names[a.country] || a.country : a.indoor || virtual ? "Indoor" : "No route";
+    if (virtual && !withVirtual) continue;
+    const k = a.country ? names[a.country] || a.country : a.indoor || virtual ? "Indoor" : "No route";
     by.set(k, [...(by.get(k) || []), a]);
   }
   const n = [...by.keys()].filter((k) => k !== "Indoor" && k !== "No route").length; // real countries only

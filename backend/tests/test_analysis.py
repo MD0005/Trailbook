@@ -421,6 +421,50 @@ def test_ftp_is_taken_from_the_same_sport_and_can_be_corrected(tdb):
     assert analysis.activity_thresholds(c, a).sources["ftp"] == "activity"
 
 
+def test_default_running_ftp_is_no_threshold(tdb):
+    _, c = tdb
+    easy = _activity(c, "anna", "2026-03-01", hr=125.0, power=190)
+    c.execute("UPDATE activities SET watch_ftp = 200 WHERE id = ?", (easy,))
+    ride = c.execute("SELECT id FROM activities WHERE category = 'ride'").fetchone()[0]
+    c.execute("UPDATE activities SET watch_ftp = 200 WHERE id = ?", (ride,))
+
+    def result(aid):
+        analysis.analyse_one(c, aid)
+        a = c.execute("SELECT * FROM activities WHERE id = ?", (aid,)).fetchone()
+        return a["load_method"], a["load"], analysis.activity_thresholds(c, a).ftp
+
+    # never another value: the load of the run comes from the heart rate; cycling keeps its FTP
+    method, load, ftp = result(easy)
+    assert (method, ftp) == ("hr", None) and load < 60
+    assert result(ride) == ("power", 100, 200)
+
+    # the watch measures one later: the early run keeps its load, the new ones use the power,
+    # 200 W after it is a measured value
+    for day, watt in (("2026-04-01", 250), ("2026-05-01", 200)):
+        aid = _activity(c, "anna", day, power=200)
+        c.execute("UPDATE activities SET watch_ftp = ? WHERE id = ?", (watt, aid))
+        assert result(aid) == ("power", pytest.approx((200 / watt) ** 2 * 100, abs=0.1), watt)
+    assert result(easy) == ("hr", load, None)
+
+    # the person's own FTP, and the one of this activity, count also when they are 200 W
+    c.execute("UPDATE activities SET ftp_override = 200 WHERE id = ?", (easy,))
+    assert result(easy)[::2] == ("power", 200)
+    c.execute("UPDATE activities SET ftp_override = NULL WHERE id = ?", (easy,))
+    c.execute("INSERT INTO person_thresholds (person_id, valid_from, ftp)"
+              " VALUES ('anna', '2026-01-01', 200)")  # fmt: skip
+    assert result(easy)[::2] == ("power", 200)
+
+
+def test_default_running_ftp_counts_when_there_is_nothing_else(tdb):
+    _, c = tdb
+    aid = _activity(c, "anna", "2026-03-01", power=200)
+    c.execute("DELETE FROM streams WHERE activity_id = ? AND channel = 'hr'", (aid,))
+    c.execute("UPDATE activities SET watch_ftp = 200, avg_hr = NULL WHERE id = ?", (aid,))
+    analysis.analyse_one(c, aid)
+    a = c.execute("SELECT * FROM activities WHERE id = ?", (aid,)).fetchone()
+    assert (a["load_method"], a["load"], a["load_estimated"]) == ("power", 100, 1)
+
+
 def test_heart_rate_load_takes_the_persons_sex(tdb):
     _, c = tdb
     aid = _activity(c, "anna", "2026-03-01")

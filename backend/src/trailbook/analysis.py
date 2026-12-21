@@ -6,7 +6,7 @@ stored streams. Changing a person's thresholds resets the version of that person
 activities, so the next run recomputes their load.
 
 Training load, first method that has the data (SPEC §7.3):
-  1. power       — power stream + FTP
+  1. power       — power stream + FTP (for runs not the watch's default one, DEFAULT_RUN_FTP)
   2. pace        — running types, speed + threshold pace
   3. heart rate  — heart rate + threshold HR (TRIMP-based, Banister; weights by the
                    person's sex)
@@ -127,6 +127,8 @@ class Thresholds:
     threshold_pace: float | None = None  # s/km
     sources: dict | None = None  # field → "set" | "watch" | "auto" | "default"
     sex: str | None = None  # the person's ("male" | "female"; None: not set) — TRIMP weights
+    # the watch's never measured running FTP (DEFAULT_RUN_FTP): only for a load with no other way
+    ftp_default: float | None = None
 
 
 def auto_hr_max(conn: sqlite3.Connection, person_id: str) -> int | None:
@@ -154,6 +156,26 @@ WATCH_FIELDS = ("hr_max", "hr_rest", "lthr", "ftp", "weight")
 FTP_GROUPS = ("run", "ride")
 
 
+# The running FTP a Garmin carries before it has measured one (some models never do). Up to the
+# person's first run with another value, 200 W is this default and no threshold: an easy run would
+# count as an hour at the limit. Cycling keeps it: 200 W is a common FTP there.
+DEFAULT_RUN_FTP = 200
+
+
+def run_ftp_since(conn: sqlite3.Connection, person_id: str) -> str | None:
+    """Start (UTC) of the person's first run with a running FTP other than the default."""
+    return conn.execute(
+        """SELECT MIN(start_time_utc) FROM activities
+           WHERE person_id = ? AND category = 'run' AND watch_ftp != ?""",
+        (person_id, DEFAULT_RUN_FTP),
+    ).fetchone()[0]
+
+
+def is_default_run_ftp(ftp: float | None, start_utc: str, since: str | None) -> bool:
+    """Is the FTP of a run's file the watch's default (`since`: run_ftp_since)?"""
+    return ftp == DEFAULT_RUN_FTP and (since is None or start_utc < since)
+
+
 def ftp_group(category: str | None) -> str | None:
     """Group whose watch FTP applies to an activity of `category` (None = no watch FTP)."""
     return category if category in FTP_GROUPS else None
@@ -164,17 +186,20 @@ def watch_history(
 ) -> list[tuple[str, dict]]:
     """(local day, watch thresholds) of the person's activities that have any, by day. The FTP
     comes only from activities of `group` (see FTP_GROUPS; default: cycling, the FTP shown in
-    Settings)."""
+    Settings), without the default running FTP."""
+    since = run_ftp_since(conn, person_id) if group == "run" else None
     cols = ", ".join(f"watch_{k}" for k in WATCH_FIELDS)
     out = []
     for r in conn.execute(
-        f"""SELECT {LOCAL_DAY_SQL} AS day, category, {cols} FROM activities
+        f"""SELECT {LOCAL_DAY_SQL} AS day, category, {cols}, start_time_utc FROM activities
             WHERE person_id = ? AND ({" OR ".join(f"watch_{k} IS NOT NULL" for k in WATCH_FIELDS)})
             ORDER BY start_time_utc""",
         (person_id,),
     ):
         v = {k: r[i + 2] for i, k in enumerate(WATCH_FIELDS)}
         if group is None or r["category"] != group:
+            v["ftp"] = None
+        elif group == "run" and is_default_run_ftp(v["ftp"], r["start_time_utc"], since):
             v["ftp"] = None
         out.append((r[0], v))
     return out
@@ -793,13 +818,13 @@ def analyse(activity: sqlite3.Row, ch: dict[str, list], th: Thresholds) -> Analy
             if r is not None:
                 efforts.append(("speed", s, round(r[0], 2), r[1] - int(t0), r[1] - int(t0) + s))
 
-    def power_load(watts: float) -> float:
-        return duration * watts * (watts / th.ftp) / (th.ftp * 3600) * 100
+    def power_load(watts: float, ftp: float) -> float:
+        return duration * watts * (watts / ftp) / (ftp * 3600) * 100
 
     load = method = None
     measured = sum(v is not None for v in power)
     if np_power and th.ftp and duration and measured >= POWER_MIN_SHARE * duration:
-        load, method = power_load(np_power), "power"
+        load, method = power_load(np_power, th.ftp), "power"
     elif (
         group in RUN_GROUPS
         and th.threshold_pace
@@ -815,12 +840,13 @@ def analyse(activity: sqlite3.Row, ch: dict[str, list], th: Thresholds) -> Analy
             v = hr_tss_from_average(activity["avg_hr"], duration, th)
         if v is not None:
             load, method = v, "hr"
-    if load is None and th.ftp and duration:
-        # power for only a part of the activity and nothing else: the time without it counts
-        # like the measured part
+    ftp = th.ftp or th.ftp_default
+    if load is None and ftp and duration:
+        # nothing else, and power for only a part of the activity (the time without it counts
+        # like the measured part) or only the watch's default FTP
         part = normalized_power([v for v in power if v is not None])
         if part:
-            load, method = power_load(part), "power"
+            load, method = power_load(part, ftp), "power"
     return Analysis(
         load=round(load, 1) if load is not None else None,
         method=method,
@@ -948,15 +974,22 @@ def activity_thresholds(
     per = (cache if cache is not None else {}).setdefault("thresholds", {})
     if (pid, group) not in per:
         per[(pid, group)] = (
-            threshold_rows(conn, pid), auto_hr_max(conn, pid), watch_history(conn, pid, group)
+            threshold_rows(conn, pid), auto_hr_max(conn, pid), watch_history(conn, pid, group),
+            run_ftp_since(conn, pid) if group == "run" else None,
         )  # fmt: skip
-    rows, auto_max, history = per[(pid, group)]
+    rows, auto_max, history, since = per[(pid, group)]
     day = _local_day(a)
     watch, _ = watch_on(history, day)
     own = {k: a[f"watch_{k}"] for k in WATCH_FIELDS if a[f"watch_{k}"] is not None}
     if group is None:
         own.pop("ftp", None)
+    default_ftp = None
+    if group == "run" and is_default_run_ftp(own.get("ftp"), a["start_time_utc"], since):
+        # nor one borrowed from a later run: the load would change once the watch measures it
+        default_ftp = own.pop("ftp")
+        watch.pop("ftp", None)
     th = thresholds_for(rows, day, auto_max, {**watch, **own})
+    th.ftp_default = default_ftp
     if a["ftp_override"]:  # the person corrected the FTP of this activity
         th.ftp = a["ftp_override"]
         th.sources = {**(th.sources or {}), "ftp": "activity"}
@@ -987,7 +1020,10 @@ def analyse_one(
         zones = json.dumps(zones, separators=(",", ":"))
     country = route_country(a, ch)
     used = METHOD_FIELDS.get(result.method or "", ())
-    estimated = int(any((th.sources or {}).get(f) in ("auto", "default") for f in used))
+    estimated = int(
+        any((th.sources or {}).get(f) in ("auto", "default") for f in used)
+        or (result.method == "power" and not th.ftp)
+    )
     conn.execute("BEGIN")
     try:
         conn.execute("DELETE FROM best_efforts WHERE activity_id = ?", (activity_id,))

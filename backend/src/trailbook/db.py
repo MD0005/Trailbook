@@ -1303,6 +1303,13 @@ MIGRATIONS: list[str] = [
             AND day IN (OLD.day, date(OLD.day, '+1 day'));
     END;
     """,
+    # v75 — the watch's default running FTP (200 W, analysis.DEFAULT_RUN_FTP) is no threshold: the
+    # runs of everyone who has it are analysed again (load, training type).
+    """
+    UPDATE activities SET analysis_version = 0, workout_version = 0
+     WHERE category = 'run' AND person_id IN
+           (SELECT person_id FROM activities WHERE category = 'run' AND watch_ftp = 200);
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

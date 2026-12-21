@@ -489,8 +489,12 @@ takes longer.
 - **Compare years, weeks**: week 1 runs from 1 January to the first Sunday after the year's
   first Monday, so it has 7 to 13 days, and the last week of a year may be short. The value
   flag shows each year's dates (a month's only when the filter or today cuts it).
-- **Countries**: the route's country (Manual › Country); without one: Indoor (marked indoor, or
-  virtual when they are excluded) or No route.
+- **Compare years, Avg per month (week)** beside a year: the average of the year's points on the
+  chart = the year's total / its months (weeks) in the Time filter, months without activities as
+  0, the current unfinished one included.
+- **Countries**: the route's country (Manual › Country); without one: Indoor (marked indoor or
+  virtual) or No route. Virtual excluded: virtual activities are not counted at all, so the
+  shares are of the other activities.
 - **Weather breakdown**: outdoors for sure only — a recorded route, not marked indoor, not
   virtual. Kinds from the hour's WMO weather code: Clear 0–1, Cloudy 2–3, Fog 45–48, Rain 51–67
   and 80–82, Snow 71–77 and 85–86, Thunderstorm 95+. Unknown: the weather is fetched when the
@@ -1014,7 +1018,12 @@ Every sport. The first method the activity has data for; duration = the timer ti
 
 1. The person's own (Settings › People, pencil; rows with a *valid from* date).
 2. The watch's, from the activity's FIT file; missing: the nearest activity's (latest before,
-   else first after). FTP only within the sport (rides, runs).
+   else first after). FTP only within the sport (rides, runs). A **running FTP of 200 W** up to
+   the person's first run with another value is the watch's default, not a measured one (some
+   models never measure it): it is left out, so those runs take their load from the pace or the
+   heart rate, and their training type does not use it. With neither, the load still comes from
+   the power and the 200 W, as an estimate. After another value 200 W counts, and so does one the
+   person set. Cycling keeps its 200 W.
 3. Estimate: HR max = highest recorded max HR (100–230 bpm), resting HR = 60 bpm, threshold
    HR = 90 % of HR max.
 
