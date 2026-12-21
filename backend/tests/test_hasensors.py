@@ -174,3 +174,141 @@ def test_api(tmp_path):
         assert not client.get("/api/ha/sensors").json()["sensors"][0]["enabled"]
         assert client.put("/api/ha/sensors", json={**body, "key": "x"}).status_code == 404
         assert client.put("/api/ha/sensors", json={**body, "enabled": 1}).status_code == 400
+
+
+# ---- sensors a person adds ----
+
+
+def _measured(c, day, type_, group="ride", pid="ann", excluded=0, **cols):
+    names = ["person_id", "fit_uid", "start_time_utc", "utc_offset_s", "category",
+             "activity_type", "importer_version", "excluded", *cols]  # fmt: skip
+    values = [pid, f"{pid}-{day}-{type_}", f"{day}T10:00:00Z", 3600, group, type_, 1, excluded,
+              *cols.values()]  # fmt: skip
+    marks = ", ".join("?" for _ in names)
+    c.execute(f"INSERT INTO activities ({', '.join(names)}) VALUES ({marks})", values)
+
+
+def _rides(tmp_path):
+    """TODAY is a Sunday: the week began on 02-23."""
+    c = db.connect(tmp_path / "t.db")
+    _person(c, "ann", "Ann")
+    _measured(c, "2025-12-31", "road_ride", distance_m=50000, time_s=7200, ascent_m=500, avg_hr=120)
+    _measured(c, "2026-02-01", "mtb_ride", distance_m=20000, time_s=3600, ascent_m=300, avg_hr=140,
+              max_hr=171)  # fmt: skip
+    _measured(c, "2026-02-23", "mtb_ride", distance_m=10000, time_s=10800, ascent_m=200, avg_hr=100)
+    _measured(c, "2026-02-24", "mtb_ride", distance_m=9000, time_s=60, avg_hr=190, excluded=1)
+    _measured(c, "2026-02-28", "strength", "fitness", time_s=1800)
+    return c
+
+
+def _series(c, sport, measure, period):
+    spec = hasensors._custom_spec(sport, measure, period)
+    return {d: v for d, v, _ in hasensors.custom_series(c, "ann", TODAY, spec)}
+
+
+def test_custom_sums(tmp_path):
+    c = _rides(tmp_path)
+    now = lambda *a: _series(c, *a)[TODAY]  # noqa: E731
+    assert now("g:ride", "ascent", "year") == 500 and now("g:ride", "ascent", "all_time") == 1000
+    assert now("t:mtb_ride", "distance", "all_time") == 30.0
+    assert now("t:mtb_ride", "count", "week") == 1 and now("", "count", "week") == 2
+    assert now("", "time", "7d") == 3.5
+    assert now("g:run", "distance", "month") == 0  # no activity: a sum is 0
+    month = _series(c, "g:ride", "ascent", "month")
+    assert month[date(2026, 2, 28)] == 500 and month[TODAY] == 0
+    week = _series(c, "", "count", "week")  # Monday starts it
+    assert week[date(2026, 2, 1)] == 1 and week[date(2026, 2, 2)] == 0
+    rolling = _series(c, "g:ride", "distance", "28d")
+    assert (rolling[date(2026, 2, 28)], rolling[TODAY]) == (30.0, 10.0)
+    # the same numbers as the built-in sensors
+    built_in = _by_key(hasensors.sensors(c, TODAY))
+    for sport, period, key in (
+        ("g:ride", "28d", "ride_distance_28d"),
+        ("", "year", "distance_year"),
+    ):
+        assert _series(c, sport, "distance", period) == dict(built_in[key]["history"])
+
+
+def test_custom_averages_and_what_was_not_measured(tmp_path):
+    c = _rides(tmp_path)
+    # weighted by time: (1 h of 140 + 3 h of 100) / 4 h; strength without a heart rate is out
+    assert _series(c, "", "avg_hr", "year")[TODAY] == 110
+    assert _series(c, "", "max_hr", "all_time")[TODAY] == 171
+    assert _series(c, "", "avg_hr", "month")[TODAY] is None
+    assert _series(c, "", "max_hr", "7d")[TODAY] is None
+    latest = _series(c, "g:ride", "ascent", "latest")
+    assert (latest[date(2026, 2, 22)], latest[TODAY]) == (300, 200)
+    assert _series(c, "", "avg_hr", "latest")[TODAY] is None  # strength: not measured
+
+
+def test_custom_names_follow_the_built_in_ones():
+    spec = hasensors._custom_spec
+    one = spec("g:ride", "distance", "month")
+    assert (one["key"], one["name"]) == ("ride_distance_month", "Cycling, this month")
+    one = spec("t:mtb_ride", "ascent", "year")
+    assert (one["key"], one["name"]) == (
+        "mtb_ride_ascent_year", "Mountain bike elevation gain, this year",
+    )  # fmt: skip
+    assert spec("", "ascent", "28d")["name"] == "Elevation gain, 4 weeks"
+    assert spec("g:ride", "distance", "28d")["key"] in hasensors.KINDS
+    # the type "run" is not the group "run"
+    assert spec("t:run", "time", "week")["key"] != spec("g:run", "time", "week")["key"]
+    for bad in (("g:x", "time", "week"), ("ride", "time", "week"), ("", "x", "week"),
+                ("", "time", "x"), ("", None, "week"), ("", "count", "latest")):  # fmt: skip
+        assert spec(*bad) is None
+
+
+def test_custom_added_published_and_removed(tmp_path, ha):
+    c = _rides(tmp_path)
+    assert hasensors.add_custom(c, "ann", "g:ride", "ascent", "year")
+    assert hasensors.add_custom(c, "ann", "", "avg_hr", "month")
+    assert hasensors.add_custom(c, "ann", "g:ride", "ascent", "year") is False
+    assert hasensors.add_custom(c, "ann", "g:ride", "distance", "28d") is False  # built in
+    assert hasensors.add_custom(c, "nobody", "", "time", "week") is None
+    found = _by_key(hasensors.sensors(c, TODAY))
+    assert found["ride_ascent_year"]["enabled"] and found["ride_ascent_year"]["custom"]
+    assert not found["distance_year"]["custom"]
+    hasensors.publish(c, TODAY)
+    state, attributes = ha.states["sensor.trailbook_ann_ride_ascent_year"]
+    assert state == "500" and attributes["unit_of_measurement"] == "m"
+    assert attributes["friendly_name"] == "Trailbook Ann Cycling elevation gain, this year"
+    assert ha.states["sensor.trailbook_ann_avg_hr_month"][0] == "unknown"
+    sent = [m for m in ha.statistics
+            if m["metadata"]["statistic_id"] == "sensor.trailbook_ann_avg_hr_month"]  # fmt: skip
+    rows = [r for m in sent for r in m["stats"]]
+    assert rows and all(r["mean"] is not None for r in rows)  # days without a value are left out
+    assert hasensors.publish(c, TODAY) == 0
+
+    assert hasensors.set_enabled(c, "ann", "ride_ascent_year", False)
+    hasensors.publish(c, TODAY)
+    assert "sensor.trailbook_ann_ride_ascent_year" not in ha.states
+    assert "ride_ascent_year" in _by_key(hasensors.sensors(c, TODAY))  # off: still on the list
+    assert hasensors.remove_custom(c, "ann", "ride_ascent_year")
+    assert not hasensors.remove_custom(c, "ann", "distance_year")  # built in: stays
+    assert "ride_ascent_year" not in _by_key(hasensors.sensors(c, TODAY))
+    assert hasensors.add_custom(c, "ann", "g:ride", "ascent", "year")  # again: on
+    assert _by_key(hasensors.sensors(c, TODAY))["ride_ascent_year"]["enabled"]
+
+
+def test_custom_api(tmp_path):
+    c = _rides(tmp_path)
+    c.close()
+    with TestClient(create_app(tmp_path / "t.db")) as client:
+        options = client.get("/api/ha/sensors").json()["options"]
+        assert options["sports"]["ann"] == [
+            ["", "All activities"], ["g:ride", "Cycling"], ["t:road_ride", "Road ride"],
+            ["t:mtb_ride", "Mountain bike"], ["g:fitness", "Fitness & gym"],
+            ["t:strength", "Strength training"],
+        ]  # fmt: skip
+        body = {"person": "ann", "sport": "t:mtb_ride", "measure": "ascent", "period": "all_time"}
+        found = client.get("/api/ha/sensors/preview", params=body).json()
+        assert found["entity_id"] == "sensor.trailbook_ann_mtb_ride_ascent_all_time"
+        assert (found["value"], found["exists"]) == (500, False)
+        assert client.post("/api/ha/sensors", json=body).status_code == 201
+        assert client.get("/api/ha/sensors/preview", params=body).json()["exists"]
+        assert client.post("/api/ha/sensors", json=body).status_code == 409
+        assert client.post("/api/ha/sensors", json={**body, "period": "x"}).status_code == 400
+        assert client.get("/api/ha/sensors/preview", params={"person": "ann"}).status_code == 400
+        one = {"person": "ann", "key": "mtb_ride_ascent_all_time"}
+        assert client.delete("/api/ha/sensors", params=one).status_code == 204
+        assert client.delete("/api/ha/sensors", params=one).status_code == 404

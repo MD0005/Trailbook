@@ -163,17 +163,19 @@ async function haAutomationTab(el) {
 
 // ---- Sensors: what the app sends to Home Assistant (hasensors.py) --------------------------
 
-const haSensorValue = (s) => (s.unit === "km" ? `${num(s.value, 1)} km` : num(s.value, 1));
+const haSensorValue = (s) => (s.value == null ? "–" : `${num(s.value, s.decimals)}${s.unit && !s.unit.startsWith("mL") ? ` ${s.unit}` : ""}`);
 
-// A card per person: each sensor with its entity id, value now and an On / Off badge.
+// A card per person: each sensor with its entity id, value now and an On / Off badge; the ones
+// the person added have Remove too. Under them Add sensor.
 async function haSensorsTab(el) {
-  const { sensors } = await api("ha/sensors");
+  const { sensors, options } = await api("ha/sensors");
   const people = [...new Map(sensors.map((s) => [s.person, s.person_label]))];
   const line = (s) => `<tr data-tip="${esc(s.tip)}">
       <td><b>${esc(s.name)}</b></td><td><code>${esc(s.entity_id)}</code></td><td class="num">${haSensorValue(s)}</td>
-      <td class="actions"><button class="badge ${s.enabled ? "on" : ""}" data-sensor="${esc(s.entity_id)}" aria-pressed="${s.enabled}">${s.enabled ? "On" : "Off"}</button></td></tr>`;
+      <td class="actions">${s.custom ? `<button class="badge" data-sensor-del="${esc(s.entity_id)}">Remove</button>` : ""}<button class="badge ${s.enabled ? "on" : ""}" data-sensor="${esc(s.entity_id)}" aria-pressed="${s.enabled}">${s.enabled ? "On" : "Off"}</button></td></tr>`;
   el.innerHTML = `${people.map(([pid, label]) => `<div class="card"><h3>${esc(label)}</h3><div class="table-wrap"><table class="ha-sensors">
-      <tbody>${sensors.filter((s) => s.person === pid).map(line).join("")}</tbody></table></div></div>`).join("")
+      <tbody>${sensors.filter((s) => s.person === pid).map(line).join("")}</tbody></table></div>
+      <div class="card-row"><button class="badge" data-sensor-add="${esc(pid)}">Add sensor</button></div></div>`).join("")
       || `<div class="card">${hint("No sensors yet: they appear with the first activities.")}</div>`}`;
   el.querySelectorAll("[data-sensor]").forEach((b) => b.onclick = async () => {
     const s = sensors.find((x) => x.entity_id === b.dataset.sensor);
@@ -183,6 +185,55 @@ async function haSensorsTab(el) {
     b.setAttribute("aria-pressed", s.enabled);
     b.textContent = s.enabled ? "On" : "Off";
   });
+  el.querySelectorAll("[data-sensor-del]").forEach((b) => b.onclick = async () => {
+    const s = sensors.find((x) => x.entity_id === b.dataset.sensorDel);
+    if (!confirm(`Remove the sensor "${s.name}"? Its statistics stay in Home Assistant.`)) return;
+    await api(`ha/sensors?${new URLSearchParams({ person: s.person, key: s.key })}`, { method: "DELETE" });
+    haSensorsTab(el);
+  });
+  el.querySelectorAll("[data-sensor-add]").forEach((b) => b.onclick = () => haSensorDialog(el, b.dataset.sensorAdd, options));
+}
+
+// Add sensor: the sport, the measure and the period; under them the sensor they make.
+function haSensorDialog(el, personId, options) {
+  const pick = { sport: "", measure: "distance", period: "month" };
+  const lists = { sport: options.sports[personId], measure: options.measures, period: options.periods };
+  const dlg = document.createElement("dialog");
+  dlg.className = "wo-dialog ha-dialog ha-sensor-dialog";
+  dlg.innerHTML = `<div class="wo-head"><h3>New sensor <span class="title-note">(${esc(personLabel(personId))})</span></h3></div>
+    <div class="badges" data-opts></div>
+    <div class="ha-sensor-new" data-new></div>
+    <div class="wo-foot"><span class="spacer"></span>
+      <button type="button" class="badge" data-cancel>Cancel</button>
+      <button type="button" class="badge on" data-add disabled>Add sensor</button></div>`;
+  document.body.append(dlg);
+  dlg.addEventListener("close", () => dlg.remove());
+  const add = dlg.querySelector("[data-add]"), box = dlg.querySelector("[data-new]"), bar = dlg.querySelector("[data-opts]");
+  let asked = 0; // only the answer to the last choice is shown
+  const draw = async () => {
+    // the number of the latest activity is always 1: not offered
+    lists.period = options.periods.filter(([v]) => pick.measure !== "count" || v !== "latest");
+    if (!lists.period.some(([v]) => v === pick.period)) pick.period = "month";
+    bar.innerHTML = [["sport", "Sport"], ["measure", "Measure"], ["period", "Period"]].map(([key, label]) =>
+      badgeHtml(`has-${key}`, label, esc(haLabel(lists[key], pick[key])), { panel: pickList(`has.${key}`, lists[key], pick[key]) })).join("");
+    bindBadges(dlg);
+    bar.querySelectorAll("[data-pick]").forEach((b) => b.onclick = () => { pick[b.dataset.pick.slice(4)] = b.dataset.value; draw(); });
+    const n = ++asked;
+    add.disabled = true;
+    const s = await api(`ha/sensors/preview?${new URLSearchParams({ person: personId, ...pick })}`);
+    if (n !== asked) return;
+    box.innerHTML = `<div><b>${esc(s.name)}</b><b class="num">${haSensorValue(s)}</b></div><code>${esc(s.entity_id)}</code>${s.exists ? hint("This sensor is already on the list.") : ""}`;
+    add.disabled = s.exists;
+  };
+  dlg.querySelector("[data-cancel]").onclick = () => dlg.close();
+  add.onclick = async () => {
+    add.disabled = true; // one sensor a click
+    await api("ha/sensors", { method: "POST", body: JSON.stringify({ person: personId, ...pick }) });
+    dlg.close();
+    haSensorsTab(el);
+  };
+  draw();
+  dlg.showModal();
 }
 
 // ---- Cards: the creator ------------------------------------------------------------------

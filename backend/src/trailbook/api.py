@@ -2867,7 +2867,8 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         with closing(conn()) as c:
             return JSONResponse(records.payload(records.latest(c)))
 
-    # The sensors per person (hasensors.py): every one there is, and switching it on or off.
+    # The sensors per person (hasensors.py): every one there is, switching it on or off, and
+    # adding (with a preview first) and removing one of the person's own.
     def _publish_sensors() -> None:
         with closing(conn()) as c:
             hasensors.refresh_and_publish(c)
@@ -2875,12 +2876,52 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
     async def ha_sensors(request: Request):
         def work():
             with closing(conn()) as c:
-                return hasensors.sensors(c)
+                return hasensors.sensors(c), hasensors.custom_options(c)
 
-        found = await run_in_threadpool(work)
+        found, options = await run_in_threadpool(work)
         for s in found:
             del s["history"], s["attributes"]
-        return JSONResponse({"addon": homeassistant.available(), "sensors": found})
+        return JSONResponse(
+            {"addon": homeassistant.available(), "sensors": found, "options": options}
+        )
+
+    async def ha_sensors_preview(request: Request):
+        q = request.query_params
+
+        def work():
+            with closing(conn()) as c:
+                return hasensors.preview_custom(
+                    c, q.get("person"), q.get("sport", ""), q.get("measure"), q.get("period")
+                )
+
+        found = await run_in_threadpool(work)
+        if found is None:
+            raise HTTPException(400, "no such sensor")
+        return JSONResponse(found)
+
+    async def ha_sensors_post(request: Request):
+        body = await request.json()
+
+        def work():
+            with closing(conn()) as c:
+                return hasensors.add_custom(
+                    c, body.get("person"), body.get("sport"), body.get("measure"),
+                    body.get("period"),
+                )  # fmt: skip
+
+        added = await run_in_threadpool(work)
+        if added is None:
+            raise HTTPException(400, "no such sensor")
+        if not added:
+            raise HTTPException(409, "this sensor is there already")
+        return Response(status_code=201, background=BackgroundTask(_publish_sensors))
+
+    async def ha_sensors_delete(request: Request):
+        q = request.query_params
+        with closing(conn()) as c:
+            if not hasensors.remove_custom(c, q.get("person"), q.get("key")):
+                raise HTTPException(404, "sensor not found")
+        return Response(status_code=204, background=BackgroundTask(_publish_sensors))
 
     async def ha_sensors_put(request: Request):
         body = await request.json()
@@ -3992,6 +4033,9 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         Route("/api/ha/records", ha_records),
         Route("/api/ha/sensors", ha_sensors),
         Route("/api/ha/sensors", ha_sensors_put, methods=["PUT"]),
+        Route("/api/ha/sensors", ha_sensors_post, methods=["POST"]),
+        Route("/api/ha/sensors", ha_sensors_delete, methods=["DELETE"]),
+        Route("/api/ha/sensors/preview", ha_sensors_preview),
         Route("/api/ha/setup", ha_setup),
         Route("/api/ha/cards", ha_cards_list),
         Route("/api/ha/cards", ha_cards_create, methods=["POST"]),

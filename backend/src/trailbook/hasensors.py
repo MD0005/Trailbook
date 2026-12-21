@@ -1,7 +1,8 @@
 """Home Assistant sensors per person (SPEC §12c), only when running as an add-on.
 
 Every person with activities gets the sensors of `KINDS` (VO2 max only when a watch estimated
-it), switched on until the person switches one off (Home Assistant › Sensors). `publish` sends
+it), switched on until the person switches one off (Home Assistant › Sensors), and the ones added
+there (sport, measure and period of the person's choice: `MEASURES`, `PERIODS`). `publish` sends
 the states that changed or that Home Assistant lost (a pushed state does not survive a restart
 of Home Assistant), removes the sensors that are off or whose person is gone, and imports each
 sensor's history into Home Assistant's long-term statistics: one value a day since the
@@ -20,13 +21,15 @@ import threading
 import unicodedata
 from datetime import date, timedelta
 
-from . import analysis, db, hacards, homeassistant
+from . import analysis, db, hacards, homeassistant, sports
 
 log = logging.getLogger("trailbook.hasensors")
 
 OFF_SETTING = "ha_sensors_off"  # ["<person id>/<key>"]: switched off by the person
+CUSTOM_SETTING = "ha_sensors_custom"  # [{"person", "sport", "measure", "period"}]: added ones
 SENT_SETTING = "ha_sensors_sent"  # {entity id: {"state": hash, "years": {year: hash}}}
 WINDOW_DAYS = 28
+LATEST = "latest"  # the period of a sensor that shows the latest activity
 VO2_UNIT = "mL/(kg·min)"
 STAT_HOUR = "T12:00:00+00:00"  # the hour a day's value is filed under (that day almost anywhere)
 MEAN_ARITHMETIC = 1  # Home Assistant's StatisticMeanType
@@ -161,6 +164,247 @@ def _list(c: sqlite3.Connection, key: str) -> list:
     return json.loads(db.get_setting(c, key) or "[]")
 
 
+# ---- sensors a person adds (Home Assistant › Sensors › Add sensor) ----
+
+# measure -> (name, unit, icon, decimals, how activities add up, SQL value).
+# "sum" adds up, "mean" is weighted by the activity's time, "max" is the highest.
+MEASURES = {
+    "distance": ("Distance", "km", "mdi:map-marker-distance", 1, "sum", "distance_m / 1000"),
+    "time": ("Time", "h", "mdi:timer-outline", 1, "sum", "time_s / 3600"),
+    "ascent": ("Elevation gain", "m", "mdi:elevation-rise", 0, "sum", "ascent_m"),
+    "count": ("Activity count", None, "mdi:counter", 0, "sum", "1"),
+    "calories": ("Calories", "kcal", "mdi:fire", 0, "sum", "calories"),
+    "load": ("Training load", None, "mdi:weight-lifter", 0, "sum", "load"),
+    "avg_hr": ("Average heart rate", "bpm", "mdi:heart-pulse", 0, "mean", "avg_hr"),
+    "max_hr": ("Maximum heart rate", "bpm", "mdi:heart-pulse", 0, "max", "max_hr"),
+    "avg_power": ("Average power", "W", "mdi:flash", 0, "mean", "avg_power"),
+    "avg_speed": ("Average speed", "km/h", "mdi:speedometer", 1, "mean", "avg_speed * 3.6"),
+}
+# period -> (name, in the sensor's name, in its tooltip)
+PERIODS = {
+    "week": ("This week", "this week", "since Monday"),
+    "month": ("This month", "this month", "since the 1st of the month"),
+    "year": ("This year", "this year", "since 1 January"),
+    "7d": ("Last 7 days", "7 days", "in the last 7 days, today included"),
+    "28d": ("Last 4 weeks", "4 weeks", "in the last 28 days, today included"),
+    "all_time": ("All time", "all time", "since the first activity"),
+    LATEST: ("Latest activity", "latest activity", "of the latest activity"),
+}
+ROLLING = {"7d": 7, "28d": 28}
+# Home Assistant's class of a unit: (device class of the state, unit class of the statistics)
+UNIT_CLASSES = {
+    "km": ("distance", "distance"),
+    "m": ("distance", "distance"),
+    "h": ("duration", "duration"),
+    "W": ("power", "power"),
+    "km/h": ("speed", "speed"),
+    "kcal": (None, "energy"),
+}
+
+
+def _sport_name(sport: str) -> str | None:
+    """The name of a sport choice: "" (all), a group ("g:ride") or a type ("t:mtb_ride")."""
+    kind, _, key = sport.partition(":")
+    if not sport:
+        return "All activities"
+    if kind == "g" and key in sports.GROUPS:
+        return sports.GROUPS[key][0]
+    if kind == "t" and key in sports.TYPES:
+        return sports.TYPES[key].en
+    return None
+
+
+def _custom_spec(sport, measure, period) -> dict | None:
+    """What a sensor of these choices is called, or None when there is no such sensor. The keys
+    follow KINDS, so a choice that is built in gets the built-in sensor's key."""
+    if not all(isinstance(x, str) for x in (sport, measure, period)):
+        return None
+    sport_name = _sport_name(sport)
+    if sport_name is None or measure not in MEASURES or period not in PERIODS:
+        return None
+    if measure == "count" and period == LATEST:
+        return None  # always 1
+    name, unit, icon, decimals, _, _ = MEASURES[measure]
+    part = sport.partition(":")[2]
+    if sport.startswith("t:") and part in sports.GROUPS:
+        part += "_type"  # the type `run` next to the group `run`
+    if measure == "distance":
+        what = sport_name  # as the built-in ones: "Cycling, this month"
+    else:
+        what = f"{sport_name} {name[0].lower()}{name[1:]}" if sport else name
+    return {
+        "key": "_".join(x for x in (part, measure, period) if x),
+        "name": f"{what}, {PERIODS[period][1]}",
+        "tip": f"{name} {PERIODS[period][2]}: {sport_name[0].lower()}{sport_name[1:]}.",
+        "unit": unit,
+        "icon": icon,
+        "decimals": decimals,
+        "sport": sport,
+        "measure": measure,
+        "period": period,
+    }
+
+
+def custom_options(c: sqlite3.Connection) -> dict:
+    """What Add sensor offers: the measures, the periods and each person's own sports (the
+    groups, then the types of a group with more than one name)."""
+    people = {}
+    for pid, _, _ in _persons(c):
+        found: dict[str, set[str]] = {}
+        for r in c.execute(
+            """SELECT DISTINCT category, activity_type FROM activities
+               WHERE person_id = ? AND NOT excluded""",
+            (pid,),
+        ):
+            found.setdefault(r["category"], set()).add(r["activity_type"])
+        choices = [["", _sport_name("")]]
+        for group, (label, _) in sports.GROUPS.items():
+            if group not in found:
+                continue
+            choices.append([f"g:{group}", label])
+            choices += [
+                [f"t:{t.key}", t.en]
+                for t in sports.TYPES.values()
+                if t.group == group and t.key in found[group] and t.en != label
+            ]
+        people[pid] = choices
+    return {
+        "measures": [[k, v[0]] for k, v in MEASURES.items()],
+        "periods": [[k, v[0]] for k, v in PERIODS.items()],
+        "sports": people,
+    }
+
+
+def _custom(c: sqlite3.Connection) -> list[dict]:
+    return _list(c, CUSTOM_SETTING)
+
+
+def _custom_specs(c: sqlite3.Connection, person_id: str) -> list[dict]:
+    found = (
+        _custom_spec(x["sport"], x["measure"], x["period"])
+        for x in _custom(c)
+        if x["person"] == person_id
+    )
+    return [x for x in found if x]
+
+
+def _add(how: str, a: tuple, b: tuple) -> tuple:
+    """Two parts of a period as one: (value, weight); weight 0 = nothing measured."""
+    return (max(a[0], b[0]) if how == "max" else a[0] + b[0], a[1] + b[1])
+
+
+def custom_series(
+    c: sqlite3.Connection, person_id: str, today: date, spec: dict
+) -> list[tuple[date, float | None, dict]]:
+    """[(day, value, attributes)] of one added sensor at the end of every day from the person's
+    first activity to `today`. An average or a maximum of nothing measured is None (a sum is 0),
+    and so is the latest activity's value when it was not measured."""
+    _, _, _, decimals, how, sql = MEASURES[spec["measure"]]
+    period = spec["period"]
+    kind, _, key = spec["sport"].partition(":")
+    rows = c.execute(
+        f"""SELECT {analysis.LOCAL_DAY_SQL} AS day, category, activity_type, excluded,
+                   {sql} AS value, time_s
+            FROM activities WHERE person_id = ? ORDER BY start_time_utc, id""",
+        (person_id,),
+    ).fetchall()
+    if not rows:
+        return []
+    zero = (0.0, 0.0)
+    days: dict[date, tuple] = {}
+    latest: dict[date, float | None] = {}
+    for r in rows:
+        if r["excluded"] or (key and r["category" if kind == "g" else "activity_type"] != key):
+            continue
+        day, value = date.fromisoformat(r["day"]), r["value"]
+        latest[day] = value
+        if value is None:
+            continue
+        weight = (r["time_s"] or 0.0) if how == "mean" else 1.0
+        if weight > 0:
+            part = (value * weight if how == "mean" else value, weight)
+            days[day] = _add(how, days.get(day, zero), part)
+
+    def result(total: tuple) -> float | None:
+        if how == "sum":
+            return total[0]
+        if not total[1]:
+            return None
+        return total[0] / total[1] if how == "mean" else total[0]
+
+    out: list[tuple[date, float | None, dict]] = []
+    total, value, attributes = zero, None, {}
+    day = date.fromisoformat(rows[0]["day"])
+    while day <= today:
+        if period == LATEST:
+            if day in latest:
+                value, attributes = latest[day], {"date": day.isoformat()}
+        elif period in ROLLING:
+            total = zero
+            for back in range(ROLLING[period]):
+                total = _add(how, total, days.get(day - timedelta(days=back), zero))
+            value = result(total)
+        else:
+            if (
+                (period == "week" and day.weekday() == 0)
+                or (period == "month" and day.day == 1)
+                or (period == "year" and day.month == day.day == 1)
+            ):
+                total = zero
+            total = _add(how, total, days.get(day, zero))
+            value = result(total)
+        shown = None if value is None else round(value, decimals or None)  # 0 decimals: an int
+        out.append((day, shown, attributes))
+        day += timedelta(days=1)
+    return out
+
+
+def preview_custom(c: sqlite3.Connection, person_id: str, sport, measure, period) -> dict | None:
+    """The sensor these choices make, before it is added; `exists` when it is there already."""
+    spec = _custom_spec(sport, measure, period)
+    slugs = {pid: name_part for pid, _, name_part in _persons(c)}
+    if not spec or person_id not in slugs:
+        return None
+    history = custom_series(c, person_id, date.today(), spec)
+    return {
+        **spec,
+        "entity_id": f"sensor.trailbook_{slugs[person_id]}_{spec['key']}",
+        "value": history[-1][1] if history else None,
+        "exists": spec["key"] in KINDS or any(
+            x["key"] == spec["key"] for x in _custom_specs(c, person_id)
+        ),
+    }  # fmt: skip
+
+
+def add_custom(c: sqlite3.Connection, person_id: str, sport, measure, period) -> bool | None:
+    """Add a sensor, switched on. None: no such person or choice; False: it is there already."""
+    found = preview_custom(c, person_id, sport, measure, period)
+    if found is None:
+        return None
+    if found["exists"]:
+        return False
+    one = {"person": person_id, "sport": sport, "measure": measure, "period": period}
+    off = [x for x in _list(c, OFF_SETTING) if x != f"{person_id}/{found['key']}"]
+    db.set_setting(c, OFF_SETTING, json.dumps(off))
+    db.set_setting(c, CUSTOM_SETTING, json.dumps([*_custom(c), one]))
+    return True
+
+
+def remove_custom(c: sqlite3.Connection, person_id: str, key: str) -> bool:
+    """Take an added sensor off the list. False when there is none (a built-in one stays)."""
+
+    def this(x: dict) -> bool:
+        spec = _custom_spec(x["sport"], x["measure"], x["period"])
+        return x["person"] == person_id and spec is not None and spec["key"] == key
+
+    before = _custom(c)
+    kept = [x for x in before if not this(x)]
+    if len(kept) == len(before):
+        return False
+    db.set_setting(c, CUSTOM_SETTING, json.dumps(kept))
+    return True
+
+
 def sensors(c: sqlite3.Connection, today: date | None = None) -> list[dict]:
     """Every sensor there is, on or off: what it shows, its value now and its history."""
     today = today or date.today()
@@ -168,16 +412,20 @@ def sensors(c: sqlite3.Connection, today: date | None = None) -> list[dict]:
     out = []
     for pid, label, name_part in _persons(c):
         values = series(c, pid, today)
-        for key, (name, unit, icon, tip) in KINDS.items():
-            history = values[key]
+        kinds = [(key, *kind, 1, False, values[key]) for key, kind in KINDS.items()]
+        for x in _custom_specs(c, pid):
+            kinds.append((x["key"], x["name"], x["unit"], x["icon"], x["tip"], x["decimals"],
+                          True, custom_series(c, pid, today, x)))  # fmt: skip
+        for key, name, unit, icon, tip, decimals, custom, history in kinds:
             if not history:
                 continue
             _, value, extra = history[-1]
+            device_class = UNIT_CLASSES.get(unit, (None, None))[0]
             attributes = {
                 "friendly_name": f"Trailbook {label} {name}",
-                "unit_of_measurement": unit,
+                **({"unit_of_measurement": unit} if unit else {}),
                 "state_class": "measurement",
-                **({"device_class": "distance"} if unit == "km" else {}),
+                **({"device_class": device_class} if device_class else {}),
                 "icon": icon,
                 **extra,
             }
@@ -185,6 +433,7 @@ def sensors(c: sqlite3.Connection, today: date | None = None) -> list[dict]:
                 "person": pid, "person_label": label, "key": key,
                 "entity_id": f"sensor.trailbook_{name_part}_{key}",
                 "name": name, "tip": tip, "unit": unit, "value": value,
+                "decimals": decimals, "custom": custom,
                 "enabled": f"{pid}/{key}" not in off,
                 "attributes": attributes, "history": [(d, v) for d, v, _ in history],
             })  # fmt: skip
@@ -211,7 +460,7 @@ def _changed_years(item: dict, today: date, sent: dict) -> dict[str, tuple[str, 
     have as they are now. Today is left to Home Assistant's own recording."""
     years: dict[str, list] = {}
     for day, value in item["history"]:
-        if day < today:
+        if day < today and value is not None:
             years.setdefault(str(day.year), []).append((day.isoformat(), value))
     out = {}
     for year, rows in years.items():
@@ -234,7 +483,7 @@ def _import_history(items: list[dict], today: date, sent: dict) -> None:
             metadata = {
                 "statistic_id": item["entity_id"], "source": "recorder", "name": None,
                 "unit_of_measurement": item["unit"], "mean_type": MEAN_ARITHMETIC,
-                "unit_class": "distance" if item["unit"] == "km" else None, "has_sum": False,
+                "unit_class": UNIT_CLASSES.get(item["unit"], (None, None))[1], "has_sum": False,
             }  # fmt: skip
             for year, (digest, stats) in sorted(years.items()):
                 ws.call({"type": "recorder/import_statistics", "metadata": metadata,
@@ -274,7 +523,8 @@ def _publish(c: sqlite3.Connection, today: date) -> int:
             digest = _hash([item["value"], item["attributes"]])
             if present and entry["state"] == digest:
                 continue
-            if not homeassistant.set_state(entity_id, str(item["value"]), item["attributes"]):
+            state = "unknown" if item["value"] is None else str(item["value"])
+            if not homeassistant.set_state(entity_id, state, item["attributes"]):
                 return pushed
             entry["state"] = digest
             pushed += 1

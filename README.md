@@ -32,7 +32,6 @@ export, FIT/GPX/TCX files) are there to bring in older history or a second devic
 - [AI assistant (MCP)](#ai-assistant-mcp)
 - [Updating](#updating)
 - [Privacy](#privacy)
-- [In development](#in-development)
 - [Development](#development)
 - [Support](#support)
 - [Trademarks](#trademarks)
@@ -303,7 +302,7 @@ Trailbook creates sensors for every person by itself, for example
 time. Their
 history since the first activity goes into Home Assistant's long-term statistics. See the list,
 with what each one counts, under **Home Assistant › Sensors**, and switch off the ones you do
-not want.
+not want. **Add sensor** makes more: pick the sport, the measure and the period.
 
 ### Records
 
@@ -415,11 +414,6 @@ with Trailbook ([GeoNames](https://www.geonames.org/), CC BY 4.0).
 
 An [AI assistant](#ai-assistant-mcp), when you connect one, sends what it reads to its
 provider.
-
-## In development
-
-- 🚧 **More sources** — further services under *Settings › Other sources*.
-- 🚧 **Home Assistant automations** — start an import from an automation.
 
 ## Development
 

@@ -794,7 +794,9 @@ All JSON, prefix `/api`. Read endpoints accept `person`, `from`, `to`, `category
 | GET | `/equipment/sensors` | Home Assistant's gear sensors that can be added. |
 | GET / PUT | `/thumbs`, `/thumbs/settings`, `/thumbs/{theme}/{id}` | Activity thumbnails (`thumbs.py`): their look (one for everyone, light and dark apart) and the images the browser drew. |
 | GET | `/storage` | Settings › General › Storage: files and bytes by place, and the totals. |
-| GET/PUT | `/ha/sensors` | The sensors of §12c with their values / switch one on or off (`person`, `key`, `enabled`). |
+| GET/PUT | `/ha/sensors` | The sensors of §12c with their values and what *Add sensor* offers / switch one on or off (`person`, `key`, `enabled`). |
+| POST/DELETE | `/ha/sensors` | Add a sensor (`person`, `sport`, `measure`, `period`; 409: it is there already) / remove an added one (`?person=&key=`). |
+| GET | `/ha/sensors/preview` | The sensor these choices make: name, entity id, value now, `exists`. |
 | GET | `/ha/setup` | Add-on or not, what the last install of the dashboard card did, the card's resource URL (§12b). |
 | GET/POST | `/ha/cards` | Dashboard cards / make one (`name`, `kind`, `config`; the id comes from the name). |
 | GET/PUT/DELETE | `/ha/cards/{id}` | One card / change its name, kind or config (the id stays) / delete it. |
@@ -1738,6 +1740,13 @@ workouts* on. Code: `planner.py` (workouts, estimates, text), `icu.py` (key, syn
   an **On / Off** badge; the row's tooltip says what it counts. A sensor is **on when it
   appears** (also when it comes back); only the person switches it off (setting
   `ha_sensors_off`).
+- **Added sensors:** *Add sensor* under each person's table opens a window with three badges —
+  Sport (all, the groups and types the person has activities of), Measure, Period — and shows the
+  sensor they make (name, entity id, value now) before it is added. The name and the entity id
+  come from the choices, by the pattern of the built-in ones; a choice that is on the list
+  already, built in too, cannot be added. An added sensor is on, has *Remove* next to On / Off
+  and cannot be edited (another choice is another entity). Setting `ha_sensors_custom`: person,
+  sport, measure, period. An average or a maximum of nothing measured is `unknown`, a sum is 0.
 - **When:** after each import run (`cli.cmd_import`), at once after a switch, and every 5 min
   from the API process (new day, edits, deletions, an HA restart). Only changed or lost states
   are sent; removed ones are deleted (`DELETE /api/states/<id>`). What was sent is the setting

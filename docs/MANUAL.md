@@ -1517,6 +1517,21 @@ underscores (`Michał Nowak` → `michal_nowak`); renaming the person changes on
 
 - The sports are the activity groups of the app (running includes treadmill, trail and virtual
   runs). Activities excluded from the statistics add no distance. Values have one decimal.
+- **Add sensor** (under each person's list) makes more of them, for that person: a sport, a
+  measure and a period. The key is `<sport>_<measure>_<period>` (`ride_ascent_year`; all
+  activities: no sport part). **Remove** takes an added one off the list; off or removed, its
+  statistics stay in Home Assistant.
+
+| Measure | Value over the period |
+|---|---|
+| Distance (km), Time (h, without pauses), Elevation gain (m), Calories (kcal), Training load, Activity count | The sum; 0 without activities. |
+| Average heart rate, power, speed | The activities' averages weighted by their time; activities without the measurement are left out. |
+| Maximum heart rate | The highest of the activities. |
+
+- Periods: this week (from Monday), this month, this year, the last 7 or 28 days with today
+  included, all time, or the latest activity of the sport (its own value; attribute `date`; not
+  for the activity count). An average, a maximum or a latest activity with nothing measured is
+  `unknown`, and its history has no value on such days.
 - **Sent** after each import, then checked every 5 minutes: a new day, an edited or deleted
   activity, or a restart of Home Assistant (which forgets pushed states) is caught up then.
 - **History**: each sensor's value at the end of every day since the person's first activity
