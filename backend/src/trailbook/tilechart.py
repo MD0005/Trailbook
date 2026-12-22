@@ -12,7 +12,8 @@ in the style of the activity charts but without numbers: only what the shape nee
   on a plain background (no route: heart rate blocks, else speed, else the page's sport icon).
 - Without the data a kind needs: speed over time.
 
-Pure Python over the stored streams, computed when the tiles ask for it.
+Pure Python over the stored streams, computed when the tiles first ask for it and kept
+(actcache.py).
 """
 
 from __future__ import annotations
@@ -20,8 +21,9 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
+from dataclasses import astuple
 
-from . import analysis, streams, workout
+from . import actcache, analysis, streams, workout
 
 POINTS = 80  # profile points across a tile
 
@@ -185,6 +187,7 @@ def hr_blocks(
     a: sqlite3.Row,
     splits: list | None = None,
     share: float = DEFAULT_SHARE,
+    th: analysis.Thresholds | None = None,
 ) -> dict | None:
     """Blocks over time: width = time, height = average heart rate on a scale
     from the resting to the maximum HR, colour = its heart rate zone. The sections between the
@@ -203,7 +206,7 @@ def hr_blocks(
     if any(hr):
         vals, top, hyst = hr, _hr_max(zones, a, hr), HYSTERESIS_BPM
         # the scale starts at the resting heart rate (watch, else the person's, else a default)
-        rest = analysis.activity_thresholds(conn, a).hr_rest or 0
+        rest = (th or analysis.activity_thresholds(conn, a)).hr_rest or 0
     else:
         as_hr = _power_as_hr(zones) if any(pw) else None
         if as_hr is None:
@@ -238,14 +241,16 @@ def hr_blocks(
             "power": not hr_raw}  # fmt: skip
 
 
-def interval_blocks(conn: sqlite3.Connection, a: sqlite3.Row) -> dict | None:
+def interval_blocks(
+    conn: sqlite3.Connection, a: sqlite3.Row, th: analysis.Thresholds | None = None
+) -> dict | None:
     """`hr_blocks` over the interval sections: the person's saved lines, else the detected."""
     saved = json.loads(a["section_lines"]) if a["section_lines"] else None
     if saved and saved.get("kind") == "intervals":
         splits = saved["splits"]
     else:
-        splits = workout.interval_splits(conn, a["id"])["splits"]
-    return hr_blocks(conn, a, splits) if splits else None
+        splits = workout.interval_splits(conn, a["id"], th)["splits"]
+    return hr_blocks(conn, a, splits, th=th) if splits else None
 
 
 def track(conn: sqlite3.Connection, a: sqlite3.Row, points: int = TRACK_POINTS) -> dict | None:
@@ -288,23 +293,40 @@ def speed_profile(conn: sqlite3.Connection, a: sqlite3.Row) -> dict | None:
     return {"kind": "speed", "speed": prof} if prof else None
 
 
-def tile_chart(conn: sqlite3.Connection, activity_id: int) -> dict | None:
-    """The chart payload for one tile (see the module docstring), or None without data."""
-    a = conn.execute(
+def _activity(conn: sqlite3.Connection, activity_id: int) -> sqlite3.Row | None:
+    return conn.execute(
         """SELECT *, COALESCE(workout_override, workout) AS kind
            FROM activities WHERE id = ?""",
         (activity_id,),
     ).fetchone()
+
+
+def tile_chart(
+    conn: sqlite3.Connection, activity_id: int, cache: dict | None = None
+) -> dict | None:
+    """The chart payload for one tile (see the module docstring), or None without data. `cache`
+    keeps the person's thresholds between the tiles of a page (analysis.activity_thresholds)."""
+    a = _activity(conn, activity_id)
+    if a is None:
+        return None
+    th = analysis.activity_thresholds(conn, a, cache)
+    return actcache.value(
+        conn, activity_id, "tile", astuple(th), lambda: _draw(conn, activity_id, th)
+    )
+
+
+def _draw(conn: sqlite3.Connection, activity_id: int, th: analysis.Thresholds) -> dict | None:
+    a = _activity(conn, activity_id)
     if a is None:
         return None
     if a["kind"] == "intervals":
-        chart = interval_blocks(conn, a) or hr_blocks(conn, a)
+        chart = interval_blocks(conn, a, th) or hr_blocks(conn, a, th=th)
     elif a["kind"] == "hills":
         chart = altitude_profile(conn, a)
     elif a["kind"] == "commute" or a["kind"] is None:
         # commutes, and sports without a training type (motor sports, other…): the route alone;
         # without a route the heart rate, else the speed, else nothing (the page shows the icon)
-        chart = track(conn, a) or hr_blocks(conn, a)
+        chart = track(conn, a) or hr_blocks(conn, a, th=th)
     else:  # Easy, Long, Tempo, Race, team and racket sports: the phases of the session
-        chart = hr_blocks(conn, a, share=BLOCK_SHARE.get(a["kind"], DEFAULT_SHARE))
+        chart = hr_blocks(conn, a, share=BLOCK_SHARE.get(a["kind"], DEFAULT_SHARE), th=th)
     return chart or speed_profile(conn, a)

@@ -23,7 +23,7 @@ import math
 import sqlite3
 from datetime import date, timedelta
 
-from . import analysis, planner, streams
+from . import actcache, analysis, planner, streams
 
 # Share of easy / moderate / hard time each model asks for.
 MODELS = {
@@ -58,6 +58,12 @@ def limits(th: analysis.Thresholds) -> tuple[float, float] | None:
 
 def _by_limits(conn: sqlite3.Connection, activity_id: int, lims: tuple) -> list[float] | None:
     """Seconds easy / moderate / hard from the heart rate stream, or None without one."""
+    return actcache.value(
+        conn, activity_id, "levels", lims, lambda: _read_levels(conn, activity_id, lims)
+    )
+
+
+def _read_levels(conn: sqlite3.Connection, activity_id: int, lims: tuple) -> list[float] | None:
     ch = {
         r["channel"]: streams.decode(r["encoding"], r["data"])
         for r in conn.execute(

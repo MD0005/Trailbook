@@ -163,19 +163,20 @@ async function haAutomationTab(el) {
 
 // ---- Sensors: what the app sends to Home Assistant (hasensors.py) --------------------------
 
-const haSensorValue = (s) => (s.value == null ? "–" : `${num(s.value, s.decimals)}${s.unit && !s.unit.startsWith("mL") ? ` ${s.unit}` : ""}`);
+// The state: a number with its unit; an activity sensor's is the activity's name.
+const haSensorValue = (s) => (s.value == null ? "–" : s.activity != null ? esc(s.value) : `${num(s.value, s.decimals)}${s.unit && !s.unit.startsWith("mL") ? ` ${s.unit}` : ""}`);
 
 // A card per person: each sensor with its entity id, value now and an On / Off badge; the ones
-// the person added have Remove too. Under them Add sensor.
+// the person added have Remove too. Under them Add summary sensor and Add activity sensor.
 async function haSensorsTab(el) {
   const { addon, sensors, options } = await api("ha/sensors");
   const people = [...new Map(sensors.map((s) => [s.person, s.person_label]))];
   const line = (s) => `<tr data-tip="${esc(s.tip)}">
-      <td><b>${esc(s.name)}</b></td><td><code>${esc(s.entity_id)}</code></td><td class="num">${haSensorValue(s)}</td>
+      <td><b>${esc(s.name)}</b></td><td><code>${esc(s.entity_id)}</code></td><td class="num"${s.activity != null && s.value ? ` data-tip="${esc(s.value)}"` : ""}>${haSensorValue(s)}</td>
       <td class="actions">${s.custom ? `<button class="badge" data-sensor-del="${esc(s.entity_id)}">Remove</button>` : ""}<button class="badge ${s.enabled ? "on" : ""}" data-sensor="${esc(s.entity_id)}" aria-pressed="${s.enabled}">${s.enabled ? "On" : "Off"}</button></td></tr>`;
   el.innerHTML = `${people.map(([pid, label]) => `<div class="card"><h3>${esc(label)}</h3><div class="table-wrap"><table class="ha-sensors">
       <tbody>${sensors.filter((s) => s.person === pid).map(line).join("")}</tbody></table></div>
-      <div class="card-row"><button class="badge" data-sensor-add="${esc(pid)}">Add sensor</button></div></div>`).join("")
+      <div class="card-row"><button class="badge" data-sensor-add="${esc(pid)}">Add summary sensor</button><button class="badge" data-sensor-act="${esc(pid)}">Add activity sensor</button></div></div>`).join("")
       || `<div class="card">${hint("No sensors yet: they appear with the first activities.")}</div>`}`;
   el.querySelectorAll("[data-sensor]").forEach((b) => b.onclick = async () => {
     const s = sensors.find((x) => x.entity_id === b.dataset.sensor);
@@ -187,11 +188,12 @@ async function haSensorsTab(el) {
   });
   el.querySelectorAll("[data-sensor-del]").forEach((b) => b.onclick = async () => {
     const s = sensors.find((x) => x.entity_id === b.dataset.sensorDel);
-    if (!confirm(`Remove the sensor "${s.name}"? Its statistics stay in Home Assistant.`)) return;
+    if (!confirm(`Remove the sensor "${s.name}"?${s.activity != null ? "" : " Its statistics stay in Home Assistant."}`)) return;
     await api(`ha/sensors?${new URLSearchParams({ person: s.person, key: s.key })}`, { method: "DELETE" });
     haSensorsTab(el);
   });
   el.querySelectorAll("[data-sensor-add]").forEach((b) => b.onclick = () => haSensorDialog(el, b.dataset.sensorAdd, options, addon));
+  el.querySelectorAll("[data-sensor-act]").forEach((b) => b.onclick = () => haSensorDialog(el, b.dataset.sensorAct, options, addon, true));
 }
 
 // The sports in groups, as the Type filter of Activities: a whole group or one type of it.
@@ -201,15 +203,20 @@ function haSportList(name, options, current) {
   return `<div class="tyf-list ha-sports">${groups.map((g) => `<div class="tyf-group">${pickList(name, g, current, () => "", (v) => (v.startsWith("t:") ? typeIcon(v.slice(2)) : ""))}</div>`).join("")}</div>`;
 }
 
-// Add sensor: the sport, the measure and the period; under them the sensor they make.
-function haSensorDialog(el, personId, options, addon) {
-  const pick = { sport: "", measure: "distance", period: "month" };
-  const lists = { sport: options.sports[personId], measure: options.measures, period: options.periods };
+// Add summary sensor: the sport, the measure and the period. Add activity sensor (`activity`):
+// the sport, which of the latest activities, with the route or not. Under them the sensor
+// they make.
+function haSensorDialog(el, personId, options, addon, activity = false) {
+  const pick = activity ? { sport: "", activity: 0, map: true } : { sport: "", measure: "distance", period: "month" };
+  const lists = activity ? { sport: options.sports[personId], activity: options.activities, map: HA_ON }
+    : { sport: options.sports[personId], measure: options.measures, period: options.periods };
+  const labels = activity ? [["sport", "Sport"], ["activity", "Activity"], ["map", "Map"]] : [["sport", "Sport"], ["measure", "Measure"], ["period", "Period"]];
   const dlg = document.createElement("dialog");
   dlg.className = "wo-dialog ha-dialog ha-sensor-dialog";
-  dlg.innerHTML = `<div class="wo-head"><h3>New sensor <span class="title-note">(${esc(personLabel(personId))})</span></h3></div>
+  dlg.innerHTML = `<div class="wo-head"><h3>${activity ? "New activity sensor" : "New summary sensor"} <span class="title-note">(${esc(personLabel(personId))})</span></h3></div>
     <div class="badges" data-opts></div>
     <div class="ha-sensor-new" data-new></div>
+    ${activity ? hint("Distance, time, heart rate and the other values are its attributes; Map adds the route.") : ""}
     ${addon ? hint("Shows up in Home Assistant within seconds; after a restart of Home Assistant, within 5 minutes.") : ""}
     <div class="wo-foot"><span class="spacer"></span>
       <button type="button" class="badge" data-cancel>Cancel</button>
@@ -219,13 +226,19 @@ function haSensorDialog(el, personId, options, addon) {
   const add = dlg.querySelector("[data-add]"), box = dlg.querySelector("[data-new]"), bar = dlg.querySelector("[data-opts]");
   let asked = 0; // only the answer to the last choice is shown
   const draw = async () => {
-    // the number of the latest activity is always 1: not offered
-    lists.period = options.periods.filter(([v]) => pick.measure !== "count" || v !== "latest");
-    if (!lists.period.some(([v]) => v === pick.period)) pick.period = "month";
-    bar.innerHTML = [["sport", "Sport"], ["measure", "Measure"], ["period", "Period"]].map(([key, label]) =>
+    if (!activity) {
+      // the number of the latest activity is always 1: not offered
+      lists.period = options.periods.filter(([v]) => pick.measure !== "count" || v !== "latest");
+      if (!lists.period.some(([v]) => v === pick.period)) pick.period = "month";
+    }
+    bar.innerHTML = labels.map(([key, label]) =>
       badgeHtml(`has-${key}`, label, esc(haLabel(lists[key], pick[key])), { panel: (key === "sport" ? haSportList : pickList)(`has.${key}`, lists[key], pick[key]) })).join("");
     bindBadges(dlg);
-    bar.querySelectorAll("[data-pick]").forEach((b) => b.onclick = () => { pick[b.dataset.pick.slice(4)] = b.dataset.value; draw(); });
+    bar.querySelectorAll("[data-pick]").forEach((b) => b.onclick = () => {
+      const key = b.dataset.pick.slice(4), v = b.dataset.value;
+      pick[key] = key === "activity" ? +v : key === "map" ? v === "true" : v;
+      draw();
+    });
     const n = ++asked;
     add.disabled = true;
     const s = await api(`ha/sensors/preview?${new URLSearchParams({ person: personId, ...pick })}`);

@@ -1310,6 +1310,38 @@ MIGRATIONS: list[str] = [
      WHERE category = 'run' AND person_id IN
            (SELECT person_id FROM activities WHERE category = 'run' AND watch_ftp = 200);
     """,
+    # v76 — values worked out of an activity's streams, kept ready for the pages (actcache.py).
+    # Any change of the activity, its laps or its streams deletes them.
+    """
+    CREATE TABLE activity_cache (
+        activity_id INTEGER NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+        kind        TEXT NOT NULL,          -- tile | levels
+        stamp       TEXT NOT NULL,          -- JSON [actcache.STAMP, what else it depends on]
+        data        TEXT NOT NULL,          -- JSON
+        PRIMARY KEY (activity_id, kind)
+    ) WITHOUT ROWID;
+    CREATE TRIGGER activity_cache_activities_update AFTER UPDATE ON activities BEGIN
+        DELETE FROM activity_cache WHERE activity_id = NEW.id;
+    END;
+    CREATE TRIGGER activity_cache_streams_insert AFTER INSERT ON streams BEGIN
+        DELETE FROM activity_cache WHERE activity_id = NEW.activity_id;
+    END;
+    CREATE TRIGGER activity_cache_streams_update AFTER UPDATE ON streams BEGIN
+        DELETE FROM activity_cache WHERE activity_id = NEW.activity_id;
+    END;
+    CREATE TRIGGER activity_cache_streams_delete AFTER DELETE ON streams BEGIN
+        DELETE FROM activity_cache WHERE activity_id = OLD.activity_id;
+    END;
+    CREATE TRIGGER activity_cache_laps_insert AFTER INSERT ON laps BEGIN
+        DELETE FROM activity_cache WHERE activity_id = NEW.activity_id;
+    END;
+    CREATE TRIGGER activity_cache_laps_update AFTER UPDATE ON laps BEGIN
+        DELETE FROM activity_cache WHERE activity_id = NEW.activity_id;
+    END;
+    CREATE TRIGGER activity_cache_laps_delete AFTER DELETE ON laps BEGIN
+        DELETE FROM activity_cache WHERE activity_id = OLD.activity_id;
+    END;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

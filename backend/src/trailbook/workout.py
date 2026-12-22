@@ -1171,7 +1171,9 @@ def split_points(bouts: list, min_gap: int = 5) -> list:
     return pts
 
 
-def interval_splits(conn: sqlite3.Connection, activity_id: int) -> dict:
+def interval_splits(
+    conn: sqlite3.Connection, activity_id: int, th: analysis.Thresholds | None = None
+) -> dict:
     """Section lines of an interval workout, in seconds from the start: every work bout's start
     and end (`sections`). Runs are cut by their speed (what the runner sees as pace; running
     power drops on a fast downhill), other sports by their interval channel (`_channel`).
@@ -1182,7 +1184,7 @@ def interval_splits(conn: sqlite3.Connection, activity_id: int) -> dict:
     if not _measured(fam) or fam == "game":
         return empty
     f = _features_of(conn, a)
-    th = analysis.activity_thresholds(conn, a)
+    th = th or analysis.activity_thresholds(conn, a)
     lt = sport_lthr(th, PROFILES[fam])
     ch = _channel(f, a, lt, any(v for v in f.hr))
     if fam == "run" and any(f.spd):

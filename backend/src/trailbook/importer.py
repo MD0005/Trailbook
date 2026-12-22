@@ -41,8 +41,9 @@ TRACK_TOLERANCE_M = 5.0
 # across 180° goes the short way
 TILES_VERSION = 3
 WATCH_VERSION = 1  # watch thresholds read from the FIT file, see backfill_watch
-# values read from the FIT file again, see backfill_metrics; 2: battery of the devices
-METRICS_VERSION = 2
+# values read from the FIT file again, see backfill_metrics; 2: battery of the devices;
+# 3: the steps of activities on foot and of team and racket sports
+METRICS_VERSION = 3
 
 STATUSES = ("new", "imported", "skipped", "duplicate", "error", "missing", "removed")
 
@@ -390,7 +391,7 @@ def backfill_metrics(
     conn: sqlite3.Connection, root: Path | None, uploads_dir: Path | None = None, progress=None
 ) -> int:
     """Garmin's own values of each activity from its FIT file (training effect, training load,
-    recovery time; fitfile.garmin_metrics) and its devices with their batteries, once per
+    recovery time, steps; fitfile.garmin_metrics) and its devices with their batteries, once per
     activity and METRICS_VERSION: new ones after their import, older ones the first time. What
     a file no longer gives (missing, unreadable) stays as it was; nothing else changes."""
     rows = conn.execute(

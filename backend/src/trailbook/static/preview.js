@@ -1333,7 +1333,9 @@ async function renderActivity(id, col = null) {
           <span>${a.hrr_usual != null ? `<small>usual</small> <b>${num(a.hrr_usual, 0)} bpm</b>` : "<small>no similar sessions yet</small>"}</span></span>`, "heart_rate")
       : "";
     const extra = durability || hrr; // never both: Easy and Long, or Intervals
-    const colA = [stat("Distance", a.distance_m, km(a.distance_m), "distance_total"), timeCard, calories];
+    // on foot and in team and racket sports: the steps of the file under the distance
+    const steps = ["run", "walk", "hike", "team", "racket"].includes(a.category) && fm.steps ? `<span class="tile-steps">${num(fm.steps)} steps</span>` : "";
+    const colA = [stat("Distance", a.distance_m, km(a.distance_m) + steps, "distance_total"), timeCard, calories];
     // Effect: Garmin's primary benefit (from Garmin Connect), then both scores, always visible
     const effect = te != null || an != null ? stat("Effect", "x", `<a class="chart-source tile-source" href="#/manual/effect/what" data-tip="What training effect is and how to read it, in the Manual">Garmin's estimate</a><span class="effect-lines" data-tip-html="${esc(effectTip)}">
         <b>${label ? esc(label[0].toUpperCase() + label.slice(1)) : teWord(Math.max(te ?? 0, an ?? 0))}</b>
@@ -4851,6 +4853,31 @@ new MutationObserver(() => document.body.classList.toggle("fullmap", Boolean(vie
 let pageLoader = null;
 let routeTurn = 0; // counts route() calls: a late answer for a page left meanwhile is dropped
 let APP = null; // /api/info, asked once: `ha` = running as the Home Assistant app
+const chosenPeople = () => (PAIR ? PAIR.join(",") : CURRENT !== "all" ? CURRENT : "");
+
+// What every page needs of the people chosen. A failed answer counts when it is read.
+function askShell() {
+  const chosen = chosenPeople(), who = chosen ? "?" + new URLSearchParams({ person: chosen }) : "";
+  const ui = UI.person === CURRENT ? Promise.resolve(UI.data)
+    : api("ui-settings?" + new URLSearchParams({ person: CURRENT || "all" })).catch(() => ({}));
+  const rest = Promise.all([api("types/counts" + who), api("time-range" + who).catch(timeRangeFallback), api("garmin/alerts").catch(() => null)]);
+  rest.catch(() => {});
+  return { chosen, ui, rest };
+}
+
+// The same before the people are known, with the tiles of Home: null on the first visit.
+function askEarly(section) {
+  const guess = !PAIR && !CURRENT;
+  if (guess) {
+    const last = store.get("person") || store.get("person-last");
+    if (!last || last === "all" || last.startsWith("pair:")) return null;
+    CURRENT = last;
+  }
+  const asked = { ...askShell(), guess };
+  if (section === "home" && !PAIR && CURRENT !== "all") asked.home = askHome(asked.ui);
+  return asked;
+}
+
 async function route() {
   clearTimeout(timer);
   // A page that takes long (over 0,4 s) shows the loader meanwhile; only while the old page is
@@ -4873,34 +4900,36 @@ async function route() {
   const parts = path.split("/").filter(Boolean);
   if (parts[0] !== "embed") noteTrail(location.hash || "#/home");
   try {
-    TYPES ??= await api("types");
-    APP ??= await api("info");
-    PERSONS = await api("persons");
+    // Everything is asked for at once, for the person of the last visit; asked again below when
+    // the people changed since. A browser has six requests under way at most: these first.
+    const first = Promise.all([TYPES ?? api("types"), APP ?? api("info"), api("persons")]);
+    const early = parts[0] === "embed" ? null : askEarly(parts[0] || "home");
+    [TYPES, APP, PERSONS] = await first;
+    if (early?.guess) CURRENT = null; // keepSelection chooses
     if (parts[0] === "embed") PAIR = null; // a Home Assistant card chooses its own people
-    else keepSelection();
+    else { keepSelection(); store.set("person-last", CURRENT); }
     if (parts[0] === "embed") { await renderEmbed(parts[1], params); return; } // a Home Assistant card (hacards.js)
     let section = parts[0] === "activity" || parts[0] === "together" ? "activities" : parts[0] === "segment" ? "segments" : parts[0] || "home";
     // an activity is one level below the page it was opened from: that tab's state stays for Back
     const below = parts[0] === "activity" || parts[0] === "together";
     if (!below && section !== LAST_SECTION) { for (const k of Object.keys(TAB)) delete TAB[k]; LAST_SECTION = section; }
+    const asked = early?.chosen === chosenPeople() ? early : askShell();
     if (UI.person !== CURRENT) {
-      UI.data = await api("ui-settings?" + new URLSearchParams({ person: CURRENT || "all" })).catch(() => ({}));
+      UI.data = await asked.ui;
       UI.person = CURRENT;
     }
     // Pages a pair does not have, and those that only make sense for one person.
     const single = section === "home" || section === "fitness" || section === "stats" || section === "wellbeing" || section === "sleep" || section === "gear" || section === "health";
     if (section === "compare" || (section === "ha" && !APP.ha) || (PAIR && !PAIR_PAGES.includes(section)) || (!PAIR && CURRENT === "all" && single)) { location.hash = "#/activities"; return; }
-    const chosen = PAIR ? PAIR.join(",") : CURRENT !== "all" ? CURRENT : "";
-    const who = chosen ? "?" + new URLSearchParams({ person: chosen }) : "";
     let alerts;
-    [TYPE_COUNTS, TIME_RANGE, alerts] = await Promise.all([api("types/counts" + who), api("time-range" + who).catch(timeRangeFallback), api("garmin/alerts").catch(() => null)]);
+    [TYPE_COUNTS, TIME_RANGE, alerts] = await asked.rest;
     renderHeader(section);
     renderAlerts(alerts);
     setHeaderHeight();
     if (parts[0] === "activity") await renderActivity(parts[1]);
     else if (parts[0] === "together") await renderTogether(parts[1], parts[2]);
     else if (parts[0] === "segment") await renderSegment(parts[1], params);
-    else if (section === "home") await renderHome();
+    else if (section === "home") await renderHome(asked.home);
     else if (section === "segments" && parts[1] === "new") await (parts[2] === "map" ? renderSegmentFromMap(params) : renderSegmentFromActivity(params));
     else if (section === "segments") await renderSegments(params);
     else if (section === "settings") await renderSettings(parts[1], params);

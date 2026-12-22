@@ -1176,8 +1176,9 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             ).fetchall()
             items = [dict(r) for r in rows]
             if q.get("chart") in ("pace", "chart"):  # small chart per tile (tilechart.py)
+                known: dict = {}
                 for item in items:
-                    item["tile_chart"] = tilechart.tile_chart(c, item["id"])
+                    item["tile_chart"] = tilechart.tile_chart(c, item["id"], known)
             workout_counts = {
                 (r[0] or "none"): r[1]
                 for r in c.execute(
@@ -2162,7 +2163,9 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         job.start(trigger="analysis")
         return JSONResponse(result)
 
-    async def fitness(request: Request):
+    # Plain functions (this one, recovery, calendar, suggest_next) run in a worker thread: Home asks
+    # for them together, and their work must not hold back the answers that are ready.
+    def fitness(request: Request):
         with closing(conn()) as c:
             pid = _single_person(c, request)
             series = analysis.fitness_series(analysis.daily_loads(c, pid))
@@ -2391,7 +2394,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             rows = [r for r in rows if r["day"][:4] in years]
         return JSONResponse({"from": start, "to": end, "first": first, "nights": rows})
 
-    async def wellbeing_recovery(request: Request):
+    def wellbeing_recovery(request: Request):
         """Wellbeing › Stress and recovery: the days, hours, nights and activities of the time
         filter (recovery.page)."""
         qp = request.query_params
@@ -2453,7 +2456,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             }
         )
 
-    async def calendar(request: Request):
+    def calendar(request: Request):
         q = request.query_params
         start, end = q.get("from", ""), q.get("to", "")
         for d in (start, end):
@@ -2477,8 +2480,9 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             ).fetchall()
             items = [dict(r) for r in rows]
             if q.get("chart") == "1":  # the small chart of each activity (tilechart.py)
+                known: dict = {}
                 for item in items:
-                    item["tile_chart"] = tilechart.tile_chart(c, item["id"])
+                    item["tile_chart"] = tilechart.tile_chart(c, item["id"], known)
             # steps, floors, stress of each day (none for everyone)
             each = [analysis.daily_values(c, p, start, end) for p in people]
             days = each[0] if pid else _days_of_both(each)
@@ -2616,7 +2620,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         })  # fmt: skip
 
     # Calendar › Next: the next session for the person (suggest.py); `today` = the browser's day
-    async def suggest_next(request: Request):
+    def suggest_next(request: Request):
         q = request.query_params
         try:
             today = date.fromisoformat(q.get("today") or "")
@@ -2901,11 +2905,15 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
     async def ha_sensors_preview(request: Request):
         q = request.query_params
 
+        one = {"sport": q.get("sport", ""), "measure": q.get("measure"), "period": q.get("period")}
+        if "activity" in q:  # an activity sensor
+            which = q["activity"]
+            one = {"sport": one["sport"], "activity": int(which) if which.isdecimal() else None,
+                   "map": q.get("map") == "true"}  # fmt: skip
+
         def work():
             with closing(conn()) as c:
-                return hasensors.preview_custom(
-                    c, q.get("person"), q.get("sport", ""), q.get("measure"), q.get("period")
-                )
+                return hasensors.preview(c, q.get("person"), one)
 
         found = await run_in_threadpool(work)
         if found is None:
@@ -2917,10 +2925,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
 
         def work():
             with closing(conn()) as c:
-                return hasensors.add_custom(
-                    c, body.get("person"), body.get("sport"), body.get("measure"),
-                    body.get("period"),
-                )  # fmt: skip
+                return hasensors.add(c, body.get("person"), body)
 
         added = await run_in_threadpool(work)
         if added is None:

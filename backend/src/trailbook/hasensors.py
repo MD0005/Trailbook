@@ -2,12 +2,15 @@
 
 Every person with activities gets the sensors of `KINDS` (VO2 max only when a watch estimated
 it), switched on until the person switches one off (Home Assistant › Sensors), and the ones added
-there (sport, measure and period of the person's choice: `MEASURES`, `PERIODS`). `publish` sends
+there: summary sensors (sport, measure and period of the person's choice: `MEASURES`, `PERIODS`)
+and activity sensors (one of the latest activities with its values as attributes:
+`activity_state`; no history). `publish` sends
 the states that changed or that Home Assistant lost (a pushed state does not survive a restart
 of Home Assistant), removes the sensors that are off or whose person is gone, and imports each
-sensor's history into Home Assistant's long-term statistics: one value a day since the
-person's first activity, a calendar year again only when its values change. How the values are
-computed: docs/MANUAL.md › Sensors (Home Assistant).
+sensor's history into Home Assistant's long-term statistics: one value a day from the person's
+first activity until the sensor appeared, a calendar year again only when its values change.
+From then on Home Assistant records the sensor itself: a day it recorded is never written.
+How the values are computed: docs/MANUAL.md › Sensors (Home Assistant).
 """
 
 from __future__ import annotations
@@ -20,19 +23,23 @@ import sqlite3
 import threading
 import unicodedata
 from collections import deque
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
+from functools import lru_cache
 
-from . import analysis, db, hacards, homeassistant, sports
+from . import analysis, db, fitfile, geo, hacards, homeassistant, sports
 
 log = logging.getLogger("trailbook.hasensors")
 
 OFF_SETTING = "ha_sensors_off"  # ["<person id>/<key>"]: switched off by the person
-CUSTOM_SETTING = "ha_sensors_custom"  # [{"person", "sport", "measure", "period"}]: added ones
-SENT_SETTING = "ha_sensors_sent"  # {entity id: {"state": hash, "years": {year: hash}}}
+# added ones: [{"person", "sport", "measure", "period"}] (summary) or
+# [{"person", "sport", "activity", "map"}] (activity: 0 = the latest, 1 = the one before...)
+CUSTOM_SETTING = "ha_sensors_custom"
+# {entity id: {"state": hash, "years": {year: hash}, "from": the day it appeared}}
+SENT_SETTING = "ha_sensors_sent"
 WINDOW_DAYS = 28
 LATEST = "latest"  # the period of a sensor that shows the latest activity
 VO2_UNIT = "mL/(kg·min)"
-STAT_HOUR = "T12:00:00+00:00"  # the hour a day's value is filed under (that day almost anywhere)
+STAT_HOUR = 12  # the UTC hour a day's value is filed under (that day almost anywhere)
 MEAN_ARITHMETIC = 1  # Home Assistant's StatisticMeanType
 _LOCK = threading.Lock()  # one publish at a time in this process
 
@@ -165,7 +172,7 @@ def _list(c: sqlite3.Connection, key: str) -> list:
     return json.loads(db.get_setting(c, key) or "[]")
 
 
-# ---- sensors a person adds (Home Assistant › Sensors › Add sensor) ----
+# ---- summary sensors a person adds (Home Assistant › Sensors › Add summary sensor) ----
 
 # measure -> (name, unit, icon, decimals, how activities add up, SQL value).
 # "sum" adds up, "mean" is weighted by the activity's time, "max" is the highest.
@@ -248,8 +255,9 @@ def _custom_spec(sport, measure, period) -> dict | None:
 
 
 def custom_options(c: sqlite3.Connection) -> dict:
-    """What Add sensor offers: the measures, the periods and each person's own sports (the
-    groups, then the types of a group with more than one name)."""
+    """What Add summary sensor and Add activity sensor offer: the measures, the periods, the
+    activities and each person's own sports (the groups, then the types of a group with more
+    than one name)."""
     people = {}
     for pid, _, _ in _persons(c):
         found: dict[str, set[str]] = {}
@@ -273,6 +281,7 @@ def custom_options(c: sqlite3.Connection) -> dict:
     return {
         "measures": [[k, v[0]] for k, v in MEASURES.items()],
         "periods": [[k, v[0]] for k, v in PERIODS.items()],
+        "activities": [[k, name] for k, name in enumerate(ACTIVITIES)],
         "sports": people,
     }
 
@@ -281,12 +290,15 @@ def _custom(c: sqlite3.Connection) -> list[dict]:
     return _list(c, CUSTOM_SETTING)
 
 
+def _spec(one: dict) -> dict | None:
+    """The sensor of a saved or sent choice, summary or activity; None: there is no such one."""
+    if "activity" in one:
+        return _activity_spec(one.get("sport"), one["activity"], one.get("map"))
+    return _custom_spec(one.get("sport"), one.get("measure"), one.get("period"))
+
+
 def _custom_specs(c: sqlite3.Connection, person_id: str) -> list[dict]:
-    found = (
-        _custom_spec(x["sport"], x["measure"], x["period"])
-        for x in _custom(c)
-        if x["person"] == person_id
-    )
+    found = (_spec(x) for x in _custom(c) if x["person"] == person_id)
     return [x for x in found if x]
 
 
@@ -383,17 +395,169 @@ def custom_series(
     return out
 
 
+# ---- activity sensors a person adds (Home Assistant › Sensors › Add activity sensor) ----
+
+ACTIVITIES = ("Latest", "2nd latest", "3rd latest")
+ACTIVITY_ICON = "mdi:run-fast"
+STATE_MAX = 255  # characters of a state in Home Assistant
+# Home Assistant's recorder drops all attributes of a state over 16 KiB (as JSON): the route is
+# simplified until it fits next to the other values
+ROUTE_MAX_BYTES = 13_000
+ROUTE_TOLERANCE_M = 5.0
+# Garmin Connect's name of a type, for an activity that did not come from there; a type that is
+# not here keeps Trailbook's name
+GARMIN_TYPES = {
+    "run": "running", "trail_run": "trail_running", "treadmill_run": "treadmill_running",
+    "indoor_run": "indoor_running", "track_run": "track_running", "virtual_run": "virtual_run",
+    "ride": "cycling", "road_ride": "road_biking", "mtb_ride": "mountain_biking",
+    "gravel_ride": "gravel_cycling", "indoor_ride": "indoor_cycling",
+    "ebike_ride": "e_bike_fitness", "emtb_ride": "e_bike_mountain",
+    "swim": "swimming", "pool_swim": "lap_swimming", "open_water_swim": "open_water_swimming",
+    "walk": "walking", "hike": "hiking", "strength": "strength_training",
+    "cardio": "indoor_cardio",
+}  # fmt: skip
+
+
+def _activity_spec(sport, which, route) -> dict | None:
+    """What the sensor of the latest activity (`which` 0), the one before it (1)... is called.
+    With and without the route it is the same sensor (one entity id)."""
+    sport_name = _sport_name(sport) if isinstance(sport, str) else None
+    if sport_name is None or type(which) is not int or not 0 <= which < len(ACTIVITIES):
+        return None
+    part = sport.partition(":")[2]
+    if sport.startswith("t:") and part in sports.GROUPS:
+        part += "_type"
+    name = f"{ACTIVITIES[which]} activity"
+    return {
+        "key": "_".join(x for x in (part, "latest_activity", str(which + 1) if which else "") if x),
+        "name": f"{name}: {sport_name}" if sport else name,
+        "tip": "Its name; the attributes have its values" + (" and the route." if route else "."),
+        "unit": None,
+        "icon": ACTIVITY_ICON,
+        "decimals": 0,
+        "sport": sport,
+        "activity": which,
+        "map": bool(route),
+    }
+
+
+@lru_cache(maxsize=16)  # the same few routes are asked for every 5 minutes
+def _route(polyline: str) -> tuple[tuple[float, float], ...]:
+    """A route as (lat, lon) points, simplified as little as ROUTE_MAX_BYTES asks for."""
+    points = geo.decode_polyline(polyline)
+    tolerance = ROUTE_TOLERANCE_M
+    while len(json.dumps(_points(points), separators=(",", ":"))) > ROUTE_MAX_BYTES:
+        points = geo.simplify(points, tolerance)
+        tolerance *= 1.5
+    return tuple(points)
+
+
+def _points(points) -> list[dict]:
+    return [{"lat": lat, "lon": lon} for lat, lon in points]
+
+
+def activity_state(c: sqlite3.Connection, person_id: str, spec: dict) -> tuple[str | None, dict]:
+    """(state, attributes) of an activity sensor: the activity's name and its values under the
+    names Garmin Connect uses (units too: m, s, m/s), so what is made for a Garmin sensor reads
+    this one. A value that was not measured is left out. No such activity: (None, {})."""
+    kind, _, key = spec["sport"].partition(":")
+    column = "category" if kind == "g" else "activity_type"
+    a = c.execute(
+        f"""SELECT a.*, g.summary AS garmin, g.type_key, t.polyline FROM activities a
+            LEFT JOIN garmin_activities g ON g.trailbook_id = a.id
+            LEFT JOIN tracks t ON t.activity_id = a.id
+            WHERE a.id = (SELECT id FROM activities
+                          WHERE person_id = ? AND NOT excluded {f"AND {column} = ?" if key else ""}
+                          ORDER BY start_time_utc DESC, id DESC LIMIT 1 OFFSET ?)
+            LIMIT 1""",
+        (person_id, *([key] if key else []), spec["activity"]),
+    ).fetchone()
+    if a is None:
+        return None, {}
+    fm = json.loads(a["fit_metrics"]) if a["fit_metrics"] else {}
+    garmin = json.loads(a["garmin"]) if a["garmin"] else {}
+    type_ = sports.TYPES.get(a["activity_type"])
+    name = a["name"] or (type_.en if type_ else a["activity_type"])
+    own_type = GARMIN_TYPES.get(a["activity_type"], a["activity_type"])
+    steps = fm.get("steps")
+    values = {
+        "activityId": a["id"],
+        "activityName": name,
+        "activityType": own_type if a["type_overridden"] else a["type_key"] or own_type,
+        "startTime": a["start_time_utc"].replace("Z", "+00:00"),
+        "distance": a["distance_m"],
+        "duration": a["timer_s"],
+        "elapsedDuration": a["elapsed_s"],
+        "elevationGain": a["ascent_m"],
+        "elevationLoss": a["descent_m"],
+        "averageSpeed": a["avg_speed"],
+        "maxSpeed": a["max_speed"],
+        "calories": a["calories"],
+        "averageHR": a["avg_hr"],
+        "maxHR": a["max_hr"],
+        "avgPower": a["avg_power"],
+        "maxPower": a["max_power"],
+        "normPower": a["np_power"],
+        "steps": int(steps) if steps else None,
+        "avgStrideLength": a["distance_m"] * 100 / steps if steps and a["distance_m"] else None,
+        "aerobicTrainingEffect": garmin.get("aerobicTrainingEffect", fm.get("te_aerobic")),
+        "anaerobicTrainingEffect": garmin.get("anaerobicTrainingEffect", fm.get("te_anaerobic")),
+        "activityTrainingLoad": garmin.get("activityTrainingLoad", fm.get("load")),
+        **{
+            k: garmin.get(k)
+            for k in ("trainingEffectLabel", "aerobicTrainingEffectMessage",
+                      "anaerobicTrainingEffectMessage", "moderateIntensityMinutes",
+                      "vigorousIntensityMinutes")
+        },
+        "startLatitude": a["start_lat"],
+        "startLongitude": a["start_lon"],
+    }  # fmt: skip
+    if a["category"] in fitfile.STEP_GROUPS:
+        # stored as steps on foot, as strides in team and racket sports
+        per = 1 if a["category"] in sports.ON_FOOT_GROUPS else 2
+        for k, column in (("average", "avg_cadence"), ("max", "max_cadence")):
+            if a[column] is not None:
+                values[f"{k}RunningCadenceInStepsPerMinute"] = a[column] * per
+    elif a["category"] == "ride":
+        values["averageBikingCadenceInRevPerMinute"] = a["avg_cadence"]
+        values["maxBikingCadenceInRevPerMinute"] = a["max_cadence"]
+    hr = (json.loads(a["zones"]) if a["zones"] else {}).get("hr")
+    if hr:  # times: below zone 1, zones 1..n, above the last bound (part of zone n)
+        times = hr["times"]
+        zones = [*times[1:-2], times[-2] + times[-1]]
+        values |= {f"hrTimeInZone_{n}": t for n, t in enumerate(zones, start=1)}
+    out = {
+        k: round(v, 6 if k.startswith("start") else 3) if isinstance(v, float) else v
+        for k, v in values.items()
+        if v is not None
+    }
+    if spec["map"]:
+        out["polyline"] = _points(_route(a["polyline"])) if a["polyline"] else []
+    return name[:STATE_MAX], out
+
+
+# ---- adding and removing, either kind ----
+
+
 def preview_custom(c: sqlite3.Connection, person_id: str, sport, measure, period) -> dict | None:
+    return preview(c, person_id, {"sport": sport, "measure": measure, "period": period})
+
+
+def preview(c: sqlite3.Connection, person_id: str, one: dict) -> dict | None:
     """The sensor these choices make, before it is added; `exists` when it is there already."""
-    spec = _custom_spec(sport, measure, period)
+    spec = _spec(one)
     slugs = {pid: name_part for pid, _, name_part in _persons(c)}
     if not spec or person_id not in slugs:
         return None
-    history = custom_series(c, person_id, date.today(), spec)
+    if "activity" in spec:
+        value = activity_state(c, person_id, spec)[0]
+    else:
+        history = custom_series(c, person_id, date.today(), spec)
+        value = history[-1][1] if history else None
     return {
         **spec,
         "entity_id": f"sensor.trailbook_{slugs[person_id]}_{spec['key']}",
-        "value": history[-1][1] if history else None,
+        "value": value,
         "exists": spec["key"] in KINDS or any(
             x["key"] == spec["key"] for x in _custom_specs(c, person_id)
         ),
@@ -401,13 +565,18 @@ def preview_custom(c: sqlite3.Connection, person_id: str, sport, measure, period
 
 
 def add_custom(c: sqlite3.Connection, person_id: str, sport, measure, period) -> bool | None:
+    return add(c, person_id, {"sport": sport, "measure": measure, "period": period})
+
+
+def add(c: sqlite3.Connection, person_id: str, one: dict) -> bool | None:
     """Add a sensor, switched on. None: no such person or choice; False: it is there already."""
-    found = preview_custom(c, person_id, sport, measure, period)
+    found = preview(c, person_id, one)
     if found is None:
         return None
     if found["exists"]:
         return False
-    one = {"person": person_id, "sport": sport, "measure": measure, "period": period}
+    keys = ("activity", "map") if "activity" in found else ("measure", "period")
+    one = {"person": person_id, "sport": found["sport"], **{k: found[k] for k in keys}}
     off = [x for x in _list(c, OFF_SETTING) if x != f"{person_id}/{found['key']}"]
     db.set_setting(c, OFF_SETTING, json.dumps(off))
     db.set_setting(c, CUSTOM_SETTING, json.dumps([*_custom(c), one]))
@@ -418,7 +587,7 @@ def remove_custom(c: sqlite3.Connection, person_id: str, key: str) -> bool:
     """Take an added sensor off the list. False when there is none (a built-in one stays)."""
 
     def this(x: dict) -> bool:
-        spec = _custom_spec(x["sport"], x["measure"], x["period"])
+        spec = _spec(x)
         return x["person"] == person_id and spec is not None and spec["key"] == key
 
     before = _custom(c)
@@ -437,7 +606,10 @@ def sensors(c: sqlite3.Connection, today: date | None = None) -> list[dict]:
     for pid, label, name_part in _persons(c):
         values = series(c, pid, today)
         kinds = [(key, *kind, 1, False, values[key]) for key, kind in KINDS.items()]
-        for x in _custom_specs(c, pid):
+        added = _custom_specs(c, pid)
+        for x in added:
+            if "activity" in x:
+                continue
             kinds.append((x["key"], x["name"], x["unit"], x["icon"], x["tip"], x["decimals"],
                           True, custom_series(c, pid, today, x)))  # fmt: skip
         for key, name, unit, icon, tip, decimals, custom, history in kinds:
@@ -461,6 +633,20 @@ def sensors(c: sqlite3.Connection, today: date | None = None) -> list[dict]:
                 "enabled": f"{pid}/{key}" not in off,
                 "attributes": attributes, "history": [(d, v) for d, v, _ in history],
             })  # fmt: skip
+        for x in added:
+            if "activity" not in x:
+                continue
+            value, extra = activity_state(c, pid, x)
+            out.append({
+                "person": pid, "person_label": label, "key": x["key"],
+                "entity_id": f"sensor.trailbook_{name_part}_{x['key']}",
+                "name": x["name"], "tip": x["tip"], "unit": None, "value": value,
+                "decimals": 0, "custom": True, "activity": x["activity"],
+                "enabled": f"{pid}/{x['key']}" not in off,
+                "attributes": {"friendly_name": f"Trailbook {label} {x['name']}",
+                               "icon": x["icon"], **extra},
+                "history": [],  # a name: nothing for the long-term statistics
+            })  # fmt: skip
     return out
 
 
@@ -479,40 +665,95 @@ def _hash(value) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def _changed_years(item: dict, today: date, sent: dict) -> dict[str, tuple[str, list]]:
-    """{year: (hash, statistics rows)} for the years whose past days Home Assistant does not
-    have as they are now. Today is left to Home Assistant's own recording."""
+def _changed_years(item: dict, until: date, sent: dict) -> dict[str, tuple[str, list]]:
+    """{year: (hash, [(day, value)])} for the years whose days before `until` Home Assistant
+    does not have as they are now."""
     years: dict[str, list] = {}
     for day, value in item["history"]:
-        if day < today and value is not None:
+        if day < until and value is not None:
             years.setdefault(str(day.year), []).append((day.isoformat(), value))
-    out = {}
-    for year, rows in years.items():
-        digest = _hash(rows)
-        if sent.get(year) != digest:
-            out[year] = (digest, [
-                {"start": day + STAT_HOUR, "mean": v, "min": v, "max": v} for day, v in rows
-            ])  # fmt: skip
+    found = {year: (_hash(rows), rows) for year, rows in years.items()}
+    return {year: x for year, x in found.items() if sent.get(year) != x[0]}
+
+
+def _stat(day: str, value) -> dict:
+    return {"start": f"{day}T{STAT_HOUR:02}:00:00+00:00", "mean": value, "min": value, "max": value}
+
+
+def _recorded(ws, item: dict, first: str, last: str) -> dict[str, dict[int, tuple]]:
+    """{UTC day: {hour: (min, max)}}: the sensor's statistics Home Assistant has of these days."""
+    unit_class = UNIT_CLASSES.get(item["unit"], (None, None))[1]
+    found = ws.call({
+        "type": "recorder/statistics_during_period", "statistic_ids": [item["entity_id"]],
+        "start_time": f"{first}T00:00:00+00:00", "end_time": f"{last}T23:59:59+00:00",
+        "period": "hour", "types": ["min", "max"],
+        **({"units": {unit_class: item["unit"]}} if unit_class else {}),
+    })  # fmt: skip
+    days: dict[str, dict[int, tuple]] = {}
+    for r in (found or {}).get(item["entity_id"]) or []:
+        at = datetime.fromtimestamp(r["start"] / 1000, UTC)
+        if r.get("min") is not None and r.get("max") is not None:
+            days.setdefault(at.date().isoformat(), {})[at.hour] = (r["min"], r["max"])
+    return days
+
+
+def _own(hours: dict[int, tuple] | None) -> bool:
+    """Home Assistant recorded this day itself: it has more than the one value sent."""
+    return any(h != STAT_HOUR for h in hours or ())
+
+
+def _spikes(days: dict[str, dict[int, tuple]]) -> list[dict]:
+    """Until 0.3.2 the day's last value was written at STAT_HOUR of days Home Assistant had
+    recorded too: a jump there and back in the hourly statistics. The rows that put it right:
+    such an hour gets the value of the hours next to it; one that agrees with them stays."""
+    out = []
+    for day, hours in days.items():
+        low, high = hours.get(STAT_HOUR, (0, 1))
+        if low != high or not _own(hours):
+            continue
+        before = hours.get(max((h for h in hours if h < STAT_HOUR), default=None))
+        after = hours.get(min((h for h in hours if h > STAT_HOUR), default=None))
+        near = [set(x) for x in (before, after) if x]
+        same = set.intersection(*near)  # what it was before and after
+        if low in (same or set.union(*near)):
+            continue  # with no such value it really changed within this hour
+        out.append(_stat(day, max(same or near[-1], key=lambda v: abs(v - low))))
     return out
 
 
 def _import_history(items: list[dict], today: date, sent: dict) -> None:
     """Send the changed years of every sensor over one websocket; `sent` notes what arrived."""
-    todo = [(x, _changed_years(x, today, sent[x["entity_id"]]["years"])) for x in items]
-    todo = [(x, years) for x, years in todo if years]
+    todo = []
+    for x in items:
+        entry = sent[x["entity_id"]]
+        until = date.fromisoformat(entry["from"]) if "from" in entry else today
+        years = _changed_years(x, until, entry["years"])
+        if years or (x["history"] and "from" not in entry):
+            todo.append((x, years))
     if not todo:
         return
     with hacards.Ws() as ws:
         for item, years in todo:
+            entry = sent[item["entity_id"]]
             metadata = {
                 "statistic_id": item["entity_id"], "source": "recorder", "name": None,
                 "unit_of_measurement": item["unit"], "mean_type": MEAN_ARITHMETIC,
                 "unit_class": UNIT_CLASSES.get(item["unit"], (None, None))[1], "has_sum": False,
             }  # fmt: skip
-            for year, (digest, stats) in sorted(years.items()):
-                ws.call({"type": "recorder/import_statistics", "metadata": metadata,
-                         "stats": stats})  # fmt: skip
-                sent[item["entity_id"]]["years"][year] = digest
+
+            def send(stats: list[dict], metadata=metadata) -> None:
+                if stats:
+                    ws.call({"type": "recorder/import_statistics", "metadata": metadata,
+                             "stats": stats})  # fmt: skip
+
+            if "from" not in entry:  # sent by a version up to 0.3.2
+                first = item["history"][0][0].isoformat()
+                send(_spikes(_recorded(ws, item, first, today.isoformat())))
+                entry["from"] = today.isoformat()
+            for year, (digest, rows) in sorted(years.items()):
+                has = _recorded(ws, item, rows[0][0], rows[-1][0])
+                send([_stat(day, value) for day, value in rows if not _own(has.get(day))])
+                entry["years"][year] = digest
 
 
 def publish(c: sqlite3.Connection, today: date | None = None) -> int:
@@ -543,7 +784,9 @@ def _publish(c: sqlite3.Connection, today: date) -> int:
             present = homeassistant.has_state(entity_id)
             if present is None:
                 return pushed
-            entry = sent.setdefault(entity_id, {"state": None, "years": {}})
+            entry = sent.setdefault(
+                entity_id, {"state": None, "years": {}, "from": today.isoformat()}
+            )
             digest = _hash([item["value"], item["attributes"]])
             if present and entry["state"] == digest:
                 continue

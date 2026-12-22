@@ -18,6 +18,8 @@ import json
 import sqlite3
 from collections.abc import Callable
 from datetime import date, timedelta
+from functools import partial
+from typing import Any
 
 from . import __version__
 
@@ -88,27 +90,25 @@ def _keep(conn, person_id: str, kind: str, start: str, end: str, values: dict) -
     )
 
 
-def _work_out(
-    conn, person_id: str, kind: str, start: str, end: str, compute: Callable[[str, str], dict]
-) -> dict:
-    """compute(start, end), kept when the database can be written now. Read and written in one
-    transaction: when the source data changed in between, SQLite refuses the write, so an old
-    value is never kept. Never waits for another writer (the importer)."""
+def work_out(conn: sqlite3.Connection, compute: Callable[[], Any], keep: Callable[[Any], None]):
+    """compute(), given to `keep` (writes it) when the database can be written now. Read
+    and written in one transaction: when the source data changed in between, SQLite refuses the
+    write, so an old value is never kept. Never waits for another writer (the importer)."""
     if conn.in_transaction:  # somebody else's: only read
-        return compute(start, end)
+        return compute()
     conn.execute("BEGIN")
     try:
-        values = compute(start, end)
+        found = compute()
         wait = conn.execute("PRAGMA busy_timeout").fetchone()[0]
         conn.execute("PRAGMA busy_timeout = 0")
         try:
-            _keep(conn, person_id, kind, start, end, values)
+            keep(found)
             conn.execute("COMMIT")
         except sqlite3.OperationalError:  # busy, changed since, or opened read-only
             pass
         finally:
             conn.execute(f"PRAGMA busy_timeout = {int(wait)}")
-        return values
+        return found
     finally:
         if conn.in_transaction:
             conn.execute("ROLLBACK")
@@ -132,7 +132,7 @@ def values(
         return {}
     have = _read(conn, person_id, kind, start, end)
     for a, b in _missing(have, start, end):
-        have |= _work_out(conn, person_id, kind, a, b, compute)
+        have |= work_out(conn, partial(compute, a, b), partial(_keep, conn, person_id, kind, a, b))
     return {day: have[day] for day in sorted(have) if have[day] is not None}
 
 

@@ -1531,7 +1531,7 @@ underscores (`Michał Nowak` → `michal_nowak`); renaming the person changes on
 
 - The sports are the activity groups of the app (running includes treadmill, trail and virtual
   runs). Activities excluded from the statistics add no distance. Values have one decimal.
-- **Add sensor** (under each person's list) makes more of them, for that person: a sport, a
+- **Add summary sensor** (under each person's list) makes more of them, for that person: a sport, a
   measure and a period. The key is `<sport>_<measure>_<period>` (`ride_ascent_year`; all
   activities: no sport part). **Remove** takes an added one off the list; off or removed, its
   statistics stay in Home Assistant.
@@ -1546,11 +1546,33 @@ underscores (`Michał Nowak` → `michal_nowak`); renaming the person changes on
   today included, all time, or the latest activity of the sport (its own value; attribute `date`; not
   for the activity count). An average, a maximum or a latest activity with nothing measured is
   `unknown`, and its history has no value on such days.
+- **Add activity sensor** makes a sensor of one activity: the latest, the 2nd or the 3rd latest,
+  of every sport or of one. Key: `<sport>_latest_activity`, then `_2` or `_3`. Activities excluded
+  from the statistics are skipped. The state is the activity's name (its type when it has none);
+  the values are attributes with Garmin Connect's names and units, those not measured left out:
+  - `activityId` (Trailbook's), `activityName`, `activityType` (Garmin's name of the type, or
+    Trailbook's when Garmin has none), `startTime`, `startLatitude`, `startLongitude`;
+  - `distance`, `elevationGain`, `elevationLoss` (m), `duration` (without pauses),
+    `elapsedDuration` (s), `averageSpeed`, `maxSpeed` (m/s), `calories`;
+  - `averageHR`, `maxHR`, `hrTimeInZone_1`–`5` (s; above the last zone counts to it), `avgPower`,
+    `maxPower`, `normPower`, cadence (steps or turns a minute), `steps`, `avgStrideLength` (cm,
+    distance / steps);
+  - `aerobicTrainingEffect`, `anaerobicTrainingEffect`, `activityTrainingLoad` (Garmin's); from
+    the Garmin Connect sign-in also `trainingEffectLabel`, the effect messages and
+    `moderateIntensityMinutes`, `vigorousIntensityMinutes`.
+  - With **Map** on, `polyline`: the route as `{lat, lon}` points, empty without GPS. Home
+    Assistant's history drops attributes over 16 KB, so a long route is simplified until it takes
+    at most 13 000 bytes (about 400 points).
+
+  It has no long-term statistics.
 - **Sent** after each import, then checked every 5 minutes: a new day, an edited or deleted
   activity, or a restart of Home Assistant (which forgets pushed states) is caught up then.
-- **History**: each sensor's value at the end of every day since the person's first activity
-  goes into Home Assistant's long-term statistics (filed at 12:00 UTC; today is left to Home
-  Assistant). A calendar year is sent again only when one of its values changes.
+- **History**: each sensor's value at the end of every day from the person's first activity until
+  the sensor appeared goes into Home Assistant's long-term statistics (filed at 12:00 UTC). From
+  then on Home Assistant records the sensor itself, and a day it recorded is never changed: an
+  activity that comes later shows from the moment it arrives. A calendar year is sent again only
+  when a value from before the sensor changes. Up to 0.3.2 recorded days got the value too, a jump
+  at 12:00 UTC; the first run after the update puts those hours right.
 - **Off**, or a person archived or without activities: the sensor is removed from Home
   Assistant; the statistics already there stay. A sensor that appears again is on.
 

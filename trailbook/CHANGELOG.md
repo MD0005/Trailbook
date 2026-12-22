@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.3
+
+### Added
+- Home Assistant › Sensors: Add activity sensor makes a sensor of the latest, 2nd or 3rd latest
+  activity of a sport, with its values as attributes and, if you want, the route for a map card.
+- Activity: steps under the distance for runs, walks, hikes, team and racket sports; your files
+  are read again once after the update.
+
+### Changed
+- Home opens faster: each tile shows as soon as its data is ready.
+- Calendar opens faster: the small charts of the activities are kept.
+- Home Assistant › Sensors: Add sensor is now called Add summary sensor.
+- Wellbeing › Stress & recovery opens on the last 3 months.
+- Wellbeing › Body: Composition has the same time axis as Weight, also zoomed.
+
+### Fixed
+- Home Assistant › Sensors: no more false jumps at midday in the long-term statistics; the old
+  ones are corrected once after the update.
+
 ## 0.3.2
 
 ### Added

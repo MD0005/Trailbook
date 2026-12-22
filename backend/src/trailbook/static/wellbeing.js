@@ -1,6 +1,6 @@
 // Wellbeing (docs/SPEC.md › Wellbeing): tabs Movement | Stress & recovery | Body in the top
 // right (Stress & recovery: recovery.js; Sleep has its own page: sleep.js), the Time
-// filter after the title (on every visit: Stress & recovery the last month, else the last 12
+// filter after the title (on every visit: Stress & recovery the last 3 months, else the last 12
 // months) and, on Movement, the
 // X-axis (Mixed: by day, the columns by week | Weeks | Months). Steps and floors: dots or
 // columns, a switch in the chart's header.
@@ -36,8 +36,8 @@ const wbFitness = () => api("fitness?" + new URLSearchParams({ person: CURRENT }
 async function renderWellbeing(tab, params) {
   tab = WB_TABS.some(([k]) => k === tab) ? tab : "movement";
   const chosen = Object.fromEntries(TIME_KEYS.filter((k) => params[k]).map((k) => [k, params[k]]));
-  // fixed defaults, every visit: the last month on Stress & recovery, else the last 12 months
-  if (!timeActive(params)) params = { ...params, last: tab === "recovery" ? "1m" : "1y" };
+  // fixed defaults, every visit: the last 3 months on Stress & recovery, else the last 12 months
+  if (!timeActive(params)) params = { ...params, last: tab === "recovery" ? "3m" : "1y" };
   // X-axis and the looks: kept while on the page (Movement and Body each their own X-axis)
   const xList = tab === "body" ? WB_BODY_X : WB_X, xKey = tab === "body" ? "wbBodyX" : "wbX";
   let x = xList.some(([k]) => k === TAB[xKey]) ? TAB[xKey] : xList[0][0];
@@ -675,8 +675,21 @@ function wbBody(box, data, by, redraw) {
   const figEl = box.querySelector("[data-wb-fig]");
   wbFigure(figEl, data.last_full, data.last, goals.fat);
   let weight = null;
+  // with an additional series by weigh-in: a point every day (the weigh-ins on theirs), so the
+  // series runs on between the weigh-ins
+  let wpts = pts;
+  if (extra && by === "day" && pts.length) {
+    const byDay = new Map();
+    pts.forEach((p) => { const d = p.ts.slice(0, 10); byDay.set(d, [...(byDay.get(d) || []), p]); });
+    wpts = [];
+    for (let t = wbMs(pts[0].ts.slice(0, 10)); t <= wbMs(pts[pts.length - 1].ts.slice(0, 10)); t += DAY) {
+      const d = isoDay(new Date(t)), on = byDay.get(d);
+      wpts.push({ x: t / 1000 + 43200, label: wbDayLabel(d), weight: on ? wbAvg(on, (q) => q.weight) : null, day: d });
+    }
+  }
+  // (on such a day axis a composition stands on its day's point, as the weight does)
+  const comp = pts.filter((p) => wbLayersKg(p)).map((p) => (wpts === pts ? p : { ...p, x: wbMs(p.ts.slice(0, 10)) / 1000 + 43200 }));
   // the composition first: its pill column sets the width of the weight chart's pills
-  const comp = pts.filter((p) => wbLayersKg(p));
   const layers = wbLayersChart(box.querySelector("[data-wb-layers]"), comp, by, goals.fat,
     (x) => weight?.hover(x == null ? null : wpts.findIndex((p) => p.x === x)));
   const lRow = box.querySelector(".wb-layers .chart-row");
@@ -699,18 +712,6 @@ function wbBody(box, data, by, redraw) {
   });
   rest();
   const shared = { tagW: lRow ? Math.ceil(Math.max(0, ...[...lRow.querySelectorAll(".chart-stat")].map((x) => x.getBoundingClientRect().width))) : 0 };
-  // with an additional series by weigh-in: a point every day (the weigh-ins on theirs), so the
-  // series runs on between the weigh-ins
-  let wpts = pts;
-  if (extra && by === "day" && pts.length) {
-    const byDay = new Map();
-    pts.forEach((p) => { const d = p.ts.slice(0, 10); byDay.set(d, [...(byDay.get(d) || []), p]); });
-    wpts = [];
-    for (let t = wbMs(pts[0].ts.slice(0, 10)); t <= wbMs(pts[pts.length - 1].ts.slice(0, 10)); t += DAY) {
-      const d = isoDay(new Date(t)), on = byDay.get(d);
-      wpts.push({ x: t / 1000 + 43200, label: wbDayLabel(d), weight: on ? wbAvg(on, (q) => q.weight) : null, day: d });
-    }
-  }
   if (!wpts.length) box.querySelector("[data-wb-weight]").innerHTML = `<div class="card">${hint("No weigh-in in this period.")}</div>`;
   if (wpts.length) {
     const xs = wpts.map((p) => p.x), values = wpts.map((p) => p.weight);
@@ -740,6 +741,7 @@ function wbBody(box, data, by, redraw) {
       series: [{ key: "weight", label: "Weight", title: "Weight", yTitle: "Weight", unit: "kg", dec: 1, color: WB_WEIGHT, values, points: true, height: 330,
         iconHtml: WB_SCALE_ICON, lines, tags, stats, headHtml: `<div class="badges">${head}</div>`,
         tip: `${by === "day" ? "Every weigh-in" : `Average weight of each ${by}`}. Trend: the general direction without the day-to-day ups and downs (the weigh-ins within about ${num(trendDays)} days count most; a longer period gives a smoother line).${extra ? ` Training load (right axis): the daily load, moving average of the last ${WB_LOAD_DAYS} days.` : ""}` }],
+      onDraw: () => layers.setAxis(weight?.xAxis), // one x axis: its range, edges and ticks, also zoomed or resized
       onHover: (i) => layers.show(i == null ? null : comp.find((p) => Math.abs(p.x - xs[i]) < 43200)?.x ?? null) });
     WB_GROUPS.push(weight);
     const card = box.querySelector("[data-wb-weight]");
@@ -749,11 +751,6 @@ function wbBody(box, data, by, redraw) {
   if (lRow) {
     const w = Math.ceil(shared.tagW || 0);
     if (w) lRow.style.setProperty("--side-w", `${w}px`);
-    // one right edge: the composition's plot ends where the weight's does (its right axis too)
-    requestAnimationFrame(() => {
-      const over = box.querySelector("[data-wb-weight] .u-over");
-      if (over) layers.setEdges(over.getBoundingClientRect().left, over.getBoundingClientRect().right); // page x
-    });
   }
 }
 
@@ -898,11 +895,12 @@ function wbFigure(el, full, last, fatGoal) {
 // The layers as a share of the weight, stacked (fat at the bottom), over time: SVG in the chart
 // card style (framed plot, dashed grid, axis titles); pills on the right with the latest share.
 // A click on a pill leaves that layer alone: its own share as a line (no fill), the y range from
-// its values; a click on it again brings all back. Returns { show(x | null), setRight(px) }.
+// its values; a click on it again brings all back. The x axis is the weight chart's (setAxis), so a
+// date stands at the same place on both. Returns { show(x | null), mark(layer | null), setAxis(axis) }.
 function wbLayersChart(el, pts, by, fatGoal, onHover) {
   if (!pts.length) {
     el.innerHTML = `<div class="card">${hint("No body composition in this period: only scales that measure it (fat, muscle, bone) fill this chart.")}</div>`;
-    return { show() {}, mark() {}, setEdges() {} };
+    return { show() {}, mark() {}, setAxis() {} };
   }
   const only =() => WB_CHART_LAYERS.find(([k]) => k === TAB.wbLayerOnly)?.[0] || null; // the layer shown alone
   const pct = pts.map((p) => { const kg = wbLayersKg(p); return Object.fromEntries(WB_LAYERS.map(([k]) => [k, (kg[k] / p.weight) * 100])); });
@@ -915,13 +913,13 @@ function wbLayersChart(el, pts, by, fatGoal, onHover) {
         <div class="chart-stats wb-lpills">${[...WB_CHART_LAYERS].reverse().map(([k, label, color]) => `<div class="chart-stat wb-layer${only() && only() !== k ? " off" : ""}" data-layer="${k}" data-tip="${esc(`${label}: ${num(last[k], 1)} % of the weight at the last weigh-in · click to show it alone (again: all)`)}"><span class="chart-stat-label">${label}</span><span class="chart-ribbon" style="--c:${color}">${num(last[k], 1)} %</span></div>`).join("")}</div>
       </div></div>`;
   const plot = el.querySelector("[data-wb-lplot]"), tipEl = plot.querySelector(".wb-tip");
-  let hoverX = null, rightEdge = null, leftEdge = null, marked = null, Hh = 380; // its height: the grip changes it
+  let hoverX = null, axis = null, marked = null, Hh = 380; // its height: the grip changes it
   const geo = {};
+  const inView = (x) => x >= axis.min && x <= axis.max;
   const paint = () => {
-    const W = plot.clientWidth, T = 8, B = 34, R = 2;
-    const L = leftEdge != null ? Math.max(40, leftEdge - plot.getBoundingClientRect().left) : 52; // the weight plot's left edge
-    const edge = rightEdge != null ? rightEdge - plot.getBoundingClientRect().left : null; // the weight plot's right edge
-    const pw = Math.max(100, (edge && edge <= W ? edge : W - R) - L), ph = Hh - T - B;
+    if (!axis) return; // the weight chart is not drawn yet
+    const W = plot.clientWidth, T = 8, B = 34;
+    const L = axis.left, pw = Math.max(1, axis.right - axis.left), ph = Hh - T - B;
     const one = only(), vis = WB_CHART_LAYERS.filter(([k]) => !one || k === one);
     // the y range from the data: from just under the lowest boundary of the layers to just over
     // the highest; one layer: its own values
@@ -932,8 +930,8 @@ function wbLayersChart(el, pts, by, fatGoal, onHover) {
     const pad = Math.max(one ? 0.3 : 1, (hi0 - lo0) * 0.12);
     const step = niceStep(Math.max(one ? 0.2 : 0.5, hi0 - lo0 + 2 * pad) / 6);
     const bottom = Math.max(0, Math.floor((lo0 - pad) / step) * step), top = Math.min(100, Math.ceil((hi0 + pad) / step) * step);
-    const x0 = pts[0].x, x1 = pts[pts.length - 1].x, span = Math.max(1, x1 - x0);
-    const X = (x) => L + (pts.length === 1 ? pw / 2 : ((x - x0) / span) * pw), Y = (v) => T + ph - ((v - bottom) / (top - bottom)) * ph;
+    const span = axis.max - axis.min;
+    const X = (x) => L + (span > 0 ? ((x - axis.min) / span) * pw : pw / 2), Y = (v) => T + ph - ((v - bottom) / (top - bottom)) * ph;
     Object.assign(geo, { X, L, pw });
     const parts = [];
     for (let v = bottom; v <= top + 1e-9; v += step) {
@@ -990,24 +988,15 @@ function wbLayersChart(el, pts, by, fatGoal, onHover) {
     rest.forEach((pill, k) => { pill.style.top = `${Hh - 36 - (rest.length - 1 - k) * 34}px`; });
     if (showGoal) parts.push(`<line class="wb-goal-line" x1="${L}" x2="${L + pw}" y1="${Y(fatGoal)}" y2="${Y(fatGoal)}"/><text class="wb-goal-text" x="${L + pw - 4}" y="${Y(fatGoal) - 4}" text-anchor="end">Fat goal ${num(fatGoal, 1)} %</text>`);
     parts.push(`<rect class="wb-frame" x="${L}" y="${T}" width="${pw}" height="${ph}"/>`);
-    // x axis: months (the year on January and the first one), as many as fit
-    const d0 = new Date(x0 * 1000), months = [];
-    for (let k = 1; k < 1200; k++) { // the first day of every month after the first point
-      const t = Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth() + k, 1);
-      if (t > x1 * 1000) break;
-      const d = new Date(t);
-      months.push([t / 1000, d.getUTCFullYear(), d.getUTCMonth()]);
-    }
-    const every = Math.max(1, Math.ceil(46 / (pw / Math.max(1, months.length + 1))));
-    months.forEach(([t, y, m], k) => {
-      if (k % every) return;
+    // x axis: the weight chart's own ticks
+    for (const [t, label] of axis.ticks) {
       const px = X(t);
-      parts.push(`<line class="wb-frame" x1="${px}" x2="${px}" y1="${T + ph}" y2="${T + ph + 3}"/><text class="wb-tick" x="${px}" y="${T + ph + 13}" text-anchor="middle">${WB_MONTHS[m]}</text>`);
-      if (m === 0 || k === 0) parts.push(`<text class="wb-tick" x="${px}" y="${T + ph + 25}" text-anchor="middle">${y}</text>`);
-    });
+      parts.push(`<line class="wb-frame" x1="${px}" x2="${px}" y1="${T + ph}" y2="${T + ph + 3}"/>`);
+      String(label).split("\n").forEach((s, k) => parts.push(`<text class="wb-tick" x="${px}" y="${T + ph + 13 + 12 * k}" text-anchor="middle">${s}</text>`));
+    }
     if (hoverX != null) {
       const i = pts.findIndex((p) => p.x === hoverX);
-      if (i >= 0) {
+      if (i >= 0 && inView(hoverX)) {
         const px = X(hoverX);
         parts.push(`<line class="wb-cursor" x1="${px}" x2="${px}" y1="${T}" y2="${T + ph}"/>`);
         let acc = 0;
@@ -1020,12 +1009,12 @@ function wbLayersChart(el, pts, by, fatGoal, onHover) {
   };
   const nearest = (px) => {
     let best = null;
-    pts.forEach((p) => { const d = Math.abs(geo.X(p.x) - px); if (!best || d < best.d) best = { d, p }; });
+    pts.filter((p) => inView(p.x)).forEach((p) => { const d = Math.abs(geo.X(p.x) - px); if (!best || d < best.d) best = { d, p }; });
     return best?.p || null;
   };
   const showTip = (x) => {
     const i = pts.findIndex((p) => p.x === x);
-    if (i < 0) { tipEl.hidden = true; return; }
+    if (i < 0 || !axis || !inView(x)) { tipEl.hidden = true; return; }
     const vis = WB_CHART_LAYERS.filter(([k]) => !only() || k === only());
     tipEl.innerHTML = `<div class="chart-tip-name">${esc(pts[i].label)}</div>${vis.map(([k, label, color]) => `<div><span class="chart-tip-name">${label}</span> <b style="color:${color}">${num(pct[i][k], 1)} %</b></div>`).join("")}`;
     tipEl.hidden = false;
@@ -1033,7 +1022,12 @@ function wbLayersChart(el, pts, by, fatGoal, onHover) {
     tipEl.style.left = `${px + 12 + 150 > plot.clientWidth ? px - 12 - tipEl.offsetWidth : px + 12}px`;
   };
   const api = {
-    setEdges(left, right) { leftEdge = left; rightEdge = right; paint(); },
+    // the weight chart's x axis; its edges kept from this plot's left, so scrolling changes nothing
+    setAxis(a) {
+      if (!a) return;
+      const x0 = plot.getBoundingClientRect().left, next = { ...a, left: a.left - x0, right: a.right - x0 };
+      if (JSON.stringify(next) !== JSON.stringify(axis)) { axis = next; paint(); }
+    },
     mark(k) { marked = k; el.querySelectorAll("[data-layer]").forEach((x) => x.classList.toggle("on", x.dataset.layer === k)); paint(); },
     show(x) { hoverX = x != null && pts.some((p) => p.x === x) ? x : null; paint(); if (hoverX == null) tipEl.hidden = true; else showTip(hoverX); },
   };

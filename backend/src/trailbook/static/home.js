@@ -15,55 +15,96 @@ const HOME_TILES = [
   ["sleep", 7, 10, 1], ["hrv", 7, 10, 1], ["vo2max", 3, 10, 1, 5], ["badges", 3, 10, 1, 5],
 ];
 const HOME_WIDE = 1200, HOME_PHONE = 760; // px of the window
+const HOME_WAIT = 200; // px, the height of a tile's place on the first visit
 
 const homeTile = (key, icon, title, href, tip, body, note = "") => `<section class="card home-tile" data-home="${key}">
     <h3 class="tile-title"><a href="${href}"${tip ? ` data-tip="${esc(tip)}"` : ""}>${icon}<span>${title}</span></a>${note ? `<span class="title-note">${note}</span>` : ""}</h3>${body}</section>`;
 const homeDayName = (day) => `${WB_WEEKDAYS[wbDow(day)]} ${slShort(day)}`;
 const homeDate = (day) => (day.slice(0, 4) === todayIso().slice(0, 4) ? slShort(day) : wbShort(day));
 
-async function renderHome() {
-  if (!hasActivities()) { location.replace("#/activities"); return; } // the first steps are there
-  const turn = routeTurn, today = todayIso(), who = { person: CURRENT };
-  const get = (path, q = {}) => api(`${path}?${new URLSearchParams({ ...who, ...q })}`).catch(() => null);
-  const vo2From = addDays(today, 1 - HOME_VO2_DAYS);
-  const [acts, rec, next, fit, badges] = await Promise.all([
-    get("activities", { limit: HOME_ACTIVITIES, sort: "date", dir: "desc", track: "1" }), get("wellbeing/recovery", { from: addDays(today, 1 - HOME_DAYS) }),
-    get("suggest", { today, model: UI.data["training-model"] || "polarized" }),
-    get("fitness", { from: vo2From }), get("stats/badges"),
-    (async () => { BASEMAPS ??= await api("basemaps"); })().catch(() => {}),
-  ]);
-  // without HRV the place of its tile goes to the sleep of the nights
-  const noHrv = !homeHas(rec, "hrv").length;
-  const [night, sleeps] = await Promise.all([
-    rec?.nights.length ? get(`wellbeing/sleep/${rec.nights[rec.nights.length - 1].day}`) : null,
-    noHrv ? get("wellbeing/sleep", { from: addDays(today, 1 - HOME_DAYS) }) : null,
-  ]);
-  if (turn !== routeTurn) return; // another page was opened meanwhile
-  const parts = {
-    activities: () => homeActivities(acts?.items || []),
-    calendar: () => homeTile("calendar", ICON_CAL_MONTH, "Calendar", "#/calendar", "", `<div data-home-cal></div>`),
-    sleep: () => homeSleep(night?.night, rec),
-    intensity: () => homeIntensity(next), polarization: () => homePolarization(next), fatigue: () => homeFatigue(next),
-    fitness: () => (fit?.series.length ? homeTile("fitness", ICON_FITNESS, "Fitness and fatigue", "#/fitness", "Fitness: 42-day average of the daily training load. Fatigue: the same over 7 days.", `<div class="home-fitplot"></div>`, `last ${HOME_FITNESS_DAYS} days`) : ""),
-    vo2max: () => homeVo2(fit?.series || []),
-    hrv: () => (noHrv ? homeSleeps(sleeps?.nights || []) : homeHrv(rec)), badges: () => homeBadges(badges),
+// Everything the tiles show, asked for at once (route() does it before the page is drawn): a
+// promise each, null where an answer failed. `ui`: the person's settings, a promise.
+function askHome(ui) {
+  const today = todayIso(), from = addDays(today, 1 - HOME_DAYS), monday = mondayOf(today), person = CURRENT;
+  const get = (path, q = {}) => api(`${path}?${new URLSearchParams({ person, ...q })}`).catch(() => null);
+  const acts = get("activities", { limit: HOME_ACTIVITIES, sort: "date", dir: "desc", track: "1" });
+  const calendar = calWeeks(addDays(monday, -7 * (HOME_WEEKS - 1)), addDays(monday, 7));
+  calendar.catch(() => {}); // its tile tells
+  loadThumbState().catch(() => {}); // the maps of the activities
+  const rec = get("wellbeing/recovery", { from });
+  return {
+    person, acts, calendar, rec, forecast: calForecast(),
+    basemaps: (async () => { BASEMAPS ??= await api("basemaps"); })().catch(() => {}),
+    fit: get("fitness", { from: addDays(today, 1 - HOME_VO2_DAYS) }), badges: get("stats/badges"),
+    next: ui.then((data) => get("suggest", { today, model: data["training-model"] || "polarized" })),
+    night: rec.then((r) => (r?.nights.length ? get(`wellbeing/sleep/${r.nights[r.nights.length - 1].day}`) : null)),
+    // without HRV the place of its tile goes to the sleep of the nights
+    sleeps: rec.then((r) => (homeHas(r, "hrv").length ? null : get("wellbeing/sleep", { from }))),
   };
-  view.innerHTML = `<div class="home">${HOME_TILES.map(([k]) => parts[k]()).join("")}</div>`;
-  const grid = view.firstElementChild;
-  homeArrange(grid);
-  const cal = grid.querySelector("[data-home-cal]");
-  const drawn = renderCalendar({}, { box: cal, weeks: HOME_WEEKS, ahead: true, summary: true }).catch((e) => { cal.innerHTML = state(`Error: ${esc(e.message)}`, "bad"); });
-  const draw = () => { homeFitnessChart(grid, (fit?.series || []).slice(-HOME_FITNESS_DAYS)); (noHrv ? homeSleepsChart(grid, sleeps?.nights || [], today) : homeHrvChart(grid, rec)); homeNightChart(grid, night?.night); homeVo2Chart(grid, fit?.series || []); };
-  draw();
-  // again when the window gets another width
-  let width = innerWidth;
-  const ro = new ResizeObserver(() => {
-    if (!grid.isConnected) { ro.disconnect(); return; }
-    if (innerWidth !== width) { width = innerWidth; homeArrange(grid); }
+}
+
+// The tiles are drawn as their answers come. Until then an empty card keeps the place of each
+// tile the person had on the last visit, as high as it was then (this browser remembers).
+async function renderHome(asked) {
+  if (!hasActivities()) { location.replace("#/activities"); return; } // the first steps are there
+  const turn = routeTurn, today = todayIso(), key = `home-tiles:${CURRENT}`;
+  const { acts, calendar, forecast, rec, basemaps, fit, badges, next, night, sleeps } = asked?.person === CURRENT ? asked : askHome(Promise.resolve(UI.data));
+  let last = null;
+  try { last = JSON.parse(store.get(key)); } catch (e) { /* as on the first visit */ }
+  let grid = null;
+  const draws = [], draw = () => draws.forEach((f) => f()); // each draws only at a new width
+  const start = () => {
+    view.innerHTML = `<div class="home">${HOME_TILES.filter(([k]) => !last || last[k]).map(([k]) => `<section class="card home-tile" data-home="${k}" data-wait style="min-height:${+last?.[k] || HOME_WAIT}px"></section>`).join("")}</div>`;
+    grid = view.firstElementChild;
+    // again when the window gets another width
+    let width = innerWidth;
+    const ro = new ResizeObserver(() => {
+      if (!grid.isConnected) { ro.disconnect(); return; }
+      if (innerWidth !== width) { width = innerWidth; homeArrange(grid); }
+      draw();
+    });
+    ro.observe(grid);
+  };
+  // {tile: its HTML, "" without data} into their places, then their charts; false: another page
+  // was opened meanwhile
+  const put = (tiles, chart = null) => {
+    if (turn !== routeTurn) return false;
+    if (!grid) start();
+    for (const [k, html] of Object.entries(tiles)) {
+      grid.querySelector(`:scope > [data-home="${k}"]`)?.remove();
+      if (!html) continue;
+      const after = HOME_TILES.slice(HOME_TILES.findIndex(([x]) => x === k) + 1).map(([x]) => grid.querySelector(`:scope > [data-home="${x}"]`)).find(Boolean);
+      const box = document.createElement("template");
+      box.innerHTML = html;
+      grid.insertBefore(box.content, after || null);
+    }
+    homeArrange(grid);
+    if (chart) draws.push(chart);
     draw();
-  });
-  ro.observe(grid);
-  await drawn;
+    return true;
+  };
+  await Promise.all([
+    Promise.all([acts, basemaps]).then(([d]) => put({ activities: homeActivities(d?.items || []) })),
+    Promise.all([calendar.catch(() => {}), forecast]).then(async () => {
+      if (!put({ calendar: homeTile("calendar", ICON_CAL_MONTH, "Calendar", "#/calendar", "", `<div data-home-cal></div>`) })) return;
+      const cal = grid.querySelector("[data-home-cal]");
+      await renderCalendar({}, { box: cal, weeks: HOME_WEEKS, ahead: true, summary: true, data: calendar }).catch((e) => { cal.innerHTML = state(`Error: ${esc(e.message)}`, "bad"); });
+    }),
+    fit.then((d) => put({
+      fitness: d?.series.length ? homeTile("fitness", ICON_FITNESS, "Fitness and fatigue", "#/fitness", "Fitness: 42-day average of the daily training load. Fatigue: the same over 7 days.", `<div class="home-fitplot"></div>`, `last ${HOME_FITNESS_DAYS} days`) : "",
+      vo2max: homeVo2(d?.series || []),
+    }, () => { homeFitnessChart(grid, (d?.series || []).slice(-HOME_FITNESS_DAYS)); homeVo2Chart(grid, d?.series || []); })),
+    next.then((d) => put({ intensity: homeIntensity(d), polarization: homePolarization(d), fatigue: homeFatigue(d) })),
+    Promise.all([rec, sleeps]).then(([r, s]) => (homeHas(r, "hrv").length ? put({ hrv: homeHrv(r) }, () => homeHrvChart(grid, r))
+      : put({ hrv: homeSleeps(s?.nights || []) }, () => homeSleepsChart(grid, s?.nights || [], today)))),
+    Promise.all([rec, night]).then(([r, n]) => put({ sleep: homeSleep(n?.night, r) }, () => homeNightChart(grid, n?.night))),
+    badges.then((d) => put({ badges: homeBadges(d) })),
+  ]);
+  if (turn !== routeTurn) return;
+  // the VO2 max chart fills the height the row has got by now
+  delete grid.querySelector(".home-vo2plot")?.dataset.width;
+  draw();
+  store.set(key, JSON.stringify(Object.fromEntries([...grid.children].map((el) => [el.dataset.home, +el.getBoundingClientRect().height.toFixed(2)]))));
 }
 
 // ---- the places of the tiles --------------------------------------------------------------

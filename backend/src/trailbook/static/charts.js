@@ -75,7 +75,8 @@ const fillAlpha = (a) => (dark() ? a * 0.65 : a);
 //   targets: workout step targets (sample index range, low and high value), drawn dashed
 //   onHover(i | null): the hovered sample index (for the map), onRanges([[i0, i1]] | null): the
 //   stretches a hovered stat marks (for the map), onState(): pins/zoom changed,
-//   onOrder([key]): the charts were reordered by dragging a card
+//   onOrder([key]): the charts were reordered by dragging a card, onDraw(): the first chart was
+//   drawn (its x axis may have changed: api.xAxis)
 //   kind "together" (x = seconds on a clock two recordings share, 0 = the first moment
 //   together; negative before it), with `pair`: { range: [x0, x1] (both recordings),
 //   runs: [[x0, x1]] this one's stretches together (the x axis thicker there),
@@ -93,7 +94,7 @@ const fillAlpha = (a) => (dark() ? a * 0.65 : a);
 //               `keys` and a strip above each with the values of every section (label). A line
 //               can be dragged; on the strip a ball with − over a line removes it, a ball with +
 //               elsewhere adds one. Changes apply to all those charts.
-function chartGroup(root, { x, kind, series, hidden = [], sections = null, shared = null, xExact = null, xRange = null, pair = null, onHover = () => {}, onRanges = () => {}, onState = () => {}, onOrder = () => {}, onToggle = () => {}, onFocus = () => {} }) {
+function chartGroup(root, { x, kind, series, hidden = [], sections = null, shared = null, xExact = null, xRange = null, pair = null, onHover = () => {}, onRanges = () => {}, onState = () => {}, onOrder = () => {}, onToggle = () => {}, onFocus = () => {}, onDraw = () => {} }) {
   const g = { kind, plots: [], pins: [], range: null, hoverIdx: null, dragged: false, mark: null, hidden: new Set(hidden), secs: [].concat(sections || []) };
   const syncKey = "tb-" + Math.random().toString(36).slice(2);
   const xs = () => x[g.kind];
@@ -279,7 +280,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
         // soft shadow under the series line
         drawClear: [(u) => drawZones(u, s)],
         drawAxes: [(u) => { u.ctx.save(); u.ctx.shadowColor = s.zones ? "rgba(0,0,0,.18)" : withAlpha(s.color, 0.55); u.ctx.shadowBlur = 6; u.ctx.shadowOffsetY = 2; }],
-        draw: [(u) => { u.ctx.restore(); drawExtend(u, s); drawSurface(u, s); drawTargets(u, s); drawClimbs(u, s); drawExt(u, s); drawBarHover(u, shownAs(u, s)); drawSections(u, s); drawGoal(u, s); drawMark(u, s); drawSumBand(u); drawSumSet(u, s); drawFocus(u, shownAs(u, s)); drawFrame(u, axis); drawPair(u, axis); placeSections(u, s); placeClimbs(u, s); drawPins(u); placeTags(u, s); placeMarks(u, s); placeHealth(u, s); }],
+        draw: [(u) => { u.ctx.restore(); drawExtend(u, s); drawSurface(u, s); drawTargets(u, s); drawClimbs(u, s); drawExt(u, s); drawBarHover(u, shownAs(u, s)); drawSections(u, s); drawGoal(u, s); drawMark(u, s); drawSumBand(u); drawSumSet(u, s); drawFocus(u, shownAs(u, s)); drawFrame(u, axis); drawPair(u, axis); placeSections(u, s); placeClimbs(u, s); drawPins(u); placeTags(u, s); placeMarks(u, s); placeHealth(u, s); if (u === g.plots[0]?.u) onDraw(); }],
         setCursor: [(u) => cursorMoved(u, s)],
         setSelect: [(u) => {
           if (u.select.width < 4) return;
@@ -1432,6 +1433,14 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     },
     // The height of its charts, set from outside (two groups in one card with one grip).
     get height() { return g.plots[0]?.u.height; },
+    // the x axis as drawn, for a chart of another kind under this one: its range, the plot's
+    // edges on the page (px), its ticks [[x, label]]
+    get xAxis() {
+      const u = g.plots[0]?.u;
+      if (u?.scales.x.min == null) return null;
+      const { left, right } = u.over.getBoundingClientRect(), { _splits: at, _values: labels } = u.axes[0];
+      return { min: u.scales.x.min, max: u.scales.x.max, left, right, ticks: (at || []).map((v, i) => [v, labels?.[i] ?? ""]) };
+    },
     setHeight(h) { g.plots.forEach((p) => setHeight(p, h)); },
     // Two recordings (kind "together"): what was done on the other one's charts.
     hoverX(at) {

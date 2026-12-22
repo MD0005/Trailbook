@@ -551,11 +551,14 @@ RECOVERY_MAX_MIN = 7 * 24 * 60  # anything longer is not a recovery time
 # the watch did not estimate it, e.g. team sports)
 VO2MAX_FIELD = 7
 VO2MAX_RANGE = (10, 95)
+# Sports where the session's cycles are strides (cadence per stride, as on foot): steps = 2 ×
+# cycles. Elsewhere a cycle is a crank turn, a stroke or a pole push.
+STEP_GROUPS = ON_FOOT_GROUPS | {"team", "racket"}
 
 
 def garmin_metrics(messages: dict) -> dict[str, float]:
-    """{te_aerobic, te_anaerobic, load, recovery_min, vo2max} of a decoded activity file (only
-    those it has)."""
+    """{te_aerobic, te_anaerobic, load, recovery_min, vo2max, steps} of a decoded activity file
+    (only those it has)."""
     s = (messages.get("session_mesgs") or [{}])[0]
     m = (messages.get(GARMIN_METRICS_MESG) or messages.get(140) or [{}])[0]
     out = {"te_aerobic": s.get("total_training_effect"),
@@ -567,6 +570,10 @@ def garmin_metrics(messages: dict) -> dict[str, float]:
     raw = m.get(VO2MAX_FIELD)
     if isinstance(raw, int | float) and VO2MAX_RANGE[0] <= raw * 3.5 / 65536 <= VO2MAX_RANGE[1]:
         out["vo2max"] = raw * 3.5 / 65536
+    cycles = s.get("total_cycles") or s.get("total_strides")
+    if isinstance(cycles, int | float) and cycles > 0:
+        if classify(s.get("sport"), s.get("sub_sport"))[0] in STEP_GROUPS:
+            out["steps"] = 2 * cycles
     return {k: round(float(v), 1) for k, v in out.items() if isinstance(v, int | float)}
 
 

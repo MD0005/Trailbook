@@ -514,11 +514,12 @@ agree.
   same height). **Additional series** badge in its header: a line on its own scale with a y axis on
   the right (`lines[].axis: "right"`, its title on the axis), lightly filled.
 - **Composition**: an SVG stacked area chart in the card style (framed plot, dashed grid, y axis
-  "Share of the weight (%)" over the data's range, month ticks with the year on January), 380 px,
+  "Share of the weight (%)" over the data's range), 380 px,
   fat at the bottom (amber), then muscle (teal) and bone (blue-grey); pills on the right
   at the height of their layer's top at the last point, pushed apart when they would overlap. A click on a pill shows that layer alone as a line with dots, on its own range; again:
   all. The fat goal dashed while fat is shown. Hovering shows the values and moves the weight chart's
-  cursor (and back). Its plot ends at the weight plot's right edge (also with the right axis).
+  cursor (and back). Its x axis is the weight chart's: the same range, edges and ticks, also zoomed; days without
+  a composition stay empty, so a date stands at the same place on both.
   Its height changes with the grip on the card's bottom edge like every chart (120–640 px).
 - **Tiles** under the silhouette (BMI, VO2 max): together as high as the composition card;
   the latest value large in a colour of its own, a word under it (BMI class; the sport), at the

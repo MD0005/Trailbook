@@ -329,6 +329,13 @@ def test_garmin_metrics_from_fit_messages():
     msgs["140"] = [{9: 99999, 7: 0}]  # not a recovery time, no VO2 max
     assert "recovery_min" not in fitfile.garmin_metrics(msgs)
     assert fitfile.garmin_metrics({}) == {}
+    # steps: two a stride, only where a cycle is a stride (on foot, team and racket sports)
+    cases = [("soccer", 8498.0), ("running", 8498.0), ("tennis", 8498.0), ("cycling", None),
+             ("swimming", None)]  # fmt: skip
+    for sport, steps in cases:
+        got = fitfile.garmin_metrics({"session_mesgs": [{"sport": sport, "total_cycles": 4249}]})
+        assert got.get("steps") == steps, sport
+    assert "steps" not in fitfile.garmin_metrics({"session_mesgs": [{"sport": "soccer"}]})
 
 
 def test_backfill_metrics_once_per_activity(conn, tmp_path):

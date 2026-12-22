@@ -83,7 +83,7 @@ let CAL_FORECAST = null; // {key, at, data}: forecast of the person, kept for 30
 async function calForecast() {
   const key = PAIR ? PAIR.join(",") : CURRENT;
   if (CAL_FORECAST?.key === key && Date.now() - CAL_FORECAST.at < 30 * 60000) return CAL_FORECAST.data;
-  const data = await api("forecast?" + new URLSearchParams(calPeople())).catch(() => ({ lat: null, days: [] }));
+  const data = api("forecast?" + new URLSearchParams(calPeople())).catch(() => ({ lat: null, days: [] })); // asked once, also by two at a time
   CAL_FORECAST = { key, at: Date.now(), data };
   return data;
 }
@@ -148,8 +148,9 @@ function stepTarget(key, kind, dir, typed = null) {
   return T;
 }
 
+const calWeeks = (a, b) => api("calendar?" + new URLSearchParams({ from: a, to: addDays(b, 6), chart: "1", planned: "1", ...calPeople() }));
 // `embed` (a Home Assistant card, hacards.js; Home, in its `box`): only `weeks` weeks up to this one (and the next
-// with `ahead`), without the page's header, panels and loading more.
+// with `ahead`), without the page's header, panels and loading more; `data`: its weeks, already asked for.
 async function renderCalendar(params, embed = null) {
   const mode = params.view === "year" && !embed ? "year" : "month";
   if (mode === "year") return renderCalendarYear(params);
@@ -165,12 +166,11 @@ async function renderCalendar(params, embed = null) {
   const isAll = CURRENT === "all";
   CAL_MONTHS.clear(); // data may have changed since the last visit
 
-  const fetchWeeks = (a, b) => api("calendar?" + new URLSearchParams({ from: a, to: addDays(b, 6), chart: "1", planned: "1", ...calPeople() }));
-  const [data, fc] = await Promise.all([fetchWeeks(bottom, top), calForecast()]);
+  const [data, fc] = await Promise.all([embed?.data || calWeeks(bottom, top), calForecast()]);
   if (!embed && data.last_planned && addDays(mondayOf(data.last_planned), 7) > newest) {
     const later = addDays(mondayOf(data.last_planned), 7);
     if (!anchor) {
-      const more = await fetchWeeks(addDays(top, 7), later);
+      const more = await calWeeks(addDays(top, 7), later);
       data.activities.push(...more.activities);
       data.planned.push(...more.planned);
       Object.assign(data.days, more.days || {});
@@ -459,10 +459,10 @@ async function renderCalendar(params, embed = null) {
     for (const w of [...new Set(changedDays.map(mondayOf))]) {
       const row = weeks.querySelector(`[data-week="${w}"]`);
       if (!row) continue;
-      row.outerHTML = rowsHtml(w, w, await fetchWeeks(w, w));
+      row.outerHTML = rowsHtml(w, w, await calWeeks(w, w));
       if (w === top && w === newest) {
         const nw = addDays(w, 7);
-        weeks.insertAdjacentHTML("afterbegin", rowsHtml(nw, nw, await fetchWeeks(nw, nw)));
+        weeks.insertAdjacentHTML("afterbegin", rowsHtml(nw, nw, await calWeeks(nw, nw)));
         top = newest = nw;
       }
     }
@@ -483,7 +483,7 @@ async function renderCalendar(params, embed = null) {
       st.classList.toggle("set", !!v);
       clearTimeout(timer);
       timer = setTimeout(async () => {
-        const fresh = await fetchWeeks(bottom, top);
+        const fresh = await calWeeks(bottom, top);
         weeks.innerHTML = rowsHtml(bottom, top, fresh);
         paintWeekNumbers();
       }, 500);
@@ -520,13 +520,13 @@ async function renderCalendar(params, embed = null) {
   const more = async (dir, sentinel, obs) => {
     if (dir === "down") {
       const b = addDays(bottom, -7), a = [addDays(bottom, -7 * CAL_BATCH), oldest].sort().reverse()[0];
-      const d = await fetchWeeks(a, b);
+      const d = await calWeeks(a, b);
       weeks.insertAdjacentHTML("beforeend", rowsHtml(a, b, d));
       bottom = a;
       if (bottom <= oldest) { obs.disconnect(); sentinel.remove(); }
     } else {
       const a = addDays(top, 7), b = [addDays(top, 7 * CAL_BATCH), newest].sort()[0];
-      const d = await fetchWeeks(a, b);
+      const d = await calWeeks(a, b);
       // keep the row that was on top where it was (the browser may already have done it)
       const ref = weeks.firstElementChild, y0 = ref.getBoundingClientRect().top;
       weeks.insertAdjacentHTML("afterbegin", rowsHtml(a, b, d));

@@ -1,12 +1,12 @@
 """Home Assistant sensors per person (hasensors.py, SPEC §12c)."""
 
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 from starlette.testclient import TestClient
 
-from trailbook import db, hacards, hasensors, homeassistant
+from trailbook import db, geo, hacards, hasensors, homeassistant
 from trailbook.api import create_app
 
 TODAY = date(2026, 3, 1)
@@ -86,10 +86,11 @@ def test_who_gets_sensors_and_their_names(tmp_path):
 
 
 class FakeHa:
-    """Home Assistant's states and the statistics sent to it."""
+    """Home Assistant's states, the statistics sent to it and those it has ({id: {start: (min,
+    max)}}): what was sent and what `record` says it recorded itself."""
 
     def __init__(self, monkeypatch):
-        self.states, self.statistics, self.sets = {}, [], 0
+        self.states, self.statistics, self.sets, self.rows = {}, [], 0, {}
         ha = self
 
         class Ws:
@@ -100,7 +101,18 @@ class FakeHa:
                 return None
 
             def call(self, msg):
+                if msg["type"] == "recorder/statistics_during_period":
+                    (one,) = msg["statistic_ids"]
+                    rows = sorted(ha.rows.get(one, {}).items())
+                    return {one: [
+                        {"start": datetime.fromisoformat(at).timestamp() * 1000,
+                         "min": low, "max": high}
+                        for at, (low, high) in rows
+                        if msg["start_time"] <= at <= msg["end_time"]
+                    ]}  # fmt: skip
                 ha.statistics.append(msg)
+                rows = ha.rows.setdefault(msg["metadata"]["statistic_id"], {})
+                rows.update({x["start"]: (x["min"], x["max"]) for x in msg["stats"]})
 
         def set_state(entity_id, state, attributes):
             ha.sets += 1
@@ -111,6 +123,7 @@ class FakeHa:
             ha.states.pop(entity_id, None)
             return True
 
+        self.at = lambda day, hour: f"{day}T{hour:02}:00:00+00:00"
         monkeypatch.setattr(homeassistant, "available", lambda: True)
         monkeypatch.setattr(homeassistant, "set_state", set_state)
         monkeypatch.setattr(homeassistant, "remove_state", remove_state)
@@ -141,6 +154,78 @@ def test_publish_sends_only_what_changed(tmp_path, ha):
     _activity(c, "2026-02-25", "ride", 10)  # only this year's values change
     assert hasensors.publish(c, TODAY) == 4
     assert {m["stats"][0]["start"][:4] for m in ha.statistics} == {"2026"}
+
+
+KM = "sensor.trailbook_ann_distance_all_time"
+
+
+def _record(ha, day, hours, entity=KM):
+    """Home Assistant's own hourly rows: {hour: value or (min, max)}."""
+    for h, v in hours.items():
+        ha.rows.setdefault(entity, {})[ha.at(day, h)] = v if isinstance(v, tuple) else (v, v)
+
+
+def test_history_leaves_the_days_home_assistant_recorded(tmp_path, ha):
+    c = _conn(tmp_path)
+    hasensors.publish(c, TODAY)
+    rows = ha.rows[KM]
+    assert rows[ha.at("2026-02-28", 12)] == (58.0, 58.0)
+    ha.statistics.clear()
+    # the next days are Home Assistant's: a new activity shows at once in the state only
+    _record(ha, "2026-03-01", {h: 66.3 for h in range(24)})
+    _activity(c, "2026-03-02", "run", 4)
+    before = dict(rows)
+    hasensors.publish(c, TODAY + timedelta(days=1))
+    assert ha.states[KM][0] == "70.3"
+    hasensors.publish(c, TODAY + timedelta(days=2))
+    assert rows == before and not ha.statistics
+    # an older activity: the days before the sensor again, not the ones recorded
+    _activity(c, "2026-01-10", "run", 100)
+    hasensors.publish(c, TODAY + timedelta(days=2))
+    assert rows[ha.at("2026-02-28", 12)] == (158.0, 158.0)
+    assert rows[ha.at("2026-03-01", 12)] == (66.3, 66.3)
+    # off and on again: only the days without a record are filled
+    hasensors.set_enabled(c, "ann", "distance_all_time", False)
+    hasensors.publish(c, TODAY + timedelta(days=2))
+    hasensors.set_enabled(c, "ann", "distance_all_time", True)
+    hasensors.publish(c, TODAY + timedelta(days=5))
+    assert rows[ha.at("2026-03-01", 12)] == (66.3, 66.3)
+    assert rows[ha.at("2026-03-04", 12)] == (170.3, 170.3)
+
+
+def test_jumps_of_an_earlier_version_are_put_right_once(tmp_path, ha):
+    c = _conn(tmp_path)
+    hasensors.publish(c, TODAY)
+    sent = json.loads(db.get_setting(c, hasensors.SENT_SETTING))
+    for entry in sent.values():  # as 0.3.2 left it
+        del entry["from"]
+    db.set_setting(c, hasensors.SENT_SETTING, json.dumps(sent))
+    lone = ha.rows[KM][ha.at("2026-02-10", 12)]
+    wrong = {
+        "2026-02-20": ({10: 58, 11: 58, 12: 66, 13: 58, 14: (58, 66)}, 58),
+        "2026-02-21": ({11: 58, 12: 66, 13: (58, 66), 14: 66}, 58),  # just after it
+        "2026-02-22": ({11: 66, 12: 40, 13: 66}, 66),  # a sum of 28 days goes down too
+        "2026-02-23": ({9: 58, 12: 66}, 58),  # Home Assistant was off afterwards
+        "2026-02-24": ({12: 66, 15: 58}, 58),  # the day it began
+    }
+    fine = {
+        "2026-02-25": {11: 58, 12: 58, 13: 58},
+        "2026-02-26": {11: 58, 12: 66, 13: 66},  # it changed then
+        "2026-02-27": {11: 58, 12: (58, 66), 13: 66},
+    }
+    for day, hours in {**{d: h for d, (h, _) in wrong.items()}, **fine}.items():
+        _record(ha, day, hours)
+    before = dict(ha.rows[KM])
+    ha.statistics.clear()
+    hasensors.publish(c, TODAY)
+    after = ha.rows[KM]
+    assert {d: after[ha.at(d, 12)] for d in wrong} == {d: (v, v) for d, (_, v) in wrong.items()}
+    changed = {at for at in after if after[at] != before[at]}
+    assert changed == {ha.at(d, 12) for d in wrong}
+    assert after[ha.at("2026-02-10", 12)] == lone
+    ha.statistics.clear()
+    hasensors.publish(c, TODAY + timedelta(days=1))
+    assert not ha.statistics  # once
 
 
 def test_switched_off_removed_and_on_again_when_it_comes_back(tmp_path, ha):
@@ -335,3 +420,112 @@ def test_custom_api(tmp_path):
         one = {"person": "ann", "key": "mtb_ride_ascent_all_time"}
         assert client.delete("/api/ha/sensors", params=one).status_code == 204
         assert client.delete("/api/ha/sensors", params=one).status_code == 404
+
+
+# ---- activity sensors ----
+
+
+def _state(c, sport="", which=0, route=False):
+    return hasensors.activity_state(c, "ann", hasensors._activity_spec(sport, which, route))
+
+
+def test_activity_sensor_values(tmp_path):
+    c = _rides(tmp_path)
+    assert _state(c)[0] == "Strength training"  # no name: its type
+    state, ride = _state(c, "g:ride")  # the excluded one of 02-24 does not count
+    assert state == "Mountain bike" and ride["activityType"] == "mountain_biking"
+    assert ride["startTime"] == "2026-02-23T10:00:00+00:00"
+    assert (ride["distance"], ride["averageHR"]) == (10000.0, 100)
+    assert "avgPower" not in ride and "polyline" not in ride  # not measured, not asked for
+    assert _state(c, "g:ride", 2)[1]["activityType"] == "road_biking"
+    assert _state(c, "t:road_ride", 1) == (None, {})  # there is only one
+
+    zones = json.dumps({"hr": {"times": [9, 1, 2, 3, 4, 5, 6], "bounds": [1, 2, 3, 4, 5, 6]}})
+    _measured(c, "2026-03-01", "soccer", "team", name="Match", distance_m=8000, avg_cadence=44.0,
+              zones=zones, fit_metrics=json.dumps({"steps": 8000.0, "load": 120.5}))  # fmt: skip
+    state, match = _state(c, route=True)
+    assert state == match["activityName"] == "Match" and match["polyline"] == []  # no GPS
+    assert (match["steps"], match["avgStrideLength"]) == (8000, 100.0)
+    assert match["averageRunningCadenceInStepsPerMinute"] == 88  # stored per stride
+    assert [match[f"hrTimeInZone_{n}"] for n in range(1, 6)] == [1, 2, 3, 4, 11]
+    assert match["activityTrainingLoad"] == 120.5
+    _measured(c, "2026-03-02", "run", "run", avg_cadence=170.0)
+    assert _state(c)[1]["averageRunningCadenceInStepsPerMinute"] == 170  # stored as steps
+
+    # what Garmin Connect has goes first; a type changed by hand stays the person's
+    aid = _state(c)[1]["activityId"]
+    c.execute(
+        """INSERT INTO garmin_activities (person_id, activity_id, type_key, status, fetched_at,
+                                          trailbook_id, summary)
+           VALUES ('ann', 1, 'street_running', 'downloaded', '', ?, ?)""",
+        (aid, json.dumps({"trainingEffectLabel": "TEMPO"})),
+    )
+    run = _state(c)[1]
+    assert (run["activityType"], run["trainingEffectLabel"]) == ("street_running", "TEMPO")
+    c.execute("UPDATE activities SET type_overridden = 1 WHERE id = ?", (aid,))
+    assert _state(c)[1]["activityType"] == "running"
+
+
+def test_activity_sensor_route_fits_the_recorder(tmp_path):
+    c = _rides(tmp_path)
+    aid = _state(c, "g:ride")[1]["activityId"]
+    short = [(50.0, 19.0), (50.01, 19.02), (50.02, 19.0)]
+    c.execute("INSERT INTO tracks VALUES (?, ?, 3)", (aid, geo.encode_polyline(short)))
+    route = _state(c, "g:ride", route=True)[1]["polyline"]
+    assert route == [{"lat": lat, "lon": lon} for lat, lon in short]  # as it is
+    # a very long winding one
+    line = [(40 + k / 1000, -120 - (k * k * 7 % 101) / 1000) for k in range(8000)]
+    c.execute("UPDATE tracks SET polyline = ?", (geo.encode_polyline(line),))
+    c.execute("UPDATE activities SET name = ? WHERE id = ?", ("ż" * 400, aid))
+    state, attributes = _state(c, "g:ride", route=True)
+    route = attributes["polyline"]
+    assert len(state) == 255 and len(json.dumps(attributes).encode()) < 16384
+    assert len(route) > 100
+    ends = [(p["lat"], p["lon"]) for p in (route[0], route[-1])]
+    assert ends == [pytest.approx(line[0]), pytest.approx(line[-1])]
+
+
+def test_activity_sensor_added_published_and_removed(tmp_path, ha):
+    c = _rides(tmp_path)
+    one = {"sport": "g:ride", "activity": 0, "map": True}
+    assert hasensors.add(c, "ann", one)
+    assert hasensors.add(c, "ann", {**one, "map": False}) is False  # the same sensor
+    assert hasensors.add(c, "ann", {**one, "activity": 1})
+    for bad in ({"activity": 3}, {"activity": True}, {"activity": None}, {"sport": "g:x"}):
+        assert hasensors.add(c, "ann", {**one, **bad}) is None
+    hasensors.publish(c, TODAY)
+    entity = "sensor.trailbook_ann_ride_latest_activity"
+    state, attributes = ha.states[entity]
+    assert state == "Mountain bike" and attributes["polyline"] == []
+    assert attributes["friendly_name"] == "Trailbook Ann Latest activity: Cycling"
+    assert "state_class" not in attributes and "unit_of_measurement" not in attributes
+    assert ha.states[f"{entity}_2"][1]["startTime"].startswith("2026-02-01")
+    assert not [m for m in ha.statistics if "latest_activity" in m["metadata"]["statistic_id"]]
+    assert hasensors.publish(c, TODAY) == 0
+    _measured(c, "2026-03-01", "mtb_ride", distance_m=7000)  # same name, another activity
+    hasensors.publish(c, TODAY)
+    assert ha.states[entity][1]["distance"] == 7000
+    assert ha.states[f"{entity}_2"][1]["distance"] == 10000
+    assert hasensors.remove_custom(c, "ann", "ride_latest_activity")
+    hasensors.publish(c, TODAY)
+    assert entity not in ha.states and f"{entity}_2" in ha.states
+
+
+def test_activity_sensor_api(tmp_path):
+    c = _rides(tmp_path)
+    c.close()
+    with TestClient(create_app(tmp_path / "t.db")) as client:
+        options = client.get("/api/ha/sensors").json()["options"]
+        assert options["activities"] == [[0, "Latest"], [1, "2nd latest"], [2, "3rd latest"]]
+        body = {"person": "ann", "sport": "g:ride", "activity": 1, "map": True}
+        params = {**body, "map": "true"}
+        found = client.get("/api/ha/sensors/preview", params=params).json()
+        assert found["entity_id"] == "sensor.trailbook_ann_ride_latest_activity_2"
+        assert (found["value"], found["map"], found["exists"]) == ("Mountain bike", True, False)
+        assert client.post("/api/ha/sensors", json=body).status_code == 201
+        assert client.post("/api/ha/sensors", json=body).status_code == 409
+        assert client.post("/api/ha/sensors", json={**body, "activity": 9}).status_code == 400
+        bad = {**params, "activity": "x"}
+        assert client.get("/api/ha/sensors/preview", params=bad).status_code == 400
+        rows = client.get("/api/ha/sensors").json()["sensors"]
+        assert [s["value"] for s in rows if s.get("activity") == 1] == ["Mountain bike"]
