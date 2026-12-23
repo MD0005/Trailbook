@@ -89,7 +89,8 @@ const fillAlpha = (a) => (dark() ? a * 0.65 : a);
 //               tip(i0, i1, i) => html (a line in the value flag while the cursor is in a stretch) }  the stretch drawn thick in its colour, a tag of values above it,
 //               circles at both ends on hover to change the range
 //   sections: { keys: [key], at: [sample index], label(key, i0, i1) => [[text, colour | null]],
-//               lines (text rows in the strip, default 2), onChange([index]) }, or a list of
+//               lines (text rows in the strip, default 2; when most sections are too narrow for
+//               them, the strip closes and the values show in the value flag), onChange([index]) }, or a list of
 //               them (each chart in at most one set)  interval sections and climbs: thin lines at `at` on the charts in
 //               `keys` and a strip above each with the values of every section (label). A line
 //               can be dragged; on the strip a ball with − over a line removes it, a ball with +
@@ -492,6 +493,18 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     }
     ctx.restore();
   }
+  const SEC_MIN_W = 34; // px a section needs for its values
+  // The values of the section under the cursor, when the strip above does not show them.
+  function secTip(u, s, i) {
+    const c = secOf(s), b = u._tb.sec;
+    if (!c || !b) return "";
+    const bd = secBounds(c), k = bd.findIndex((x, n) => n && i <= x);
+    if (k < 1) return "";
+    const px = (j) => u.valToPos(xs()[j], "x");
+    if (!b.tight && Math.min(u.over.clientWidth, px(bd[k])) - Math.max(0, px(bd[k - 1])) >= SEC_MIN_W) return "";
+    const lines = c.label(s.key, bd[k - 1], bd[k]);
+    return lines.length ? `<div class="chart-tip-target">${lines.map(([t, col]) => `<span${col ? ` style="color:${col}"` : ""}>${t}</span>`).join(" · ")}</div>` : "";
+  }
   function placeSections(u, s) {
     const b = u._tb?.sec, c = secOf(s);
     if (!b || !c) return;
@@ -502,10 +515,17 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     const lx = (i) => (Math.round(u.valToPos(xs()[i], "x", true)) + 0.5 - u.bbox.left) / dpr;
     const bd = secBounds(c);
     const ext = Math.max(0, u.over.getBoundingClientRect().top - b.strip.getBoundingClientRect().bottom);
-    b.cells.innerHTML = bd.slice(1).map((i1, k) => {
+    const cells = bd.slice(1).map((i1, k) => {
       const i0 = bd[k], x0 = Math.max(0, px(i0)), x1 = Math.min(w, px(i1));
-      if (x1 - x0 < 1) return "";
-      const lines = x1 - x0 >= 34 ? c.label(s.key, i0, i1) : [];
+      return x1 - x0 < 1 ? null : { x0, x1, fits: x1 - x0 >= SEC_MIN_W, lines: c.label(s.key, i0, i1) };
+    }).filter(Boolean);
+    // most sections too narrow for their values: no room kept for them above the plot, they show
+    // in the value flag (secTip); zoomed to a stretch without values it stays as it was
+    const said = cells.filter((x) => x.lines.length);
+    if (said.length || !g.range) b.tight = said.filter((x) => x.fits).length * 2 < said.length || !said.length;
+    b.strip.classList.toggle("tight", b.tight);
+    b.cells.innerHTML = cells.map(({ x0, x1, fits, lines: all }) => {
+      const lines = fits && !b.tight ? all : [];
       return `<div class="sec-cell" style="left:${off + x0}px;width:${x1 - x0}px">${lines.map(([t, col]) =>
         `<span${col ? ` style="color:${col}"` : ` class="sub"`}>${t}</span>`).join("")}</div>`;
     }).join("") + c.at.map((i, k) => {
@@ -1050,6 +1070,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     // a stretch under the cursor (s.climbs.tip): its line in the value flag
     const st = s.climbs?.tip && s.climbs.items.find((c) => i >= c.i0 && i <= c.i1);
     if (st) b.tip.insertAdjacentHTML("beforeend", `<div class="chart-tip-target">${s.climbs.tip(st.i0, st.i1, i)}</div>`);
+    b.tip.insertAdjacentHTML("beforeend", secTip(u, s, i));
     if (u._tgt !== t) { u._tgt = t; u.redraw(false); }
     const vt = v ?? (s.hold ? s.values.slice(0, i).findLast((x) => x != null) : null); // the tooltip at the held value
     const top = vt == null ? 0 : u.valToPos(vt, "y");
@@ -1441,7 +1462,8 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
       const { left, right } = u.over.getBoundingClientRect(), { _splits: at, _values: labels } = u.axes[0];
       return { min: u.scales.x.min, max: u.scales.x.max, left, right, ticks: (at || []).map((v, i) => [v, labels?.[i] ?? ""]) };
     },
-    setHeight(h) { g.plots.forEach((p) => setHeight(p, h)); },
+    // (`key`: of one chart)
+    setHeight(h, key = null) { g.plots.forEach((p) => { if (key == null || p.s.key === key) setHeight(p, h); }); },
     // Two recordings (kind "together"): what was done on the other one's charts.
     hoverX(at) {
       const p = g.plots[0];

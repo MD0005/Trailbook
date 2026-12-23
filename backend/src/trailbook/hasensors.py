@@ -2,14 +2,16 @@
 
 Every person with activities gets the sensors of `KINDS` (VO2 max only when a watch estimated
 it), switched on until the person switches one off (Home Assistant › Sensors), and the ones added
-there: summary sensors (sport, measure and period of the person's choice: `MEASURES`, `PERIODS`)
-and activity sensors (one of the latest activities with its values as attributes:
-`activity_state`; no history). `publish` sends
-the states that changed or that Home Assistant lost (a pushed state does not survive a restart
-of Home Assistant), removes the sensors that are off or whose person is gone, and imports each
-sensor's history into Home Assistant's long-term statistics: one value a day from the person's
-first activity until the sensor appeared, a calendar year again only when its values change.
-From then on Home Assistant records the sensor itself: a day it recorded is never written.
+there: summary sensors (sport, measure and period of the person's choice: `MEASURES`, `PERIODS`),
+activity sensors (one of the latest activities with its values as attributes:
+`activity_state`; no history) and metric sensors (one value of the person: `METRICS`, or the
+distance of an equipment).
+`publish` sends the states that changed or that Home Assistant lost (a pushed state does not
+survive a restart of Home Assistant), removes the sensors that are off or whose person is gone,
+and imports each sensor's history into Home Assistant's long-term statistics: one value a day
+from the person's first activity (a metric: its first value) until the sensor appeared, a calendar
+year again only when its values change. From then on Home Assistant records the sensor itself: a
+day it recorded is never written.
 How the values are computed: docs/MANUAL.md › Sensors (Home Assistant).
 """
 
@@ -25,14 +27,31 @@ import unicodedata
 from collections import deque
 from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
+from typing import NamedTuple
 
-from . import analysis, db, fitfile, geo, hacards, homeassistant, sports
+from . import (
+    analysis,
+    db,
+    equipment,
+    fitfile,
+    garminbadges,
+    garminweb,
+    geo,
+    hacards,
+    homeassistant,
+    nights,
+    recovery,
+    sports,
+    wellbeing,
+)
 
 log = logging.getLogger("trailbook.hasensors")
 
 OFF_SETTING = "ha_sensors_off"  # ["<person id>/<key>"]: switched off by the person
-# added ones: [{"person", "sport", "measure", "period"}] (summary) or
-# [{"person", "sport", "activity", "map"}] (activity: 0 = the latest, 1 = the one before...)
+# added ones: [{"person", "sport", "measure", "period"}] (summary),
+# [{"person", "sport", "activity", "map"}] (activity: 0 = the latest, 1 = the one before...) or
+# [{"person", "metric"}] (metric: a key of METRICS, or EQUIPMENT + the entity of an equipment of
+# the person, then with the "key" the sensor got and the "name" the equipment had)
 CUSTOM_SETTING = "ha_sensors_custom"
 # {entity id: {"state": hash, "years": {year: hash}, "from": the day it appeared}}
 SENT_SETTING = "ha_sensors_sent"
@@ -208,6 +227,10 @@ UNIT_CLASSES = {
     "W": ("power", "power"),
     "km/h": ("speed", "speed"),
     "kcal": (None, "energy"),
+    "min": ("duration", "duration"),
+    "ms": (None, "duration"),
+    "kg": ("weight", "mass"),
+    "%": (None, "unitless"),
 }
 
 
@@ -291,7 +314,11 @@ def _custom(c: sqlite3.Connection) -> list[dict]:
 
 
 def _spec(one: dict) -> dict | None:
-    """The sensor of a saved or sent choice, summary or activity; None: there is no such one."""
+    """The sensor of a saved or sent choice, of any kind; None: there is no such one."""
+    if "metric" in one:
+        if str(one["metric"]).startswith(EQUIPMENT):
+            return _equipment_spec(one)
+        return _metric_spec(one["metric"])
     if "activity" in one:
         return _activity_spec(one.get("sport"), one["activity"], one.get("map"))
     return _custom_spec(one.get("sport"), one.get("measure"), one.get("period"))
@@ -536,7 +563,386 @@ def activity_state(c: sqlite3.Connection, person_id: str, spec: dict) -> tuple[s
     return name[:STATE_MAX], out
 
 
-# ---- adding and removing, either kind ----
+# ---- metric sensors a person adds (Home Assistant › Sensors › Add metric sensor) ----
+
+
+class Metric(NamedTuple):
+    group: str  # where the app shows it: a heading of the list
+    name: str
+    unit: str | None
+    icon: str
+    decimals: int
+    source: str  # the method of _MetricDays that reads it ...
+    field: str  # ... and the name of the value there
+    tip: str
+    # True: the value stands until the next one (a weight, an FTP), so its history has it every
+    # day; False: it is of its own day (a night's sleep, a day's steps)
+    stands: bool = False
+
+
+METRICS = {
+    "vo2max_ride": Metric("Fitness", "VO2 max cycling", VO2_UNIT, "mdi:heart-pulse", 1, "vo2max",
+        "ride", "The watch's estimate after the latest ride that has one.", True),
+    "vo2max_run_ride": Metric("Fitness", "VO2 max running and cycling", VO2_UNIT,
+        "mdi:heart-pulse", 1, "vo2max", "both",
+        "The average of the running and the cycling VO2 max.", True),
+    "fitness": Metric("Fitness", "Fitness", None, "mdi:chart-line", 0, "training", "ctl",
+        "42-day average of the daily training load."),
+    "fatigue": Metric("Fitness", "Fatigue", None, "mdi:battery-alert-variant-outline", 0,
+        "training", "atl", "7-day average of the daily training load."),
+    "form": Metric("Fitness", "Form", None, "mdi:scale-balance", 0, "training", "tsb",
+        "Fitness minus fatigue at the start of the day: above 0 fresher, below 0 more tired."),
+    "fitness_age": Metric("Fitness", "Fitness age", "years", "mdi:account-heart", 1,
+        "fitness_age", "value", "Garmin's fitness age.", True),
+    "ftp": Metric("Fitness", "FTP", "W", "mdi:flash", 0, "ftp", "w",
+        "Functional threshold power for cycling.", True),
+    "ftp_per_kg": Metric("Fitness", "FTP per kg", "W/kg", "mdi:flash", 2, "ftp", "per_kg",
+        "Cycling FTP divided by the weight of that day.", True),
+    "endurance_score": Metric("Fitness", "Endurance score", None, "mdi:infinity", 0,
+        "endurance", "score", "Garmin's endurance score.", True),
+    "threshold_hr": Metric("Fitness", "Lactate threshold heart rate", "bpm", "mdi:heart-flash",
+        0, "thresholds", "lactate_hr", "Heart rate at the lactate threshold, running.", True),
+    "threshold_speed": Metric("Fitness", "Lactate threshold speed", "km/h", "mdi:speedometer", 1,
+        "thresholds", "lactate_speed",
+        "Running speed at the lactate threshold; the pace is an attribute.", True),
+    "race_5k": Metric("Fitness", "Race prediction 5 km", "min", "mdi:flag-checkered", 1,
+        "thresholds", "time5K", "Garmin's predicted time.", True),
+    "race_10k": Metric("Fitness", "Race prediction 10 km", "min", "mdi:flag-checkered", 1,
+        "thresholds", "time10K", "Garmin's predicted time.", True),
+    "race_half": Metric("Fitness", "Race prediction half marathon", "min", "mdi:flag-checkered",
+        1, "thresholds", "timeHalfMarathon", "Garmin's predicted time.", True),
+    "race_marathon": Metric("Fitness", "Race prediction marathon", "min", "mdi:flag-checkered",
+        1, "thresholds", "timeMarathon", "Garmin's predicted time.", True),
+    "sleep_score": Metric("Sleep", "Sleep score", None, "mdi:sleep", 0, "sleep", "score",
+        "Garmin's score of the last night."),
+    "sleep_time": Metric("Sleep", "Sleep time", "h", "mdi:bed-clock", 2, "sleep", "sleep",
+        "Time asleep in the last night."),
+    "sleep_need": Metric("Sleep", "Sleep need", "h", "mdi:bed-clock", 2, "sleep", "need",
+        "The sleep Garmin recommended for the last night."),
+    "sleep_deep": Metric("Sleep", "Deep sleep", "h", "mdi:sleep", 2, "sleep", "deep",
+        "Deep sleep in the last night."),
+    "sleep_light": Metric("Sleep", "Light sleep", "h", "mdi:sleep", 2, "sleep", "light",
+        "Light sleep in the last night."),
+    "sleep_rem": Metric("Sleep", "REM sleep", "h", "mdi:sleep", 2, "sleep", "rem",
+        "REM sleep in the last night."),
+    "resting_hr": Metric("Stress & recovery", "Resting heart rate", "bpm", "mdi:heart", 0,
+        "recovery", "resting_hr", "Resting heart rate of the day."),
+    "hrv": Metric("Stress & recovery", "HRV", "ms", "mdi:heart-pulse", 0, "recovery", "hrv",
+        "Average heart rate variability of the last night."),
+    "hrv_7d": Metric("Stress & recovery", "HRV, 7 days", "ms", "mdi:heart-pulse", 0, "recovery",
+        "hrv_week", "Garmin's 7-day average of the nights."),
+    "hrv_status": Metric("Stress & recovery", "HRV status", None, "mdi:heart-pulse", 0,
+        "recovery", "hrv_status", "Garmin's word for it, e.g. balanced."),
+    "stress": Metric("Stress & recovery", "Stress", None, "mdi:head-alert-outline", 0,
+        "recovery", "stress", "Average stress level of the day."),
+    "body_battery_high": Metric("Stress & recovery", "Body Battery, highest", None,
+        "mdi:battery-high", 0, "recovery", "bb_high", "Highest Body Battery of the day."),
+    "body_battery_low": Metric("Stress & recovery", "Body Battery, lowest", None,
+        "mdi:battery-low", 0, "recovery", "bb_low", "Lowest Body Battery of the day."),
+    "readiness": Metric("Stress & recovery", "Training readiness", None, "mdi:run-fast", 0,
+        "recovery", "ready", "Garmin's training readiness of the morning."),
+    "recovery_time": Metric("Stress & recovery", "Recovery time", "h", "mdi:timer-sand", 1,
+        "recovery", "recovery_h", "Garmin's recovery time, last known of the day."),
+    "weight": Metric("Body", "Weight", "kg", "mdi:scale-bathroom", 1, "body", "weight",
+        "The latest weigh-in.", True),
+    "body_fat": Metric("Body", "Fat", "%", "mdi:percent", 1, "body", "fat_pct",
+        "Body fat at the latest weigh-in that has it.", True),
+    "muscle_mass": Metric("Body", "Muscle", "kg", "mdi:arm-flex", 1, "body", "muscle_kg",
+        "Muscle mass at the latest weigh-in that has it.", True),
+    "bone_mass": Metric("Body", "Bone", "kg", "mdi:bone", 1, "body", "bone_kg",
+        "Bone mass at the latest weigh-in that has it.", True),
+    "body_water": Metric("Body", "Water", "%", "mdi:water-percent", 1, "body", "water_pct",
+        "Body water at the latest weigh-in that has it.", True),
+    "bmi": Metric("Body", "BMI", None, "mdi:human", 1, "body", "bmi",
+        "Body mass index at the latest weigh-in that has it.", True),
+    "steps": Metric("Movement", "Steps", None, "mdi:walk", 0, "movement", "steps",
+        "Steps of the day so far."),
+    "floors": Metric("Movement", "Floors", None, "mdi:stairs-up", 0, "movement", "floors",
+        "Floors climbed in the day so far."),
+    "intensity_minutes": Metric("Movement", "Intensity minutes", "min", "mdi:lightning-bolt", 0,
+        "movement", "intensity", "Of the day so far; vigorous minutes count twice."),
+    "active_calories": Metric("Movement", "Active calories", "kcal", "mdi:fire", 0, "movement",
+        "calories_active", "Active calories of the day so far."),
+    "garmin_points": Metric("Badges", "Garmin points", None, "mdi:trophy", 0, "badges", "points",
+        "Points of all Garmin badges; a repeated badge counts every time.", True),
+    "garmin_badges": Metric("Badges", "Garmin badges", None, "mdi:medal", 0, "badges", "badges",
+        "All Garmin badges; a repeated badge counts every time.", True),
+}  # fmt: skip
+TEXT_METRICS = {"hrv_status"}  # a word, not a number: no long-term statistics
+
+
+def _clock(seconds: float) -> str:
+    """4:05, 1:34:02"""
+    m, s = divmod(round(seconds), 60)
+    return f"{m // 60}:{m % 60:02}:{s:02}" if m >= 60 else f"{m}:{s:02}"
+
+
+class _MetricDays:
+    """The values of one person's metrics by day, up to `today`. Each source is read once,
+    whatever number of its metrics is asked for."""
+
+    def __init__(self, c: sqlite3.Connection, person_id: str, today: date):
+        self.c, self.pid, self.today = c, person_id, today
+        self._read: dict[str, dict[str, dict]] = {}
+
+    def days(self, key: str) -> dict[str, tuple]:
+        """{day: (value, attributes)}, oldest first; days without a value are left out."""
+        m = METRICS[key]
+        if m.source not in self._read:
+            self._read[m.source] = getattr(self, f"_{m.source}")()
+        out = {}
+        for day, v in sorted(self._read[m.source].get(m.field, {}).items()):
+            if day > self.today.isoformat():
+                break
+            extra = {}
+            if isinstance(v, tuple):
+                v, extra = v
+            if v is not None:
+                out[day] = (v if key in TEXT_METRICS else round(v, m.decimals or None), extra)
+        return out
+
+    @staticmethod
+    def _columns(rows, fields: tuple) -> dict[str, dict]:
+        """Rows with a `day` as {field: {day: value}}; a day's last value wins."""
+        out: dict[str, dict] = {f: {} for f in fields}
+        for r in rows:
+            for f in fields:
+                if r[f] is not None:
+                    out[f][r["day"]] = r[f]
+        return out
+
+    def _vo2max(self) -> dict:
+        rows = self.c.execute(
+            f"""SELECT {analysis.LOCAL_DAY_SQL} AS day, category,
+                       json_extract(fit_metrics, '$.vo2max') AS v
+                FROM activities WHERE person_id = ? AND category IN ('run', 'ride')
+                  AND json_extract(fit_metrics, '$.vo2max') IS NOT NULL
+                ORDER BY start_time_utc, id""",
+            (self.pid,),
+        )
+        ride: dict[str, float] = {}
+        both: dict[str, tuple] = {}
+        now: dict[str, float] = {}
+        for r in rows:
+            now[r["category"]] = r["v"]
+            if r["category"] == "ride":
+                ride[r["day"]] = r["v"]
+            if len(now) == 2:  # from the day both are known
+                both[r["day"]] = (
+                    (now["run"] + now["ride"]) / 2,
+                    {"running": round(now["run"], 1), "cycling": round(now["ride"], 1)},
+                )
+        return {"ride": ride, "both": both}
+
+    def _training(self) -> dict:
+        loads = analysis.daily_loads(self.c, self.pid)
+        rows = analysis.fitness_series(loads, self.today)
+        return {f: {r["date"]: r[f] for r in rows} for f in ("ctl", "atl", "tsb")}
+
+    def _fitness_age(self) -> dict:
+        days = garminweb.fitness_age(self.c, self.pid)["days"]
+        return {
+            "value": {
+                day: (v["value"], {"achievable": round(v["achievable"], 1)}
+                      if v.get("achievable") else {})
+                for day, v in days.items() if v.get("value")
+            }
+        }  # fmt: skip
+
+    def _ftp(self) -> dict:
+        """Garmin's cycling FTP, before its first day (or without the sign-in) the one in the
+        files of the rides."""
+        garmin = garminweb.thresholds(self.c, self.pid)["ftp"]
+        since = min(garmin, default="9999")
+        watts = {
+            day: v["ftp"]
+            for day, v in analysis.watch_history(self.c, self.pid)
+            if v["ftp"] and day < since
+        } | garmin
+        weights = self._body()["weight"]
+        days = sorted(d for d in {*watts, *weights} if d >= min(watts, default="9999"))
+        filled = zip(
+            days,
+            garminweb.fill_forward(days, watts),
+            garminweb.fill_forward(days, self._weights(weights)),
+            strict=True,
+        )
+        return {"w": watts, "per_kg": {d: w / kg for d, w, kg in filled if kg}}
+
+    def _weights(self, weighed: dict) -> dict:
+        """The weigh-ins; without any the latest weight set in Settings or read from the watch."""
+        if weighed:
+            return weighed
+        row = self.c.execute(
+            """SELECT weight FROM (
+                   SELECT weight, valid_from AS t FROM person_thresholds
+                   WHERE person_id = ?1 AND weight IS NOT NULL
+                   UNION ALL SELECT watch_weight, start_time_utc FROM activities
+                   WHERE person_id = ?1 AND watch_weight IS NOT NULL)
+               ORDER BY t DESC LIMIT 1""",
+            (self.pid,),
+        ).fetchone()
+        return {"0000-01-01": row[0]} if row else {}
+
+    def _endurance(self) -> dict:
+        found = garminweb.records(self.c, self.pid, "endurance", "0000", "9999")
+        return {"score": {day: a["overallScore"] for day, a in found if a.get("overallScore")}}
+
+    def _thresholds(self) -> dict:
+        kept = garminweb.thresholds(self.c, self.pid)
+        races = {
+            name: {
+                day: (v[name] / 60, {"time": _clock(v[name])})
+                for day, v in kept["race"].items() if v.get(name)
+            }
+            for name in garminweb.RACE_KEYS
+        }  # fmt: skip
+        speed = {d: (v * 3.6, {"pace": _clock(1000 / v)}) for d, v in kept["lactate_speed"].items()}
+        return {"lactate_hr": kept["lactate_hr"], "lactate_speed": speed, **races}
+
+    def _sleep(self) -> dict:
+        found = nights.nights(self.c, self.pid, "2000-01-01", self.today.isoformat())
+        times = ("sleep", "need", "deep", "light", "rem")
+        out = self._columns(found, ("score", *times))
+        return {f: {d: v / 3600 if f in times else v for d, v in x.items()} for f, x in out.items()}
+
+    def _recovery(self) -> dict:
+        found = recovery.days(self.c, self.pid, "2000-01-01", self.today.isoformat())
+        fields = {m.field for m in METRICS.values() if m.source == "recovery"}
+        out = self._columns(found, tuple(fields))
+        out["hrv_status"] = {d: v.lower().replace("_", " ") for d, v in out["hrv_status"].items()}
+        return out
+
+    def _body(self) -> dict:
+        rows = wellbeing.body_rows(self.c, self.pid, "0000", "9999")
+        fields = ("weight", "fat_pct", "water_pct", "muscle_kg", "bone_kg", "bmi")
+        found = self._columns(rows, fields)
+        return {f: {d: v for d, v in x.items() if v > 0} for f, x in found.items()}
+
+    def _movement(self) -> dict:
+        rows = wellbeing.movement_days(self.c, self.pid, "2000-01-01", self.today.isoformat())
+        return self._columns(rows, ("steps", "floors", "intensity", "calories_active"))
+
+    def _badges(self) -> dict:
+        """The sums at the end of each day; the last one has the badges without a day too."""
+        out: dict[str, dict] = {"points": {}, "badges": {}}
+        sums = dict.fromkeys(out, 0)
+        for day, found in garminbadges.by_day(self.c, self.pid).items():
+            for k in sums:
+                sums[k] += found[k]
+                out[k][day] = sums[k]
+        if out["badges"]:
+            for k, v in garminbadges.totals(self.c, self.pid).items():
+                out[k][max(out[k])] = v
+        return out
+
+
+# ---- the person's equipment (Gear › Equipment) as a metric: its distance ----
+
+EQUIPMENT = "equipment:"
+EQUIPMENT_ICONS = {
+    "shoe": "mdi:shoe-sneaker",
+    "bike": "mdi:bicycle",
+    "ebike": "mdi:bicycle-electric",
+    "trainer": "mdi:bike-fast",
+}
+
+
+def _equipment_spec(one: dict) -> dict | None:
+    key, name = one.get("key"), one.get("name")
+    if not isinstance(key, str) or not isinstance(name, str):
+        return None
+    return {
+        "key": key, "name": name, "tip": "Distance of the equipment (Gear › Equipment).",
+        "unit": "km", "icon": "mdi:map-marker-distance", "decimals": 1, "metric": one["metric"],
+    }  # fmt: skip
+
+
+def _new_equipment(c: sqlite3.Connection, person_id: str, metric: str) -> dict | None:
+    """The choice of an equipment as it is saved. Its key comes from the name it has now and
+    stays when the equipment is renamed, so the entity and its history go on."""
+    saved = [x for x in _custom(c) if x["person"] == person_id]
+    for x in saved:
+        if x.get("metric") == metric:
+            return x
+    entity = metric.removeprefix(EQUIPMENT)
+    label = next((x["label"] for x in equipment.tracked(c, person_id) if x["entity"] == entity), "")
+    if not label:
+        return None
+    taken = {x["key"] for x in _custom_specs(c, person_id)}
+    text = re.sub("^person$", "", slug(label))
+    base = key = f"equipment_{text}".rstrip("_")
+    n = 2
+    while key in taken:
+        key, n = f"{base}_{n}", n + 1
+    return {"metric": metric, "key": key, "name": label}
+
+
+def equipment_series(found: dict, today: date) -> list[tuple[date, float | None, dict]]:
+    """[(day, km, attributes)] of an equipment (`equipment.distances`) from its first use to
+    today: the distance at the end of each day."""
+    item, by_day = found["item"], found["days"]
+    if item["km"] is None:
+        return []
+    out: list[tuple[date, float | None, dict]] = []
+    day = min(by_day, default=today)
+    value = None
+    while day < today:
+        value = by_day.get(day, value)
+        out.append((day, value, {}))
+        day += timedelta(days=1)
+    extra = {
+        "date": item["last"] and item["last"]["day"],
+        "activities": item["activities"],
+        "limit_km": item["limit_km"],
+        "retired": item["retired"],
+    }
+    out.append((today, item["km"], {k: v for k, v in extra.items() if v is not None}))
+    return out
+
+
+def _metric_spec(key) -> dict | None:
+    """What the sensor of a metric is called; the key is the metric's."""
+    m = METRICS.get(key) if isinstance(key, str) else None
+    if m is None:
+        return None
+    return {
+        "key": key, "name": m.name, "tip": m.tip, "unit": m.unit, "icon": m.icon,
+        "decimals": m.decimals, "metric": key,
+    }  # fmt: skip
+
+
+def metric_options(c: sqlite3.Connection, person_id: str) -> list[list[str]]:
+    """What Add metric sensor offers: [key, name, group] of the metrics the person has a value
+    of (asked for when the window opens: it reads all of the person's days)."""
+    read = _MetricDays(c, person_id, date.today())
+    gear = [[EQUIPMENT + x["entity"], x["label"], "Equipment"]
+            for x in equipment.tracked(c, person_id)]  # fmt: skip
+    return [[k, m.name, m.group] for k, m in METRICS.items() if read.days(k)] + gear
+
+
+def metric_series(read: _MetricDays, key: str) -> list[tuple[date, float | str | None, dict]]:
+    """[(day, value, attributes)] of a metric from its first day to today; the last one is the
+    latest value there is, with its day as the attribute `date`. A value that does not stand is
+    None on the days without one."""
+    known = read.days(key)
+    if not known:
+        return []
+    stands = METRICS[key].stands
+    out: list[tuple[date, float | str | None, dict]] = []
+    day, last = date.fromisoformat(min(known)), max(known)
+    value = None
+    while day <= read.today:
+        found = known.get(day.isoformat())
+        value = found[0] if found else value if stands else None
+        out.append((day, value, {}))
+        day += timedelta(days=1)
+    value, extra = known[last]
+    out[-1] = (read.today, value, {"date": last, **extra})
+    return out
+
+
+# ---- adding and removing, any kind ----
 
 
 def preview_custom(c: sqlite3.Connection, person_id: str, sport, measure, period) -> dict | None:
@@ -545,12 +951,21 @@ def preview_custom(c: sqlite3.Connection, person_id: str, sport, measure, period
 
 def preview(c: sqlite3.Connection, person_id: str, one: dict) -> dict | None:
     """The sensor these choices make, before it is added; `exists` when it is there already."""
-    spec = _spec(one)
     slugs = {pid: name_part for pid, _, name_part in _persons(c)}
-    if not spec or person_id not in slugs:
+    if person_id not in slugs:
+        return None
+    gear = str(one.get("metric") or "").startswith(EQUIPMENT)
+    spec = _spec((_new_equipment(c, person_id, one["metric"]) or {}) if gear else one)
+    if not spec:
         return None
     if "activity" in spec:
         value = activity_state(c, person_id, spec)[0]
+    elif gear:
+        found = equipment.distances(c, person_id).get(spec["metric"].removeprefix(EQUIPMENT))
+        value = found and found["item"]["km"]
+    elif "metric" in spec:
+        history = metric_series(_MetricDays(c, person_id, date.today()), spec["metric"])
+        value = history[-1][1] if history else None
     else:
         history = custom_series(c, person_id, date.today(), spec)
         value = history[-1][1] if history else None
@@ -575,8 +990,12 @@ def add(c: sqlite3.Connection, person_id: str, one: dict) -> bool | None:
         return None
     if found["exists"]:
         return False
-    keys = ("activity", "map") if "activity" in found else ("measure", "period")
-    one = {"person": person_id, "sport": found["sport"], **{k: found[k] for k in keys}}
+    if "metric" in found:
+        gear = found["metric"].startswith(EQUIPMENT)
+        keys = ("metric", "key", "name") if gear else ("metric",)
+    else:
+        keys = ("sport", *(("activity", "map") if "activity" in found else ("measure", "period")))
+    one = {"person": person_id, **{k: found[k] for k in keys}}
     off = [x for x in _list(c, OFF_SETTING) if x != f"{person_id}/{found['key']}"]
     db.set_setting(c, OFF_SETTING, json.dumps(off))
     db.set_setting(c, CUSTOM_SETTING, json.dumps([*_custom(c), one]))
@@ -607,20 +1026,34 @@ def sensors(c: sqlite3.Connection, today: date | None = None) -> list[dict]:
         values = series(c, pid, today)
         kinds = [(key, *kind, 1, False, values[key]) for key, kind in KINDS.items()]
         added = _custom_specs(c, pid)
+        read = _MetricDays(c, pid, today)
+        gear = any(str(x.get("metric")).startswith(EQUIPMENT) for x in added)
+        distances = equipment.distances(c, pid) if gear else {}
         for x in added:
             if "activity" in x:
                 continue
+            if str(x.get("metric")).startswith(EQUIPMENT):
+                found = distances.get(x["metric"].removeprefix(EQUIPMENT))
+                history = (equipment_series(found, today) if found else []) or [(today, None, {})]
+                if found:  # as it is called and drawn in the app now
+                    x["name"] = found["item"]["label"]
+                    x["icon"] = EQUIPMENT_ICONS.get(found["item"]["kind"], x["icon"])
+            elif "metric" in x:  # one whose data are gone stays on the list, unknown
+                history = metric_series(read, x["metric"]) or [(today, None, {})]
+            else:
+                history = custom_series(c, pid, today, x)
             kinds.append((x["key"], x["name"], x["unit"], x["icon"], x["tip"], x["decimals"],
-                          True, custom_series(c, pid, today, x)))  # fmt: skip
+                          True, history))  # fmt: skip
         for key, name, unit, icon, tip, decimals, custom, history in kinds:
             if not history:
                 continue
             _, value, extra = history[-1]
+            text = custom and key in TEXT_METRICS
             device_class = UNIT_CLASSES.get(unit, (None, None))[0]
             attributes = {
                 "friendly_name": f"Trailbook {label} {name}",
                 **({"unit_of_measurement": unit} if unit else {}),
-                "state_class": "measurement",
+                **({} if text else {"state_class": "measurement"}),
                 **({"device_class": device_class} if device_class else {}),
                 "icon": icon,
                 **extra,
@@ -631,7 +1064,8 @@ def sensors(c: sqlite3.Connection, today: date | None = None) -> list[dict]:
                 "name": name, "tip": tip, "unit": unit, "value": value,
                 "decimals": decimals, "custom": custom,
                 "enabled": f"{pid}/{key}" not in off,
-                "attributes": attributes, "history": [(d, v) for d, v, _ in history],
+                "attributes": attributes,
+                "history": [] if text else [(d, v) for d, v, _ in history],
             })  # fmt: skip
         for x in added:
             if "activity" not in x:

@@ -686,6 +686,47 @@ def summary(
     return {"addon": ha, "history": ok and ha, "first_day": first, "items": items}
 
 
+def distances(c: sqlite3.Connection, person_id: str) -> dict[str, dict]:
+    """{entity: {item, days}} of the person's equipment; `days`: {day: km at its end}. With
+    activities given to it in Garmin Connect: its distance now less the activities after that
+    day; otherwise the states of its Home Assistant sensor."""
+    chosen = tracked(c, person_id)
+    if not chosen:
+        return {}
+    if homeassistant.available():
+        found = _read(c, person_id, chosen, _try_history(c, chosen)[0])
+    else:
+        found = stored(c, person_id)
+    sizes = {
+        r["id"]: (date.fromisoformat(r["day"]), r["distance_m"] / 1000)
+        for r in c.execute(
+            f"""SELECT id, distance_m, {analysis.LOCAL_DAY_SQL} AS day FROM activities
+                WHERE person_id = ? AND NOT excluded AND distance_m > 0""",
+            (person_id,),
+        )
+    }
+    out = {}
+    for item, ids in found:
+        days: dict[date, float] = {}
+        if "garmin" in item["sources"] and ids and item["km"] is not None:
+            used: Counter = Counter()
+            for i in ids:
+                day, km = sizes[i]
+                used[day] += km
+            left = item["km"]
+            for day in sorted(used, reverse=True):
+                days[day] = round(max(left, 0.0), 1)
+                left -= used[day]
+        else:
+            for r in c.execute(
+                "SELECT day, state_km FROM equipment_days WHERE entity = ?", (item["entity"],)
+            ):
+                if r["state_km"] is not None:
+                    days[date.fromisoformat(r["day"])] = round(r["state_km"], 1)
+        out[item["entity"]] = {"item": item, "days": days}
+    return out
+
+
 def activity_ids(c: sqlite3.Connection, person_id: str, entity: str) -> tuple[dict, list[int]]:
     """An equipment ({name}) and the activities paired with it; ({}, []) for an unknown one."""
     chosen = [x for x in tracked(c, person_id) if x["entity"] == entity]

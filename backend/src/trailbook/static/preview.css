@@ -1791,6 +1791,8 @@ a.effort-rec.plain-link:hover { text-decoration: underline; color: var(--accent)
 /* Interval sections (charts.js): values of each section in a strip above the plot, thin lines on
    the plot that can be dragged; − over a line removes it, + elsewhere adds one */
 .chart-sections { grid-column: 2; position: relative; height: 46px; user-select: none; }
+.chart-sections.tight { height: 18px !important; } /* only the room of the − and + balls */
+body.embed .chart-sections.tight { display: none; }
 .sec-cells { position: absolute; inset: 0; }
 .sec-cell { position: absolute; top: 16px; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
             font-size: 11px; line-height: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
@@ -2469,6 +2471,8 @@ svg.tile-chart { width: 100%; height: 100%; display: block; }
 
 /* the card's page in a Home Assistant card: no header, the card's own surface */
 body.embed { background: var(--surface); }
+/* the card's Background: clear (a colour of its own takes the place of --surface) */
+html.embed-page.bg-clear body.embed, html.bg-clear body.embed .card, html.bg-clear body.embed th { background: transparent; }
 /* dark in Home Assistant: its neutral greys (card #1c1c1c, page #111), not the app's blue ones */
 html.embed-page[data-theme="dark"] { --bg: #111111; --surface: #1c1c1c; --surface-2: #282828; --line: #333333;
   --chart-grid: #292929; --chart-frame: #353535; --fg: #e1e1e1; --muted: #9b9b9b; --map-halo: #161616; }
@@ -2541,6 +2545,8 @@ body.embed-detail .charts { margin-bottom: 22px; }
 body.embed-detail .charts .card, body.embed-detail .act-top .card { margin-bottom: 0; }
 /* the card's own choice of parts: out of their columns, one under another in the order set */
 body.embed-detail .ed-off { display: none !important; }
+/* Parts › a chart's Values off: the chart alone */
+body.embed-detail .ed-plain .chart-stats, body.embed-detail .ed-plain .chart-sections, body.embed-detail .ed-plain .climb-tags { display: none; }
 body.ed-flat main { display: flex; flex-direction: column; gap: 22px; }
 body.ed-flat main.ed-card-first { padding-top: 8px; }
 body.ed-flat .act-top, body.ed-flat .act-top > .act-col-hr, body.ed-flat .act-top > .act-col-dev, body.ed-flat .charts { display: contents; }
@@ -2578,6 +2584,7 @@ body.embed-detail #route-map { margin-top: 0; }
 /* New sensor › Sport: the groups as in the Type filter, their types inset with an icon */
 .ha-sports .pick-item[data-value^="t:"] { padding-left: 28px; }
 .ha-sports .pick-item[data-value^="g:"] { font-weight: 600; }
+.ha-metrics { max-height: none; } /* the panel itself scrolls */
 .ha-sports .pick-item svg { width: 16px; height: 16px; flex: none; }
 /* Activity detailed: the preview and beside it the card's parts (a tick, a handle, the map's height) */
 .ha-split { display: flex; align-items: flex-start; gap: 16px; margin-top: 12px; }
@@ -2595,10 +2602,28 @@ body.embed-detail #route-map { margin-top: 0; }
 .ha-grip { display: grid; place-items: center; width: 22px; height: 26px; flex: none; border-radius: 5px; color: var(--muted); cursor: grab; touch-action: none; }
 .ha-grip svg { width: 15px; height: 15px; }
 .ha-part.moving .ha-grip { cursor: grabbing; }
-.ha-part-sub, .ha-part-height { margin-left: 28px; }
-.ha-part-height { display: flex; align-items: center; gap: 10px; padding: 2px 6px 6px 0; font-size: 12px; color: var(--muted); }
-.ha-part-height input { flex: 1; min-width: 0; accent-color: var(--accent); }
-.ha-part-height b { min-width: 48px; text-align: right; color: var(--fg); }
+.ha-part-sub, .ha-part-size { margin-left: 28px; }
+/* a part's height and a chart's values: one line under its name, the columns level in all rows */
+.ha-part-size { display: grid; grid-template-columns: auto minmax(60px, 1fr) 46px 62px; align-items: center; gap: 10px;
+                padding: 0 6px 6px 0; font-size: 12px; color: var(--muted); }
+.ha-part-size b { text-align: right; font-weight: 600; color: var(--fg); white-space: nowrap; }
+.ha-part-size .opt { display: flex; align-items: center; gap: 6px; }
+.ha-part-size .opt input { margin: 0; }
+/* the slider as in the Time filter: a thin line filled up to a ring */
+.slim { --p: 50%; -webkit-appearance: none; appearance: none; width: 100%; min-width: 0; height: 24px; margin: 0; padding: 0;
+        border: 0; background: none; cursor: pointer; }
+.slim::-webkit-slider-runnable-track { height: 4px; border-radius: 2px;
+        background: linear-gradient(to right, var(--accent) var(--p), var(--line) var(--p)); }
+.slim::-moz-range-track { height: 4px; border-radius: 2px; background: var(--line); }
+.slim::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--accent); }
+.slim::-webkit-slider-thumb { -webkit-appearance: none; box-sizing: border-box; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%;
+        background: var(--surface); border: 3px solid var(--accent); box-shadow: 0 1px 4px rgba(0,0,0,.25); cursor: grab; transition: box-shadow .12s; }
+.slim::-moz-range-thumb { box-sizing: border-box; width: 16px; height: 16px; border-radius: 50%; background: var(--surface);
+        border: 3px solid var(--accent); box-shadow: 0 1px 4px rgba(0,0,0,.25); cursor: grab; }
+.slim:focus { outline: none; }
+.slim:hover::-webkit-slider-thumb, .slim:focus-visible::-webkit-slider-thumb, .slim:active::-webkit-slider-thumb { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
+.slim:hover::-moz-range-thumb, .slim:focus-visible::-moz-range-thumb, .slim:active::-moz-range-thumb { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
+.slim:active { cursor: grabbing; }
 @media (max-width: 760px) { /* the parts above the preview */
   .ha-split { flex-direction: column-reverse; align-items: stretch; }
   .ha-split > .ha-frame, .ha-parts { flex: none; max-width: none; }
@@ -3326,3 +3351,5 @@ button.gn-icon.on { color: var(--accent); }
   .home-acts > .tile { flex: 0 0 82%; scroll-snap-align: start; }
   [data-home-cal] .cal-row:not(:has(.today)) { display: none; } /* a day a row: this week only */
 }
+.ha-colour { display: inline-block; width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--line); vertical-align: -2px; }
+.swatch.ha-swatch { border: 1px solid var(--line); }

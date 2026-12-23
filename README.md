@@ -302,7 +302,12 @@ Trailbook creates sensors for every person by itself, for example
 time. Their
 history since the first activity goes into Home Assistant's long-term statistics. See the list,
 with what each one counts, under **Home Assistant › Sensors**, and switch off the ones you do
-not want. **Add sensor** makes more: pick the sport, the measure and the period.
+not want. Three buttons make more:
+
+- **Add summary sensor**: pick the sport, the measure and the period.
+- **Add activity sensor**: the latest, 2nd or 3rd latest activity, with its values as attributes.
+- **Add metric sensor**: one value, such as weight, FTP, fitness age, sleep score, HRV, Garmin
+  points or the distance of a bike or shoes from Gear › Equipment.
 
 ### Records
 

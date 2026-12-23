@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 import pytest
 from starlette.testclient import TestClient
 
-from trailbook import db, geo, hacards, hasensors, homeassistant
+from trailbook import db, garminweb, geo, hacards, hasensors, homeassistant
 from trailbook.api import create_app
 
 TODAY = date(2026, 3, 1)
@@ -529,3 +529,160 @@ def test_activity_sensor_api(tmp_path):
         assert client.get("/api/ha/sensors/preview", params=bad).status_code == 400
         rows = client.get("/api/ha/sensors").json()["sensors"]
         assert [s["value"] for s in rows if s.get("activity") == 1] == ["Mountain bike"]
+
+
+def _web(c, day, kind, data):
+    garminweb._store(c, "ann", day, kind, data)
+
+
+def _metrics(tmp_path):
+    c = _conn(tmp_path)  # runs 2025-12-30 (48,04) and 2026-03-01 (49,96), a ride 2026-02-02 (60)
+    c.execute(
+        """INSERT INTO garmin_weights (person_id, ts, weight, fat_pct, fetched_at)
+           VALUES ('ann', '2026-02-10T06:00:00Z', 60, 0, ''),
+                  ('ann', '2026-02-20T06:00:00Z', 61.25, 24.31, '')"""
+    )
+    _web(c, "2026-02-01", "ftp", {"value": 200.0})
+    _web(c, "2026-02-05", "race", {"time5K": 1146, "timeMarathon": 12551})
+    _web(c, "2026-02-05", "lactate_speed", {"value": 0.4})
+    _web(c, "2026-02-05", "fitness_age", {"value": 30.14, "achievable": 28.0})
+    c.execute(
+        """INSERT INTO garmin_days (person_id, day, summary, fetched_at) VALUES
+           ('ann', '2026-02-25', ?, ''), ('ann', '2026-02-28', ?, '')""",
+        [json.dumps({"movement": {"steps": {"value": n}}, "heartRate": {"restingValue": 50}})
+         for n in (4000, 9000)],
+    )  # fmt: skip
+    c.execute(
+        """INSERT INTO garmin_badges (person_id, badge_id, name, points, times, last_day,
+                                      fetched_at)
+           VALUES ('ann', 1, 'A', 4, 3, '2026-02-20', '')"""
+    )
+    c.execute("INSERT INTO garmin_badge_days VALUES ('ann', 1, '2026-02-20', 1)")
+    return c
+
+
+def test_metric_values(tmp_path):
+    c = _metrics(tmp_path)
+    read = hasensors._MetricDays(c, "ann", TODAY)
+    series = {k: hasensors.metric_series(read, k) for k in hasensors.METRICS}
+    last = {k: x[-1][1:] for k, x in series.items() if x}
+    assert last["vo2max_ride"] == (60.0, {"date": "2026-02-02"})
+    assert last["vo2max_run_ride"] == (
+        55.0,
+        {"date": "2026-03-01", "running": 50.0, "cycling": 60.0},
+    )
+    assert series["vo2max_run_ride"][0][:2] == (date(2026, 2, 2), 54.0)  # both known from here
+    assert last["ftp"][0] == 200
+    assert last["ftp_per_kg"] == (3.27, {"date": "2026-02-20"})  # 200 / 61,25
+    assert last["race_5k"] == (19.1, {"date": "2026-02-05", "time": "19:06"})
+    assert last["race_marathon"][1]["time"] == "3:29:11"
+    assert last["threshold_speed"] == (14.4, {"date": "2026-02-05", "pace": "4:10"})
+    assert last["fitness_age"] == (30.1, {"date": "2026-02-05", "achievable": 28.0})
+    assert last["body_fat"] == (24.3, {"date": "2026-02-20"})  # 0 was not measured
+    assert last["garmin_points"][0] == 12 and last["garmin_badges"][0] == 3
+    assert "sleep_score" not in last and "race_10k" not in last
+    # the latest value there is; its history has a day's steps on that day only
+    assert last["steps"] == (9000, {"date": "2026-02-28"})
+    steps = {d.isoformat(): v for d, v, _ in series["steps"]}
+    assert (steps["2026-02-25"], steps["2026-02-26"], steps["2026-02-28"]) == (4000, None, 9000)
+    weight = {d.isoformat(): v for d, v, _ in series["weight"]}
+    assert (weight["2026-02-15"], weight["2026-02-21"]) == (60, 61.2)
+    offered = [k for k, _, _ in hasensors.metric_options(c, "ann")]
+    assert set(offered) == set(last)
+
+
+def test_metric_ftp_without_the_sign_in(tmp_path):
+    c = _conn(tmp_path)
+    c.execute("UPDATE activities SET watch_ftp = 230, watch_weight = 70 WHERE category = 'ride'")
+    read = hasensors._MetricDays(c, "ann", TODAY)
+    assert hasensors.metric_series(read, "ftp")[-1][1] == 230
+    assert hasensors.metric_series(read, "ftp_per_kg")[-1][1] == 3.29
+
+
+def test_metric_text_added_published_and_removed(tmp_path, ha, monkeypatch):
+    c = _metrics(tmp_path)
+    status = [{"day": "2026-02-28", "hrv_status": "BALANCED"}]
+    fields = {m.field for m in hasensors.METRICS.values() if m.source == "recovery"}
+    rows = [dict.fromkeys(fields) | x for x in status]
+    monkeypatch.setattr(hasensors.recovery, "days", lambda *a: rows)
+    for key in ("hrv_status", "weight"):
+        assert hasensors.add(c, "ann", {"metric": key})
+    assert hasensors.add(c, "ann", {"metric": "weight"}) is False
+    for bad in ("nothing", None, 3, ["weight"]):
+        assert hasensors.add(c, "ann", {"metric": bad}) is None
+    hasensors.publish(c, TODAY)
+    state, attributes = ha.states["sensor.trailbook_ann_hrv_status"]
+    assert state == "balanced" and "state_class" not in attributes
+    state, attributes = ha.states["sensor.trailbook_ann_weight"]
+    assert (state, attributes["friendly_name"]) == ("61.2", "Trailbook Ann Weight")
+    assert (attributes["device_class"], attributes["unit_of_measurement"]) == ("weight", "kg")
+    sent = {m["metadata"]["statistic_id"]: m["metadata"] for m in ha.statistics}
+    assert sent["sensor.trailbook_ann_weight"]["unit_class"] == "mass"
+    assert "sensor.trailbook_ann_hrv_status" not in sent
+    assert hasensors.publish(c, TODAY) == 0
+    c.execute("DELETE FROM garmin_weights")  # still on the list, unknown
+    hasensors.publish(c, TODAY)
+    assert ha.states["sensor.trailbook_ann_weight"][0] == "unknown"
+    assert hasensors.remove_custom(c, "ann", "weight")
+    hasensors.publish(c, TODAY)
+    assert "sensor.trailbook_ann_weight" not in ha.states
+
+
+def test_metric_api(tmp_path):
+    _metrics(tmp_path).close()
+    with TestClient(create_app(tmp_path / "t.db")) as client:
+        found = client.get("/api/ha/sensors/metrics", params={"person": "ann"}).json()["metrics"]
+        assert ["weight", "Weight", "Body"] in found
+        q = {"person": "ann", "metric": "weight"}
+        one = client.get("/api/ha/sensors/preview", params=q).json()
+        assert (one["entity_id"], one["value"]) == ("sensor.trailbook_ann_weight", 61.2)
+        assert client.post("/api/ha/sensors", json=q).status_code == 201
+        assert client.post("/api/ha/sensors", json=q).status_code == 409
+        assert client.post("/api/ha/sensors", json={**q, "metric": "x"}).status_code == 400
+        assert client.delete("/api/ha/sensors?person=ann&key=weight").status_code == 204
+
+
+def test_equipment_added_published_and_renamed(tmp_path, ha):
+    c = _metrics(tmp_path)
+    run = [r[0] for r in c.execute("SELECT id FROM activities WHERE category = 'run' ORDER BY id")]
+    c.executemany(
+        """INSERT INTO garmin_activities (activity_id, person_id, trailbook_id, status, fetched_at)
+           VALUES (?, 'ann', ?, 'matched', '')""",
+        [(900 + i, i) for i in run],
+    )
+    _web(c, "2026-02-28", "gear", [{"uuid": "a", "displayName": "Shoes", "gearTypeName": "Shoes",
+                                    "maximumMeters": 800000.0}])  # fmt: skip
+    use = {"distance": 120000.0, "activities": 9, "ids": [900 + i for i in run]}
+    _web(c, "2026-02-28", "gear_use", {"gear": {"a": use}})
+
+    def track(label: str) -> None:
+        c.execute(
+            """INSERT OR REPLACE INTO ui_settings (person_id, key, value, updated_at)
+               VALUES ('ann', ?, ?, '')""",
+            ("equipment", json.dumps([{"entity": "gear:a", "label": label}])),
+        )
+
+    track("Blue Łapcie 2")
+    metric = {"metric": "equipment:gear:a"}
+    assert [metric["metric"], "Blue Łapcie 2", "Equipment"] in hasensors.metric_options(c, "ann")
+    assert hasensors.add(c, "ann", {"metric": "equipment:gear:x", "key": "x", "name": "x"}) is None
+    assert hasensors.preview(c, "ann", metric)["value"] == 120
+    assert hasensors.add(c, "ann", metric)
+    assert hasensors.add(c, "ann", metric) is False
+    hasensors.publish(c, TODAY)
+    entity = "sensor.trailbook_ann_equipment_blue_lapcie_2"
+    state, attributes = ha.states[entity]
+    assert (state, attributes["unit_of_measurement"]) == ("120.0", "km")
+    assert (attributes["limit_km"], attributes["activities"]) == (800, 9)
+    assert (attributes["icon"], attributes["date"]) == ("mdi:shoe-sneaker", "2026-03-01")
+    item = next(x for x in hasensors.sensors(c, TODAY) if x["entity_id"] == entity)
+    days = dict(item["history"])  # its runs: 10, 5 and the last day 8,26 km
+    assert min(days) == date(2025, 12, 30)
+    assert (days[date(2026, 2, 28)], days[TODAY]) == (111.7, 120)
+    track("Red")  # renamed: the same entity
+    hasensors.publish(c, TODAY)
+    assert ha.states[entity][1]["friendly_name"] == "Trailbook Ann Red"
+    c.execute("DELETE FROM ui_settings")  # no longer followed: on the list, unknown
+    hasensors.publish(c, TODAY)
+    assert ha.states[entity][0] == "unknown"
+    assert hasensors.remove_custom(c, "ann", "equipment_blue_lapcie_2")

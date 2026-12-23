@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.4
+
+### Added
+- Home Assistant › Sensors: Add metric sensor makes a sensor of one value, such as weight, FTP,
+  fitness age, sleep score, HRV, Garmin points, the average VO2 max of running and cycling, or the
+  distance of your equipment.
+- Home Assistant cards: Background can be the theme's, transparent or a colour of your own (not
+  on the map card).
+- Home Assistant › Activity detailed: each chart has its own height, and its values can be hidden.
+
+### Changed
+- Home Assistant › Activity detailed: clearer sliders in Parts.
+
+### Fixed
+- Activity charts: no more empty space above the altitude and interval charts when the values do
+  not fit; they show when you point at the climb or interval.
+
 ## 0.3.3
 
 ### Added

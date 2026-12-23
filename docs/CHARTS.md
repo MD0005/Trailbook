@@ -94,7 +94,8 @@ performance condition, stamina and potential stamina. Streams without data are n
   cell per section (between two lines) — speed: the section's pace (on foot) or speed and its
   time; heart rate: average bpm and the zone; power: average watts and the zone; cadence: the
   average. Heart rate and power: the value and the zone in the zone's colour (Garmin's limits,
-  as in the zone tiles); other values in the series colour; the time grey; a cell narrower than ~34 px stays empty. The line in the strip runs on
+  as in the zone tiles); other values in the series colour; the time grey; a cell narrower than ~34 px stays empty, its values are in the value flag; when most cells
+  are that narrow the strip closes to the room of its balls (in a Home Assistant card completely). The line in the strip runs on
   unbroken into the plot. A line can be grabbed (a small grip shows on hover, the cursor becomes
   ↔; the line turns 2 px accent in every chart, its strip part too) and dragged between its
   neighbours. Hovering a

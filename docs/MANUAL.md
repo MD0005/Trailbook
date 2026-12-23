@@ -270,7 +270,9 @@ any line; moved lines are saved per activity and shown instead (Edit › Reset l
 
 Section values on the strip above each chart: time-weighted averages of the samples between
 two lines (power and cadence without the chart's smoothing). Pace / speed of a section =
-distance / time where there is distance. Zone = Garmin's zone limits from the FIT file.
+distance / time where there is distance. When more than half of the sections with values are
+narrower than 34 px, the strip closes and the values show in the value flag of the section under
+the cursor (Hills too). Zone = Garmin's zone limits from the FIT file.
 
 ## Training type Race
 
@@ -1565,9 +1567,38 @@ underscores (`Michał Nowak` → `michal_nowak`); renaming the person changes on
     at most 13 000 bytes (about 400 points).
 
   It has no long-term statistics.
+- **Add metric sensor** makes a sensor of one value of the person, the same the app shows. The list
+  has only those the person has data of (many need the Garmin Connect sign-in). The key is in the
+  table; `date` (attribute) is the day the value is from.
+
+| Group | Keys |
+|---|---|
+| Fitness | `vo2max_ride`, `vo2max_run_ride`, `fitness`, `fatigue`, `form`, `fitness_age` (attribute `achievable`), `ftp` (W), `ftp_per_kg`, `endurance_score`, `threshold_hr`, `threshold_speed` (km/h, attribute `pace`), `race_5k`, `race_10k`, `race_half`, `race_marathon` (minutes, attribute `time`) |
+| Sleep | `sleep_score`, `sleep_time`, `sleep_need`, `sleep_deep`, `sleep_light`, `sleep_rem` (hours) |
+| Stress & recovery | `resting_hr`, `hrv`, `hrv_7d`, `hrv_status` (a word), `stress`, `body_battery_high`, `body_battery_low`, `readiness`, `recovery_time` (hours) |
+| Body | `weight`, `body_fat`, `muscle_mass`, `bone_mass`, `body_water`, `bmi` |
+| Movement | `steps`, `floors`, `intensity_minutes`, `active_calories` |
+| Badges | `garmin_points`, `garmin_badges` |
+| Equipment | `equipment_<name>`: the distance of each item of Gear › Equipment (km; attributes `activities`, `limit_km`, `retired`) |
+
+  - `vo2max_run_ride`: the mean of the latest running and the latest cycling VO2 max, however old
+    either is (attributes `running`, `cycling`); it starts on the day both are known.
+  - `ftp`: Garmin Connect's cycling FTP; before its first day, or without the sign-in, the FTP in
+    the files of the rides. `ftp_per_kg`: divided by the latest weigh-in up to that day.
+  - `garmin_points`, `garmin_badges`: all badges, a repeated one every time. In the history only
+    those whose day is known, so the last step can be bigger.
+  - Equipment: the distance as on Gear › Equipment, `date` the day of its last use. A past day of
+    the history is the distance now less the activities given to it in Garmin Connect after that
+    day; without them, what its Home Assistant sensor showed. Renamed equipment keeps its key;
+    equipment removed from the page shows as unknown.
+  - The state is the latest value there is, also when it is of an earlier day (no sync yet today:
+    yesterday's steps; see `date`). In the history a night's or a day's value belongs to its own day
+    only; VO2 max, FTP, thresholds, predictions, fitness age, body and badges stand until the next.
+  - The values are as fresh as Trailbook's data: those of the sign-in come once a day.
+  - `hrv_status` is a word, so it has no long-term statistics.
 - **Sent** after each import, then checked every 5 minutes: a new day, an edited or deleted
   activity, or a restart of Home Assistant (which forgets pushed states) is caught up then.
-- **History**: each sensor's value at the end of every day from the person's first activity until
+- **History**: each sensor's value at the end of every day from the person's first activity (a metric: its first value) until
   the sensor appeared goes into Home Assistant's long-term statistics (filed at 12:00 UTC). From
   then on Home Assistant records the sensor itself, and a day it recorded is never changed: an
   activity that comes later shows from the moment it arrives. A calendar year is sent again only

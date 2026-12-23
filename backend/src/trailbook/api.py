@@ -2902,6 +2902,13 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             {"addon": homeassistant.available(), "sensors": found, "options": options}
         )
 
+    async def ha_sensors_metrics(request: Request):
+        def work():
+            with closing(conn()) as c:
+                return hasensors.metric_options(c, _single_person(c, request))
+
+        return JSONResponse({"metrics": await run_in_threadpool(work)})
+
     async def ha_sensors_preview(request: Request):
         q = request.query_params
 
@@ -2910,6 +2917,8 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             which = q["activity"]
             one = {"sport": one["sport"], "activity": int(which) if which.isdecimal() else None,
                    "map": q.get("map") == "true"}  # fmt: skip
+        elif "metric" in q:
+            one = {"metric": q["metric"]}
 
         def work():
             with closing(conn()) as c:
@@ -4053,6 +4062,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         Route("/api/ha/sensors", ha_sensors_put, methods=["PUT"]),
         Route("/api/ha/sensors", ha_sensors_post, methods=["POST"]),
         Route("/api/ha/sensors", ha_sensors_delete, methods=["DELETE"]),
+        Route("/api/ha/sensors/metrics", ha_sensors_metrics),
         Route("/api/ha/sensors/preview", ha_sensors_preview),
         Route("/api/ha/setup", ha_setup),
         Route("/api/ha/cards", ha_cards_list),

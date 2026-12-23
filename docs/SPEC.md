@@ -810,7 +810,8 @@ All JSON, prefix `/api`. Read endpoints accept `person`, `from`, `to`, `category
 | GET / PUT | `/thumbs`, `/thumbs/settings`, `/thumbs/{theme}/{id}` | Activity thumbnails (`thumbs.py`): their look (one for everyone, light and dark apart) and the images the browser drew. |
 | GET | `/storage` | Settings › General › Storage: files and bytes by place, and the totals. |
 | GET/PUT | `/ha/sensors` | The sensors of §12c with their values and what *Add summary sensor* and *Add activity sensor* offer / switch one on or off (`person`, `key`, `enabled`). |
-| POST/DELETE | `/ha/sensors` | Add a sensor (`person`, `sport` and `measure`, `period` or, an activity sensor, `activity`, `map`; 409: it is there already) / remove an added one (`?person=&key=`). |
+| POST/DELETE | `/ha/sensors` | Add a sensor (`person`, `sport` and `measure`, `period` or, an activity sensor, `activity`, `map`, or, a metric sensor, only `metric`; 409: it is there already) / remove an added one (`?person=&key=`). |
+| GET | `/ha/sensors/metrics` | What *Add metric sensor* offers (`?person=`): key, name, group of each metric with data. |
 | GET | `/ha/sensors/preview` | The sensor these choices make: name, entity id, value now, `exists`. |
 | GET | `/ha/setup` | Add-on or not, what the last install of the dashboard card did, the card's resource URL (§12b). |
 | GET/POST | `/ha/cards` | Dashboard cards / make one (`name`, `kind`, `config`; the id comes from the name). |
@@ -1680,6 +1681,11 @@ workouts* on. Code: `planner.py` (workouts, estimates, text), `icu.py` (key, syn
 - **Theme** (every kind): Light / Dark, the card's own, whatever theme Trailbook or Home
   Assistant shows (a new card starts with Trailbook's; it stays when the type changes). Map ›
   Options › Colours edits the colours of the card's theme.
+- **Background** (every kind but Map, which covers its card): Theme / Transparent / Custom colour
+  (then a *Colour* badge: a few calm colours per theme or any). Stored as `background`
+  (`"transparent"` or `"#rrggbb"`; none = Theme). A colour takes the place of the card's surface,
+  Transparent clears the page and its inner cards; the page sends `background` and `scheme` with its
+  size, and the Lovelace card gives them to its `ha-card` and frame.
 - **Kinds and their settings:**
   - *Map*: People (any, none = everyone), Period (All time or the time filter's last periods),
     Sport (a group), Layer (Heatmap / Explorer tiles / Squares / Cluster), View (where the map
@@ -1716,11 +1722,13 @@ workouts* on. Code: `planner.py` (workouts, estimates, text), `icu.py` (key, syn
     (above it on a phone): a tick shows or hides a part (map, name and date, each small card, gear, surface,
     zones, curve, best efforts, description, summary, each chart, segments, laps), its handle moves it (dragged,
     or the arrow keys; the small cards among themselves), the map has its height (120–800 px at
-    420 px width; without a choice 5:4). The preview follows at once. The list has the parts of the activity
+    420 px width; without a choice 5:4), and every chart shown its height (80–480 px, default 240) and
+    **Values**: off hides the pills beside the chart and the values above it, for a compact chart.
+    The sliders look like the Time filter's (`.slim`: a thin line filled up to a ring). The preview follows at once. The list has the parts of the activity
     shown and always the map; *Show all* adds the others (grey), *Reset* brings back the default: the look above, with
     the charts and their order as the person has them on the activity page. Stored in the
     card's config: `parts` (`order`, `tiles`: the small cards' order, `show`: only what was ticked or unticked) and
-    `mapHeight`. With a choice of its own the card's parts stand one under another and the small cards fill the
+    `mapHeight`, `charts` (`{altitude: {height, values}}`, only what was set). With a choice of its own the card's parts stand one under another and the small cards fill the
     rows one after another; a part that is new later takes its default place. A map switched off is not loaded.
   - *Records*: Person, Records (any tables of Statistics › Records, in the order picked: running,
     cycling power, cycling, cycling virtual, walking & hiking, segments), Columns (1–3), Period (all time: the 3 best; a
@@ -1779,6 +1787,15 @@ workouts* on. Code: `planner.py` (workouts, estimates, text), `icu.py` (key, syn
   Map also `polyline` ([{lat, lon}]), simplified to fit the recorder's 16 KiB (a pushed state
   cannot mark an attribute as unrecorded). The same choice with and without the map is one
   sensor. No history in the statistics. In `ha_sensors_custom`: person, sport, activity (0–2), map.
+- **Metric sensors:** *Add metric sensor*, the third button, opens the same window with one badge,
+  Metric: single values the app keeps (`hasensors.METRICS`: fitness, sleep, stress & recovery, body,
+  movement, badges), under the names of the pages that show them, only those the person has a value
+  of (asked when the window opens). Named and computed as in the app (Manual › Sensors);
+  `vo2max_run` is built in, so it is not offered. State = the latest value, attribute `date` = its
+  day; history as the other sensors, except a text (HRV status). In `ha_sensors_custom`: person,
+  metric. The group **Equipment** has the person's equipment (§12d): the distance of each
+  (`equipment.distances`), metric `equipment:<entity>`, saved with the `key` made of the name it had
+  (`equipment_<name>`), so a rename keeps the entity; the name shown follows the rename.
 - **When:** after each import run (`cli.cmd_import`), at once after a switch, and every 5 min
   from the API process (new day, edits, deletions, an HA restart). Only changed or lost states
   are sent; removed ones are deleted (`DELETE /api/states/<id>`). What was sent is the setting

@@ -955,7 +955,7 @@ const CHART_DEFS = [
 const chartDefault = (key, a) => ["hr", "speed", "altitude"].includes(key) || (a.category === "ride" && ["power", "cadence"].includes(key));
 
 var SHOWN_TRACK = null; // the route of the activity page shown (a card fits its map to it)
-var SHOWN_CHARTS = null; // its charts: { root, keys(), shown(key), draw() } (a card picks its own)
+var SHOWN_CHARTS = null; // its charts: { root, keys(), shown(key), draw(), height(key, px) } (a card picks its own)
 
 // `col`: one column of a shared activity (together.js › renderTogether) - drawn into col.root
 // without the page header, map, segments and files; the charts wait for mount() and share the
@@ -1750,7 +1750,15 @@ async function renderActivity(id, col = null) {
   };
   if (!col) mountCharts();
   if (!col && chartsEl) SHOWN_CHARTS = { root: chartsEl, keys: () => available.map((x) => x.key), shown: isShown,
-    draw: () => { charts.setSeries(visibleSeries()); setTimeout(applySurface, 200); } };
+    draw: () => { charts.setSeries(visibleSeries()); setTimeout(applySurface, 200); },
+    // a chart's height in px (undefined: its own), also of one not shown yet; returns the height it has
+    height: (key, h) => {
+      const x = available.find((q) => q.key === key);
+      if (!x) return null;
+      x.ownHeight ??= x.height || CHART_H;
+      if ((x.height || CHART_H) !== (h || x.ownHeight)) { x.height = h || x.ownHeight; charts.setHeight(x.height, key); }
+      return x.height || CHART_H;
+    } };
   // The text under the route (summaries.js › sessionSummary): the stretches it names, pointed
   // at, light up on the charts and the map.
   const brief = root.querySelector("[data-brief]");

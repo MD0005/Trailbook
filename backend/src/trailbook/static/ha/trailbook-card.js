@@ -174,6 +174,10 @@ class TrailbookCard extends HTMLElement {
       if (Date.now() - (this._renewed || 0) > VALIDATE_MS) this._tries = 0;
       this._height = e.data.height;
       this._phone = !!e.data.phone;
+      // The card's background set in Trailbook (null: the dashboard's theme). A clear page shows
+      // what is behind it only in a frame of its own colour scheme.
+      this._frame.style.colorScheme = e.data.scheme || "";
+      if (e.data.ready) root.querySelector("ha-card").style.background = e.data.background || "";
       if (e.data.fill) { this._frame.style.height = ""; this._frame.style.minHeight = `${e.data.height}px`; }
       else { this._frame.style.minHeight = ""; this._frame.style.height = `${e.data.height}px`; }
       this._fit();
