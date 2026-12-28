@@ -838,3 +838,31 @@ def test_hr_sparse_only_for_a_device_that_recorded_seldom():
     assert not analysis.hr_sparse(sparse, 3600, 3600, list(analysis.HR_DURATIONS_S))  # complete
     assert not analysis.hr_sparse(sparse[:30], 50, 50, [10, 30])  # nothing longer fits
     assert not analysis.hr_sparse(sparse, 3600, 3600, [])
+
+
+def test_resample_leaves_out_samples_before_the_start():
+    assert analysis.resample_1hz([-3600, -3599, 0, 1], [90, 91, 100, 101]) == [100, 101]
+    assert analysis.resample_1hz([-2, -1, 0, 1, 2], [90, 91, 100, 101, 102]) == [100, 101, 102]
+    assert analysis.resample_1hz([-5, -4], [90, 91]) == []
+
+
+def test_one_failing_activity_does_not_stop_the_others(conn, monkeypatch):
+    conn.execute("INSERT INTO persons (id, label) VALUES ('anna', 'Anna')")
+    for n in (1, 2):
+        conn.execute(
+            """INSERT INTO activities (id, person_id, fit_uid, start_time_utc, category,
+                                       activity_type, importer_version)
+               VALUES (?, 'anna', ?, ?, 'run', 'run', 1)""",
+            (n, f"a-{n}", f"2026-01-0{n}T08:00:00Z"),
+        )
+    whole = analysis.analyse_one
+
+    def one(conn, activity_id, cache=None):
+        if activity_id == 1:
+            raise IndexError("broken")
+        return whole(conn, activity_id, cache)
+
+    monkeypatch.setattr(analysis, "analyse_one", one)
+    assert analysis.backfill(conn) == 1
+    done = dict(conn.execute("SELECT id, analysis_version FROM activities").fetchall())
+    assert done == {1: 0, 2: analysis.ANALYSIS_VERSION}

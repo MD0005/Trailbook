@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 from starlette.testclient import TestClient
 
-from trailbook import backup, db, garminweb, jobs
+from trailbook import backup, db, garmin, garminweb, jobs, streams
 from trailbook.api import create_app
 
 
@@ -93,6 +93,14 @@ def make_lib(script: Script):
             script.urls.append(url)
             if any(part in url for part in script.refused):
                 raise APIError("500")
+            if url.endswith("/details"):
+                return {
+                    "metricDescriptors": [
+                        {"key": "directTimestamp", "metricsIndex": 0},
+                        {"key": "directBodyBattery", "metricsIndex": 1},
+                    ],
+                    "activityDetailMetrics": [{"metrics": [1767254400000, 80]}],
+                }
             if script.profile and "socialProfile" in url:
                 return {"displayName": "abc", "profileId": 7}
             if script.numbers:
@@ -240,6 +248,74 @@ def test_a_run_stores_the_answers_once_a_day(conn, person):
         conn, now=NOW + timedelta(hours=4, minutes=1), today=TODAY, lib=lib, gap=0, force=True
     )
     assert len(script.requests) > before
+
+
+def _activities(conn, starts):
+    for n, start in enumerate(starts):
+        aid = conn.execute(
+            """INSERT INTO activities (person_id, fit_uid, start_time_utc, category,
+                                       activity_type, importer_version)
+               VALUES ('alice', ?, '2026-01-01T08:00:00Z', 'run', 'run', 1)""",
+            (f"a-{n}",),
+        ).lastrowid
+        encoding, blob = streams.encode([0, 1], "f32")
+        conn.execute(
+            "INSERT INTO streams (activity_id, channel, encoding, length, data)"
+            " VALUES (?, 'time', ?, 2, ?)",
+            (aid, encoding, blob),
+        )
+        conn.execute(
+            """INSERT INTO garmin_activities (person_id, activity_id, start_gmt, status,
+                                              fetched_at, trailbook_id)
+               VALUES ('alice', ?, ?, 'matched', '2026-01-01T00:00:00Z', ?)""",
+            (n, start, aid),
+        )
+
+
+def _waiting(conn):
+    return [
+        r[0]
+        for r in conn.execute(
+            "SELECT activity_id FROM garmin_activities WHERE details_at IS NULL ORDER BY 1"
+        )
+    ]
+
+
+def test_details_the_key_was_refused_come_with_the_scheduled_run(conn, person):
+    script = Script()
+    lib = make_lib(script)
+    sign_in(conn, lib)
+    recent = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+    _activities(conn, [recent] * 3)
+
+    def run(hours, **kw):
+        script.urls.clear()
+        garminweb.run_due(conn, now=NOW + timedelta(hours=hours), today=TODAY, lib=lib, gap=0, **kw)
+        return [u for u in script.urls if u.endswith("/details")]
+
+    assert run(0) == []  # the key works: nothing is asked for here
+    db.set_setting(conn, garmin.DETAILS_PAUSED_SETTING + "alice", "2026-07-10T00:00:00Z")
+    assert run(1) == []  # not before its time ...
+    assert run(1, force=True) == []  # ... nor with Download now
+    script.refused = {"/activity/1/details"}
+    assert len(run(30)) == 3 and _waiting(conn) == []  # the refused one is given up
+    stored = conn.execute("SELECT channel, COUNT(*) FROM connect_streams GROUP BY 1").fetchall()
+    assert [tuple(r) for r in stored] == [("body_battery", 2)]
+    assert run(60) == []  # each is asked for once
+
+
+def test_details_refused_here_too_wait_until_they_are_old(conn, person):
+    script = Script()
+    lib = make_lib(script)
+    sign_in(conn, lib)
+    recent = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+    _activities(conn, [recent, recent, "2020-01-01 08:00:00", "2019-01-01 08:00:00"])
+    db.set_setting(conn, garmin.DETAILS_PAUSED_SETTING + "alice", "2026-07-10T00:00:00Z")
+    script.refused = {"/details"}
+    garminweb.run_due(conn, now=NOW, today=TODAY, lib=lib, gap=0)
+    assert sum(u.endswith("/details") for u in script.urls) == garmin.DETAILS_MISSES
+    assert _waiting(conn) == [0, 1, 3]
+    assert garminweb.accounts(conn)["alice"]["status"] == "ok"
 
 
 def test_caught_up_is_asked_once_a_day_only(conn, person):

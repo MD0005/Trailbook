@@ -21,9 +21,9 @@ function timeBounds() {
 // Time filter, three kinds (only one at a time): `last` - a period up to today, kept relative
 // (1m, 3m, 6m, ytd, 1y); `years` - any years, also with gaps (comma list); `from` / `to` - a
 // range of your own (the slider or typed dates).
-const LAST_PERIODS = [["1m", "1 month", "Last month"], ["3m", "3 months", "Last 3 months"], ["6m", "6 months", "Last 6 months"],
-  ["ytd", "YTD", "Year to date"], ["1y", "1 year", "Last 12 months"], ["2y", "2 years", "Last 2 years"], ["3y", "3 years", "Last 3 years"]];
-const LONG_PERIODS = [["6y", "6 years", "Last 6 years"]]; // offered by Health only
+const LAST_PERIODS = [["1m", tt("1 month"), tt("Last month")], ["3m", tt("3 months"), tt("Last 3 months")], ["6m", tt("6 months"), tt("Last 6 months")],
+  ["ytd", "YTD", tt("Year to date")], ["1y", tt("1 year"), tt("Last 12 months")], ["2y", tt("2 years"), tt("Last 2 years")], ["3y", tt("3 years"), tt("Last 3 years")]];
+const LONG_PERIODS = [["6y", tt("6 years"), tt("Last 6 years")]]; // offered by Health only
 const timeActive = (params) => Boolean(params.from || params.to || params.last || params.years);
 const yearList = (params) => [...new Set((params.years || "").split(",").filter((y) => /^\d{4}$/.test(y)))].sort();
 // First day of a `last` period (as the server counts it): months back from today, ytd from 1 January.
@@ -41,7 +41,7 @@ function yearsLabel(ys) {
   if (ys.length === 1) return ys[0];
   const together = ys.every((y, i) => !i || +y === +ys[i - 1] + 1);
   if (together) return `${ys[0]}–${ys[ys.length - 1]}`;
-  return ys.length <= 3 ? ys.join(", ") : `${ys.length} years`;
+  return ys.length <= 3 ? ys.join(", ") : tt("{0} years", ys.length);
 }
 
 function timeLabel(params) {
@@ -49,14 +49,14 @@ function timeLabel(params) {
   if (last) return last[2];
   const ys = yearList(params);
   if (ys.length) return yearsLabel(ys);
-  if (!params.from && !params.to) return "All time";
+  if (!params.from && !params.to) return tt("All time");
   const { first, last: end } = timeBounds();
   const a = !params.from || params.from < first ? first : params.from;
   const b = !params.to || params.to > end ? end : params.to;
   const y = a.slice(0, 4);
   const yearFrom = `${y}-01-01` < first ? first : `${y}-01-01`, yearTo = `${y}-12-31` > end ? end : `${y}-12-31`;
   if (a === yearFrom && b === yearTo) return y;
-  return a === first && b === end ? "All time" : `${a} – ${b}`;
+  return a === first && b === end ? tt("All time") : `${a} – ${b}`;
 }
 
 function typeSelection(params) {
@@ -71,18 +71,18 @@ function typeSelection(params) {
 
 function typeLabelOf(params, counts = TYPE_COUNTS) {
   const sel = [...typeSelection(params)];
-  if (!sel.length) return "All";
+  if (!sel.length) return tt("All");
   const groups = [...new Set(sel.map((k) => typeOf(k)?.group))];
   if (groups.length === 1) {
     const avail = TYPES.types.filter((t) => t.group === groups[0] && (counts[t.key] || sel.includes(t.key)));
     if (avail.length > 1 && avail.every((t) => sel.includes(t.key))) return groupLabel(groups[0]);
   }
-  return sel.length <= 2 ? sel.map(typeLabel).join(", ") : `${sel.length} types`;
+  return sel.length <= 2 ? sel.map(typeLabel).join(", ") : tt("{0} types", sel.length);
 }
 
 const filterActions = (kind, active) => `<div class="panel-actions">
-    ${active ? `<button class="ghost" data-fclear="${kind}">Clear filter</button>` : ""}
-    <button class="primary" data-fapply="${kind}">Apply</button></div>`;
+    ${active ? `<button class="ghost" data-fclear="${kind}">${tt("Clear filter")}</button>` : ""}
+    <button class="primary" data-fapply="${kind}">${tt("Apply")}</button></div>`;
 
 // ---- Time --------------------------------------------------------------------------------
 
@@ -99,16 +99,16 @@ function timeBadge(params, { available = false, long = false } = {}) {
   const mode = periods.some(([k]) => k === params.last) ? "last" : yearList(params).length ? "years" : params.from || params.to ? "custom" : "all";
   const panel = `<div class="tf" data-tf data-first="${first}" data-n="${n}" data-mode="${mode}" data-last="${esc(params.last || "")}" data-years="${esc(yearList(params).join(","))}">
       <div class="tf-slider" ${n ? "" : "hidden"}><div class="tf-track"><div class="tf-fill" data-tf-fill></div></div>
-        <input type="range" class="tf-thumb" min="0" max="${n}" value="${lo}" data-tf-end="lo" aria-label="From">
-        <input type="range" class="tf-thumb" min="0" max="${n}" value="${hi}" data-tf-end="hi" aria-label="To"></div>
+        <input type="range" class="tf-thumb" min="0" max="${n}" value="${lo}" data-tf-end="lo" aria-label="${tt("From")}">
+        <input type="range" class="tf-thumb" min="0" max="${n}" value="${hi}" data-tf-end="hi" aria-label="${tt("To")}"></div>
       <div class="tf-values"><span data-tf-date="lo"></span><span data-tf-date="hi"></span></div>
-      <div class="chips tf-last"><button class="chip" data-tf-last="">All time</button>${periods.map(([k, l]) => `<button class="chip" data-tf-last="${k}">${l}</button>`).join("")}</div>
+      <div class="chips tf-last"><button class="chip" data-tf-last="">${tt("All time")}</button>${periods.map(([k, l]) => `<button class="chip" data-tf-last="${k}">${l}</button>`).join("")}</div>
       <div class="chips tf-years">${years.map((y) => `<button class="chip" data-tf-year="${y}">${y}</button>`).join("")}</div>
-      <div class="hint tf-short" data-tf-short hidden>One day only: trends and averages need a longer period.</div>
+      <div class="hint tf-short" data-tf-short hidden>${tt("One day only: trends and averages need a longer period.")}</div>
       ${filterActions("time", timeActive(params) && params.last !== "all")}</div>`;
   // last=all: All time on a page with a default period - no filter
-  const label = available && mode === "last" ? `${timeLabel(params)} available` : timeLabel(params);
-  return badgeHtml("time", "Time", label, { panel, on: timeActive(params) && params.last !== "all" });
+  const label = available && mode === "last" ? tt("{0} available", timeLabel(params)) : timeLabel(params);
+  return badgeHtml("time", tt("Time"), label, { panel, on: timeActive(params) && params.last !== "all" });
 }
 
 // The panel: the first row is one choice (All time or a period up to today), the years can be
@@ -142,7 +142,7 @@ function bindTimePanel(root) {
     const split = state.mode === "years" && gap();
     tf.querySelector(".tf-slider").classList.toggle("tf-split", split);
     tf.querySelector('[data-tf-date="lo"]').innerHTML = parts("lo");
-    tf.querySelector('[data-tf-date="hi"]').innerHTML = split ? `${state.years.size} years selected` : parts("hi");
+    tf.querySelector('[data-tf-date="hi"]').innerHTML = split ? tt("{0} years selected", state.years.size) : parts("hi");
     // said while choosing, on the pages whose charts need several days
     tf.querySelector("[data-tf-short]").hidden = !(state.mode === "custom" && state.lo === state.hi && TREND_PAGES.test(location.hash));
     tf.querySelectorAll("[data-tf-last]").forEach((c) => {
@@ -197,7 +197,7 @@ function bindTimePanel(root) {
 // A date as three clickable numbers (year, month, day) of one end of a panel.
 function datePartsHtml(iso, end) {
   const [y, m, d] = iso.split("-");
-  const part = (which, v) => `<span class="tf-part" role="button" tabindex="0" data-end="${end}" data-part="${which}" title="Click to type">${v}</span>`;
+  const part = (which, v) => `<span class="tf-part" role="button" tabindex="0" data-end="${end}" data-part="${which}" title="${tt("Click to type")}">${v}</span>`;
   return `${part("y", y)}-${part("m", m)}-${part("d", d)}`;
 }
 function bindDateParts(root, edit) {
@@ -246,11 +246,11 @@ function gotoBadge(current) {
   const years = [...TIME_RANGE.years].sort().reverse();
   const panel = `<div class="tf" data-goto data-first="${first}" data-n="${n}">
       <div class="tf-slider" ${n ? "" : "hidden"}><div class="tf-track"><div class="tf-fill" data-tf-fill></div></div>
-        <input type="range" class="tf-thumb" min="0" max="${n}" value="${i}" data-goto-range aria-label="Date"></div>
+        <input type="range" class="tf-thumb" min="0" max="${n}" value="${i}" data-goto-range aria-label="${tt("Date")}"></div>
       <div class="tf-values"><span data-goto-date></span></div>
-      <div class="chips tf-years"><button class="chip" data-goto-year="">Today</button>${years.map((y) => `<button class="chip" data-goto-year="${y}">${y}</button>`).join("")}</div>
-      <div class="panel-actions"><button class="primary" data-goto-apply>Go</button></div></div>`;
-  return badgeHtml("goto", "Go to", "", { panel });
+      <div class="chips tf-years"><button class="chip" data-goto-year="">${tt("Today")}</button>${years.map((y) => `<button class="chip" data-goto-year="${y}">${y}</button>`).join("")}</div>
+      <div class="panel-actions"><button class="primary" data-goto-apply>${tt("Go")}</button></div></div>`;
+  return badgeHtml("goto", tt("Go to"), "", { panel });
 }
 
 function bindGotoPanel(root, go) {
@@ -296,9 +296,9 @@ function typeBadge(params, counts = TYPE_COUNTS) {
       : `<div class="tyf-head plain"><span>${esc(g.en)}</span></div>`;
     return `<div class="tyf-group" data-tyf-g="${g.key}">${head}${types.map(item).join("")}</div>`;
   }).join("");
-  const panel = `<div class="tyf">${groups ? `<div class="tyf-list">${groups}</div>` : hint("No activities yet.")}
+  const panel = `<div class="tyf">${groups ? `<div class="tyf-list">${groups}</div>` : hint(tt("No activities yet."))}
     ${filterActions("type", sel.size > 0)}</div>`;
-  return badgeHtml("type", "Type", typeLabelOf(params, counts), { panel, on: sel.size > 0 });
+  return badgeHtml("type", tt("Type"), typeLabelOf(params, counts), { panel, on: sel.size > 0 });
 }
 
 function bindTypePanel(root) {
@@ -329,16 +329,16 @@ function bindTypePanel(root) {
 // URL parameter `workouts`: comma list of training type keys, "none" = no training type.
 // `counts` ({key: n}) from the activities API, under the other filters.
 const workoutSelection = (params) => new Set((params.workouts || "").split(",").filter(Boolean));
-const workoutName = (k) => (k === "none" ? "Not set" : workoutLabel(k));
+const workoutName = (k) => (k === "none" ? tt("Not set") : workoutLabel(k));
 
 function workoutBadge(params, counts = {}) {
   const sel = workoutSelection(params);
   const keys = [...(TYPES.workouts || []).map((w) => w.key), "none"].filter((k) => counts[k] || sel.has(k));
   const item = (k) => `<label class="tyf-item"><input type="checkbox" data-wkf="${k}" ${sel.has(k) ? "checked" : ""}><span>${esc(workoutName(k))}</span><small>${num(counts[k] || 0)}</small></label>`;
-  const panel = `<div class="tyf wkf">${keys.length ? `<div class="tyf-list"><div class="tyf-group">${keys.map(item).join("")}</div></div>` : hint("No activities yet.")}
+  const panel = `<div class="tyf wkf">${keys.length ? `<div class="tyf-list"><div class="tyf-group">${keys.map(item).join("")}</div></div>` : hint(tt("No activities yet."))}
     ${filterActions("workout", sel.size > 0)}</div>`;
-  const label = !sel.size ? "All" : sel.size <= 2 ? [...sel].map(workoutName).join(", ") : `${sel.size} types`;
-  return badgeHtml("workout", "Training type", esc(label), { panel, on: sel.size > 0 });
+  const label = !sel.size ? tt("All") : sel.size <= 2 ? [...sel].map(workoutName).join(", ") : tt("{0} types", sel.size);
+  return badgeHtml("workout", tt("Training type"), esc(label), { panel, on: sel.size > 0 });
 }
 
 function bindWorkoutPanel(root) {

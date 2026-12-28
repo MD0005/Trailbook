@@ -14,27 +14,27 @@ const GEAR_TICK_STEPS = [["d", 7], ["m", 1], ["m", 2], ["m", 3], ["m", 6], ["m",
 const GEAR_RETIRED = "gear-retired"; // ui setting of the person: keys of the retired devices
 const GEAR_VIEW = "gear-view"; // ui setting of the person: Options, each "show" | "hide"
 // [key, label, hint] of the Options rows
-const GEAR_OPTIONS = [["retired", "Retired devices", "In the chart and table"]];
+const GEAR_OPTIONS = [["retired", tt("Retired devices"), tt("In the chart and table")]];
 const GEAR_GROUPS = "gear-groups"; // ui setting of the person: [[device keys that share a line]]
 const GEAR_TAB = "gear-tab"; // ui setting of the person: the part of Gear opened last
-const GEAR_TABS = [["electronics", "Electronics", "watch"], ["equipment", "Equipment", "distance_total"]];
+const GEAR_TABS = [["electronics", tt("Electronics"), "watch"], ["equipment", tt("Equipment"), "distance_total"]];
 // The series colours and a few more: a person soon has more than ten devices.
 const GEAR_MORE_COLORS = ["#7aa95c", "#a8628f", "#4d7f94", "#c4645a", "#6f6bb8", "#8c7a5b"];
 // How full the battery is drawn for a status without a percentage.
 const GEAR_BATTERY = { new: 1, good: 0.8, ok: 0.6, low: 0.25, critical: 0.08 };
 
 // "14 Apr 2026" (without the year: "14 Apr")
-const gearMonth = (day) => MONTHS[+day.slice(5, 7) - 1].slice(0, 3);
+const gearMonth = (day) => monthNames("short")[+day.slice(5, 7) - 1];
 const gearDate = (day, year = true) => `${+day.slice(8, 10)} ${gearMonth(day)}${year ? ` ${day.slice(0, 4)}` : ""}`;
-const gearCount = (n) => `${num(n)} ${n === 1 ? "activity" : "activities"}`;
+const gearCount = (n) => `${ttn(n, "{0} activity", "{0} activities", num(n))}`;
 const gearRetired = () => (Array.isArray(UI.data[GEAR_RETIRED]) ? UI.data[GEAR_RETIRED] : []);
 const gearView = () => ({ retired: "show", ...(UI.data[GEAR_VIEW] || {}) });
 // What tells two devices of one name apart: the end of the serial number.
-const gearTag = (d) => (!d.twin ? "" : d.serial ? `…${String(d.serial).slice(-4)}` : "no serial");
+const gearTag = (d) => (!d.twin ? "" : d.serial ? `…${String(d.serial).slice(-4)}` : tt("no serial"));
 const gearKind = (d) => [d.maker, DEVICE_KIND_LABEL[d.kind]].filter(Boolean).join(" · ");
-const gearWeighins = (n) => `${num(n)} ${n === 1 ? "weigh-in" : "weigh-ins"}`;
+const gearWeighins = (n) => `${ttn(n, "{0} weigh-in", "{0} weigh-ins", num(n))}`;
 const gearTip = (d) => [`${d.name}${gearTag(d) ? ` ${gearTag(d)}` : ""}`, gearKind(d),
-  d.serial ? `Serial number ${d.serial}` : "No serial number in the files",
+  d.serial ? tt("Serial number {0}", d.serial) : tt("No serial number in the files"),
   `${gearDate(d.first.day)} – ${gearDate(d.last.day)}`,
   d.weighins ? gearWeighins(d.weighins) : `${gearCount(d.activities)} · ${durMin(d.time_s)} · ${km(d.distance_m)}`].join("\n");
 
@@ -86,7 +86,7 @@ function gearOrder(lists, off) {
 }
 
 // The Retired toggle of a table row, and the toggles marked as the rows are.
-const gearRetireBadge = (key, what) => `<button class="badge" data-retire="${esc(key)}" data-tip="${what} is faded and listed last, here and in the chart, and has no card on top">Retired</button>`;
+const gearRetireBadge = (key, what) => `<button class="badge" data-retire="${esc(key)}" data-tip="${tt("{0} is faded and listed last, here and in the chart, and has no card on top", tt(what))}">${tt("Retired")}</button>`;
 const gearMarkRetired = (table, off) => table.querySelectorAll("[data-retire]").forEach((b) => {
   const on = off.has(b.dataset.retire);
   b.classList.toggle("on", on);
@@ -123,7 +123,7 @@ function gearRows(devices) {
 const gearName = (d) => `${d.name}${gearTag(d) ? ` ${gearTag(d)}` : ""}`;
 const gearBar = {
   label: (d) => gearTip(d),
-  bar: (d, when) => `${d.weighins ? "Weighed" : "In use"} ${when}\n\n${gearTip(d)}`,
+  bar: (d, when) => `${d.weighins ? tt("Weighed") : tt("In use")} ${when}\n\n${gearTip(d)}`,
 };
 
 // A list in an Options panel to pick several from, and its button (enabled with `min` picked).
@@ -143,16 +143,16 @@ function gearJoinHtml(devices) {
   const groups = gearGroups().map((keys) => ({ keys, members: devices.filter((d) => keys.includes(d.key)) })).filter((g) => g.members.length);
   const taken = new Set(gearGroups().flat());
   const free = devices.filter((d) => !taken.has(d.key));
-  const lines = groups.map((g) => `<div class="opt-line"><span>${g.members.map((d) => esc(gearName(d))).join(" + ")}</span><button type="button" class="badge" data-separate="${esc(g.keys.join(" "))}">Separate</button></div>`).join("");
-  return row(`One line<small class="opt-hint">Devices that share a line of the chart</small>`,
-    `${lines}${free.length > 1 ? gearChecks(free.map((d) => [d.key, gearName(d)]), "Join") : ""}`);
+  const lines = groups.map((g) => `<div class="opt-line"><span>${g.members.map((d) => esc(gearName(d))).join(" + ")}</span><button type="button" class="badge" data-separate="${esc(g.keys.join(" "))}">${tt("Separate")}</button></div>`).join("");
+  return row(`${tt("One line")}<small class="opt-hint">${tt("Devices that share a line of the chart")}</small>`,
+    `${lines}${free.length > 1 ? gearChecks(free.map((d) => [d.key, gearName(d)]), tt("Join")) : ""}`);
 }
 
 async function renderGear(params, sw) {
   GEAR_REDRAW = null;
   const options = `<div class="opt-panel gear-panel">${GEAR_OPTIONS.map(([key, label, hint]) => row(`${label}<small class="opt-hint">${hint}</small>`,
-    pickList(`gear-${key}`, [["show", "Shown"], ["hide", "Hidden"]], gearView()[key]))).join("")}<div data-gear-join></div></div>`;
-  view.innerHTML = `${pageHead("Gear", timeBadge(params) + badgeHtml("gear-options", "Options", "", { panel: options }), sw)}<div class="page-loader">${loaderHtml()}</div>`;
+    pickList(`gear-${key}`, [["show", tt("Shown")], ["hide", tt("Hidden")]], gearView()[key]))).join("")}<div data-gear-join></div></div>`;
+  view.innerHTML = `${pageHead(tt("Gear"), timeBadge(params) + badgeHtml("gear-options", tt("Options"), "", { panel: options }), sw)}<div class="page-loader">${loaderHtml()}</div>`;
   const head = view.querySelector(".page-head");
   bindBadges(head);
   bindGearTabs(head);
@@ -169,7 +169,7 @@ async function renderGear(params, sw) {
   loader.remove();
   const devices = data.devices;
   if (!devices.length) {
-    view.insertAdjacentHTML("beforeend", `<div class="card">${hint(Object.keys(time).length ? "No activity with devices in this period." : "No activity names the devices that recorded it.")}</div>`);
+    view.insertAdjacentHTML("beforeend", `<div class="card">${hint(Object.keys(time).length ? tt("No activity with devices in this period.") : tt("No activity names the devices that recorded it."))}</div>`);
     return;
   }
   const colors = [...SERIES_COLORS, ...GEAR_MORE_COLORS];
@@ -181,9 +181,9 @@ async function renderGear(params, sw) {
   // the x axis: the days of the Time filter, else from the first device to today
   const days = Object.keys(time).length ? statWindow(params) : [data.first_day, todayDay()];
   view.insertAdjacentHTML("beforeend", `<div class="gear-rings"></div>
-    <div class="card gear-span-card"><h3 class="chart-title" data-tip="When each device was used; a break of 30 days or more is left empty">${metricIcon("date", 18)}<span>In use</span></h3><div data-spans></div></div>
-    <div class="card gear-table-card"><h3 class="chart-title" data-tip="The last used first">${metricIcon("watch", 18)}<span>Devices</span></h3>${gearTable(devices)}
-      ${data.without ? hint(`${gearCount(data.without)} without device information.`) : ""}</div>`);
+    <div class="card gear-span-card"><h3 class="chart-title" data-tip="${tt("When each device was used; a break of 30 days or more is left empty")}">${metricIcon("date", 18)}<span>${tt("In use")}</span></h3><div data-spans></div></div>
+    <div class="card gear-table-card"><h3 class="chart-title" data-tip="${tt("The last used first")}">${metricIcon("watch", 18)}<span>${tt("Devices")}</span></h3>${gearTable(devices)}
+      ${data.without ? hint(tt("{0} without device information.", gearCount(data.without))) : ""}</div>`);
   const table = view.querySelector(".gear-table-card table");
   const trs = [...table.tBodies[0].rows];
   trs.forEach((tr, i) => { tr.dataset.key = devices[i].key; });
@@ -242,7 +242,7 @@ function gearBattery(b) {
   if (share == null) return "";
   const cls = share <= 0.1 ? "b-critical" : share <= 0.25 ? "b-low" : "";
   const value = b.level != null ? `${num(b.level)} %` : b.status;
-  return `<span class="gear-bat ${cls}" data-tip="${esc(`Battery: ${value}\nIn the activity of ${gearDate(b.day)}`)}">
+  return `<span class="gear-bat ${cls}" data-tip="${esc(tt("Battery: {0}\nIn the activity of {1}", value, gearDate(b.day)))}">
     <svg viewBox="0 0 24 12" aria-hidden="true"><rect x=".75" y=".75" width="19.5" height="10.5" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="21.5" y="3.5" width="2" height="5" rx="1" fill="currentColor"/><rect x="2.75" y="2.75" width="${(15.5 * share).toFixed(1)}" height="6.5" rx="1.2" fill="currentColor"/></svg>${b.level != null ? `<i>${value}</i>` : ""}</span>`;
 }
 
@@ -315,7 +315,7 @@ function gearSpans(rows, days, tips) {
     return [...byDay].map(([day, ids]) => {
       const real = ids.filter(Boolean); // a weigh-in has no activity to open
       const href = !real.length ? "" : real.length === 1 ? `#/activity/${real[0]}` : "#/activities?" + new URLSearchParams({ from: day, to: day, device: d.key });
-      const tip = `${gearDate(day)}${real.length ? `\n${real.length === 1 ? "Open the activity" : `${gearCount(real.length)}: show them`}` : ""}`;
+      const tip = `${gearDate(day)}${real.length ? `\n${real.length === 1 ? tt("Open the activity") : tt("{0}: show them", gearCount(real.length))}` : ""}`;
       return `<a class="gear-use" data-key="${esc(d.key)}" ${href ? `href="${esc(href)}"` : ""}style="left:${at(dayMs(day) + 43200000)}%;--c:${d.color}" data-tip="${esc(tip)}"></a>`;
     }).join("");
   };
@@ -324,7 +324,7 @@ function gearSpans(rows, days, tips) {
   const label = (r) => {
     const [first] = r.members;
     if (r.members.length === 1) return `<div class="gear-ylab" ${keys(r)} data-tip="${esc(tips.label(first))}">${devicePic(first)}${gearTag(first) ? `<i>${gearTag(first)}</i>` : ""}</div>`;
-    const tip = `${num(r.members.length)} devices in one line\n${r.members.map((d) => `${gearName(d)}: ${gearDate(d.first.day)} – ${gearDate(d.last.day)}`).join("\n")}`;
+    const tip = tt("{0} devices in one line\n{1}", num(r.members.length), r.members.map((d) => `${gearName(d)}: ${gearDate(d.first.day)} – ${gearDate(d.last.day)}`).join("\n"));
     return `<div class="gear-ylab" ${keys(r)} data-tip="${esc(tip)}">${devicePic(first)}<i>×${num(r.members.length)}</i></div>`;
   };
   return `<div class="gear-span">
@@ -390,17 +390,17 @@ function gearTable(devices) {
   const day = (m) => (m.activity_id ? `<a class="plain-link" href="#/activity/${m.activity_id}">${m.day}</a>` : m.day);
   const name = (d) => `${devicePic(d)}<span><b><i class="gear-dot" style="background:${d.color}"></i>${esc(d.name)}</b><span>${esc(gearKind(d))}</span></span>`;
   const columns = [
-    { key: "device", label: "Device", render: (d) => (d.href ? `<a class="plain-link gear-dev" href="${esc(d.href)}" data-tip="Show its activities">${name(d)}</a>` : `<span class="gear-dev">${name(d)}</span>`) },
-    { key: "serial", label: "Serial number", render: (d) => d.serial ?? "–" },
-    { key: "count", label: "Activities", icon: "type", num: true, render: (d) => (d.activities == null ? "–" : num(d.activities)) },
-    { key: "distance", label: "Distance", icon: "distance_total", num: true, render: (d) => km(d.distance_m) },
-    { key: "time", label: "Time", icon: "timer_time", num: true, render: (d) => durMin(d.time_s) },
-    { key: "ascent", label: "Elevation gain", icon: "total_ascent", num: true, render: (d) => (d.ascent_m == null ? "–" : meters(Math.round(d.ascent_m))) },
-    { key: "types", label: "Activity types", render: types },
-    { key: "first", label: "First used", icon: "date", render: (d) => day(d.first) },
-    { key: "last", label: "Last used", icon: "date", render: (d) => day(d.last) },
+    { key: "device", label: tt("Device"), render: (d) => (d.href ? `<a class="plain-link gear-dev" href="${esc(d.href)}" data-tip="${tt("Show its activities")}">${name(d)}</a>` : `<span class="gear-dev">${name(d)}</span>`) },
+    { key: "serial", label: tt("Serial number"), render: (d) => d.serial ?? "–" },
+    { key: "count", label: tt("Activities"), icon: "type", num: true, render: (d) => (d.activities == null ? "–" : num(d.activities)) },
+    { key: "distance", label: tt("Distance"), icon: "distance_total", num: true, render: (d) => km(d.distance_m) },
+    { key: "time", label: tt("Time"), icon: "timer_time", num: true, render: (d) => durMin(d.time_s) },
+    { key: "ascent", label: tt("Elevation gain"), icon: "total_ascent", num: true, render: (d) => (d.ascent_m == null ? "–" : meters(Math.round(d.ascent_m))) },
+    { key: "types", label: tt("Activity types"), render: types },
+    { key: "first", label: tt("First used"), icon: "date", render: (d) => day(d.first) },
+    { key: "last", label: tt("Last used"), icon: "date", render: (d) => day(d.last) },
     { key: "notes", label: "", cls: "actions", render: (d) => gnBadge("device", d, d.key, d.name) },
-    { key: "retired", label: "", cls: "actions", render: (d) => gearRetireBadge(d.key, "A retired device") },
+    { key: "retired", label: "", cls: "actions", render: (d) => gearRetireBadge(d.key, tt("A retired device")) },
   ];
   return tableHtml(columns, devices, {}, devices.length);
 }

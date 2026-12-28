@@ -27,7 +27,17 @@ import time
 import zlib
 from datetime import UTC, date, datetime, timedelta
 
-from . import analysis, daycache, db, garminbadges, garminecg, homeassistant, importer, merge
+from . import (
+    analysis,
+    daycache,
+    db,
+    garmin,
+    garminbadges,
+    garminecg,
+    homeassistant,
+    importer,
+    merge,
+)
 
 log = logging.getLogger("trailbook.garmin-extended")
 
@@ -42,6 +52,7 @@ PENDING_S = 600  # a started sign-in waits this long for its code
 KINDS = ("sleep", "stress", "readiness")
 EXTRA = ("steps",)  # asked for every day too; days settled before it existed get only this
 EXTRA_PER_RUN = 90  # such days a run
+DETAILS_PER_RUN = 20  # activity details the API key could not get, a scheduled run
 # settings, per person: the days with an answer Garmin refused ({day: runs it did}) ...
 FAILED_SETTING = "garmin_web_failed:"
 # ... and, per person and history kind, the oldest day asked for so far
@@ -768,6 +779,56 @@ async def _fetch_gear_use(conn, client, lib, person_id, names, gap) -> None:
         )
 
 
+async def _fetch_details(conn, client, lib, person_id, gap) -> int:
+    """Activity details (Body Battery, grade adjusted speed, Garmin's elevation) the API key was
+    refused, newest first, one request each: only while the key gets none
+    (garmin.DETAILS_PAUSED_SETTING), so nothing is asked for twice. Returns how many were stored."""
+    if not db.get_setting(conn, garmin.DETAILS_PAUSED_SETTING + person_id):
+        return 0
+    todo = conn.execute(
+        """SELECT activity_id, trailbook_id, start_gmt FROM garmin_activities
+           WHERE person_id = ? AND trailbook_id IS NOT NULL AND details_at IS NULL
+           ORDER BY start_gmt DESC LIMIT ?""",
+        (person_id, DETAILS_PER_RUN),
+    ).fetchall()
+
+    def settle(activity_id: int) -> None:
+        conn.execute(
+            "UPDATE garmin_activities SET details_at = ? WHERE person_id = ? AND activity_id = ?",
+            (_now(), person_id, activity_id),
+        )
+
+    old = (datetime.now(UTC) - timedelta(days=garmin.DETAILS_GIVE_UP_DAYS)).strftime("%Y-%m-%d")
+    got, refused = 0, []
+    for gid, local, start in todo:
+        if len(refused) >= garmin.DETAILS_MISSES:
+            break
+        if gap:
+            await asyncio.sleep(gap)
+        try:
+            data = await client._request(  # noqa: SLF001
+                "GET",
+                _base(lib) + garmin.DETAILS_PATH.format(id=gid),
+                params={"maxChartSize": 4000},
+            )
+        except lib.exceptions.GarminAPIError as exc:
+            log.debug("Garmin details of activity %s not available: %s", gid, exc)
+            refused.append((gid, start or ""))
+            continue
+        try:
+            garmin.store_details(conn, local, data if isinstance(data, dict) else {})
+            got += 1
+        except Exception:  # unexpected details: skip this activity, never stop the run
+            log.exception("Garmin details of activity %s could not be stored", gid)
+        settle(gid)
+    for gid, start in refused:  # given up when others were answered, or when it is old
+        if got or start < old:
+            settle(gid)
+    if got:
+        log.info("Extra data of %s: details of %s activities", person_id, got)
+    return got
+
+
 EXTRA_CONTENT = ("sleep", "stress", "readiness", "steps", "training_status", "endurance", "gear",
                  "race", "ftp", "lactate_speed", "lactate_hr", "fitness_age")  # fmt: skip
 
@@ -958,6 +1019,11 @@ async def _run_person(conn, row, lib, today, progress, gap, now, force=False) ->
             )  # fmt: skip
         except Exception as exc:  # noqa: BLE001
             log.warning("ECG of %s not fetched: %s", pid, _text(exc))
+        if not force:  # only on schedule, not with Download now
+            try:
+                await _fetch_details(conn, client, lib, pid, gap)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Activity details of %s not fetched: %s", pid, _text(exc))
         left = _remaining(conn, pid, today)
         log.info(
             "Extra data of %s: done, %s of %s days had data; %s",

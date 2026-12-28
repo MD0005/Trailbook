@@ -30,7 +30,7 @@ trailbook = "trailbook.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-trailbook = ["static/*", "static/vendor/*", "static/vendor/fonts/*", "static/icons/*", "static/ha/*", "static/regions/*", "mcp/*.js"]
+trailbook = ["static/*", "static/vendor/*", "static/vendor/fonts/*", "static/icons/*", "static/ha/*", "static/regions/*", "mcp/*.js", "lang/*.json"]
 
 [tool.ruff]
 line-length = 100

@@ -692,6 +692,18 @@ takes longer.
   planned workout with the most of it is named (make it easier, or add hard work when easy is
   too much).
 
+## Goals (Home, Settings › People)
+
+- **Done**: the sum of the measure over the activities of the sport in the running calendar week
+  (from Monday), month or year, by the activity's local day. Excluded activities do not count. A
+  goal added during the year counts from 1 January.
+- **Even pace** (the tick on the bar; months and years): target × days that are over ÷ days of
+  the period. Today is not over yet.
+- **Ahead / behind**: done − even pace. Under one day of the pace: *On track*. A week has no
+  pace, only what is left.
+- **Monthly check** (yearly goals): each month against target ÷ 12, on its own; a surplus or a
+  shortfall does not move to the next month.
+
 ## Calendar: steps, floors, stress, day length
 
 Code: `fitfile.parse_monitoring`, `analysis.daily_values`, `dayLength()` in `training.js`,
@@ -1579,7 +1591,7 @@ underscores (`Michał Nowak` → `michal_nowak`); renaming the person changes on
 | Body | `weight`, `body_fat`, `muscle_mass`, `bone_mass`, `body_water`, `bmi` |
 | Movement | `steps`, `floors`, `intensity_minutes`, `active_calories` |
 | Badges | `garmin_points`, `garmin_badges` |
-| Equipment | `equipment_<name>`: the distance of each item of Gear › Equipment (km; attributes `activities`, `limit_km`, `retired`) |
+| Equipment | `equipment_<name>`: the distance of each item of Gear › Equipment (km; attributes `activities`, `limit_km`, `retired` and `notes_and_service`: its *Notes and service* from Gear, a list with the newest first, each `date`, `distance_then`, `distance_since`, `note`; about 13 kB at most, the oldest left out) |
 
   - `vo2max_run_ride`: the mean of the latest running and the latest cycling VO2 max, however old
     either is (attributes `running`, `cycling`); it starts on the day both are known.

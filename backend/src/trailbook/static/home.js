@@ -5,13 +5,14 @@
 
 const HOME_DAYS = 30; // HRV (without it the nights' sleep), and the range of the resting heart rate
 const HOME_FITNESS_DAYS = 30, HOME_VO2_DAYS = 182;
-const HOME_ACTIVITIES = 6;
+const HOME_ACTIVITIES = 6, HOME_ACTIVITIES_GOALS = 4; // without and with goals beside them
 const HOME_WEEKS = 3; // the calendar: this week and the two before, and the next one
 // The tiles in their order: columns of 20 on a wide screen and on a middle one, the rows
-// taken on a wide one, and the most columns there. On a phone they stand one under another.
+// taken on a wide one, and the most columns there. With goals the activities end where the
+// calendar under them does, and the goals take the rest of the row (homeArrange). On a phone they stand one under another.
 const HOME_COLS = 20;
 const HOME_TILES = [
-  ["activities", 20, 20, 1], ["calendar", 14, 20, 4], ["fitness", 6, 10, 1], ["intensity", 6, 10, 1], ["polarization", 6, 10, 1], ["fatigue", 6, 10, 1],
+  ["activities", 20, 20, 1], ["goals", 6, 20, 1], ["calendar", 14, 20, 4], ["fitness", 6, 10, 1], ["intensity", 6, 10, 1], ["polarization", 6, 10, 1], ["fatigue", 6, 10, 1],
   ["sleep", 7, 10, 1], ["hrv", 7, 10, 1], ["vo2max", 3, 10, 1, 5], ["badges", 3, 10, 1, 5],
 ];
 const HOME_WIDE = 1200, HOME_PHONE = 760; // px of the window
@@ -33,7 +34,7 @@ function askHome(ui) {
   loadThumbState().catch(() => {}); // the maps of the activities
   const rec = get("wellbeing/recovery", { from });
   return {
-    person, acts, calendar, rec, forecast: calForecast(),
+    person, acts, calendar, rec, goals: get(`goals/${encodeURIComponent(person)}`, { today }), forecast: calForecast(),
     basemaps: (async () => { BASEMAPS ??= await api("basemaps"); })().catch(() => {}),
     fit: get("fitness", { from: addDays(today, 1 - HOME_VO2_DAYS) }), badges: get("stats/badges"),
     next: ui.then((data) => get("suggest", { today, model: data["training-model"] || "polarized" })),
@@ -48,7 +49,7 @@ function askHome(ui) {
 async function renderHome(asked) {
   if (!hasActivities()) { location.replace("#/activities"); return; } // the first steps are there
   const turn = routeTurn, today = todayIso(), key = `home-tiles:${CURRENT}`;
-  const { acts, calendar, forecast, rec, basemaps, fit, badges, next, night, sleeps } = asked?.person === CURRENT ? asked : askHome(Promise.resolve(UI.data));
+  const { acts, goals, calendar, forecast, rec, basemaps, fit, badges, next, night, sleeps } = asked?.person === CURRENT ? asked : askHome(Promise.resolve(UI.data));
   let last = null;
   try { last = JSON.parse(store.get(key)); } catch (e) { /* as on the first visit */ }
   let grid = null;
@@ -84,14 +85,17 @@ async function renderHome(asked) {
     return true;
   };
   await Promise.all([
-    Promise.all([acts, basemaps]).then(([d]) => put({ activities: homeActivities(d?.items || []) })),
+    Promise.all([acts, goals, basemaps]).then(([d, g]) => {
+      const set = g?.goals || [];
+      put({ activities: homeActivities((d?.items || []).slice(0, set.length ? HOME_ACTIVITIES_GOALS : HOME_ACTIVITIES)), goals: homeGoals(set) });
+    }),
     Promise.all([calendar.catch(() => {}), forecast]).then(async () => {
-      if (!put({ calendar: homeTile("calendar", ICON_CAL_MONTH, "Calendar", "#/calendar", "", `<div data-home-cal></div>`) })) return;
+      if (!put({ calendar: homeTile("calendar", ICON_CAL_MONTH, tt("Calendar"), "#/calendar", "", `<div data-home-cal></div>`) })) return;
       const cal = grid.querySelector("[data-home-cal]");
-      await renderCalendar({}, { box: cal, weeks: HOME_WEEKS, ahead: true, summary: true, data: calendar }).catch((e) => { cal.innerHTML = state(`Error: ${esc(e.message)}`, "bad"); });
+      await renderCalendar({}, { box: cal, weeks: HOME_WEEKS, ahead: true, summary: true, data: calendar }).catch((e) => { cal.innerHTML = state(tt("Error: {0}", esc(e.message)), "bad"); });
     }),
     fit.then((d) => put({
-      fitness: d?.series.length ? homeTile("fitness", ICON_FITNESS, "Fitness and fatigue", "#/fitness", "Fitness: 42-day average of the daily training load. Fatigue: the same over 7 days.", `<div class="home-fitplot"></div>`, `last ${HOME_FITNESS_DAYS} days`) : "",
+      fitness: d?.series.length ? homeTile("fitness", ICON_FITNESS, tt("Fitness and fatigue"), "#/fitness", tt("Fitness: 42-day average of the daily training load. Fatigue: the same over 7 days."), `<div class="home-fitplot"></div>`, tt("last {0} days", HOME_FITNESS_DAYS)) : "",
       vo2max: homeVo2(d?.series || []),
     }, () => { homeFitnessChart(grid, (d?.series || []).slice(-HOME_FITNESS_DAYS)); homeVo2Chart(grid, d?.series || []); })),
     next.then((d) => put({ intensity: homeIntensity(d), polarization: homePolarization(d), fatigue: homeFatigue(d) })),
@@ -114,8 +118,10 @@ async function renderHome(asked) {
 // take; room with only tall tiles beside it goes to the tiles above.
 function homeArrange(grid) {
   const size = innerWidth <= HOME_PHONE ? 0 : innerWidth <= HOME_WIDE ? 2 : 1;
+  const goals = grid.querySelector(':scope > [data-home="goals"]'), beside = HOME_TILES.find(([k]) => k === "calendar")[1];
   const items = [...grid.querySelectorAll(":scope > .home-tile")].map((el) => {
     const t = HOME_TILES.find(([k]) => k === el.dataset.home);
+    if (goals && size === 1 && t[0] === "activities") return { el, w: beside, h: 1, max: beside };
     return { el, w: t[size || 1], h: size === 1 ? t[3] : 1, max: (size === 1 && t[4]) || HOME_COLS };
   });
   if (!size) { items.forEach(({ el }) => { el.style.gridArea = ""; }); return; }
@@ -169,8 +175,8 @@ function homeArrange(grid) {
 
 // ---- activities ---------------------------------------------------------------------------
 
-const homeActivities = (items) => homeTile("activities", ICON.list, "Latest activities", "#/activities", "",
-  `<div class="home-acts">${items.map((a) => activityTile(a, "large")).join("") || hint("No activities yet.")}</div>`);
+const homeActivities = (items) => homeTile("activities", ICON.list, tt("Latest activities"), "#/activities", "",
+  `<div class="home-acts">${items.map((a) => activityTile(a, "large")).join("") || hint(tt("No activities yet."))}</div>`);
 
 // ---- the last night -----------------------------------------------------------------------
 
@@ -179,19 +185,19 @@ const homeActivities = (items) => homeTile("activities", ICON.list, "Latest acti
 function homeSleep(n, rec) {
   if (!n || n.sleep == null) return "";
   const diff = n.need != null ? n.sleep - n.need : null, gold = n.score != null ? slGold(n.score) : null;
-  const rating = n.rating ? n.rating[0] + n.rating.slice(1).toLowerCase() : "";
+  const rating = n.rating ? tt(n.rating[0] + n.rating.slice(1).toLowerCase()) : "";
   const value = (big, small, cls = "", color = "") => `<div class="home-num ${cls}"><b${color ? ` style="color:${color}"` : ""}>${big}</b><small>${small}</small></div>`;
   const rest = homeHas(rec, "resting_hr"), lo = rest.length ? rcLow(rest, "resting_hr") : null, hi = rest.length ? rcHigh(rest, "resting_hr") : null;
   const shares = (n.curves.stages || []).length ? "" : `<div class="home-stagebar">${SL_STAGES.map(([k, label, color]) => (n[k] ? `<i style="flex:${n[k]};background:${muteDark(color)}" data-tip="${esc(`${label}: ${slDur(n[k])}`)}"></i>` : "")).join("")}</div>
     <div class="home-legend">${SL_STAGES.filter(([k]) => n[k] != null).map(([k, label, color]) => `<span><i style="background:${muteDark(color)}"></i>${label} <b>${slDur(n[k])}</b></span>`).join("")}</div>`;
-  return homeTile("sleep", slMoon(), "Sleep", slHref(n.day), "", `
+  return homeTile("sleep", slMoon(), tt("Sleep"), slHref(n.day), "", `
     <div class="home-fill"><div class="home-nums">
-      ${gold ? `<div class="home-num"><span class="sl-list-score" style="--d:40px;background:${gold.fill};color:${gold.ink}" data-tip="Garmin's sleep score (0–100)">${num(n.score)}</span><small>${rating}</small></div>` : ""}
-      ${value(slDur(n.sleep), "asleep")}
-      ${diff != null ? value(`${diff >= 0 ? "+" : "−"}${slDur(Math.abs(diff))}`, diff >= 0 ? "over the need" : "short of the need", diff < -900 ? "short" : "ok") : ""}
-      ${n.resting != null ? value(`${num(n.resting)} bpm`, `resting${lo ? ` · ${num(lo.resting_hr)}–${num(hi.resting_hr)} in ${HOME_DAYS} days` : ""}`, "", muteDark(RC_HEART)) : ""}
+      ${gold ? `<div class="home-num"><span class="sl-list-score" style="--d:40px;background:${gold.fill};color:${gold.ink}" data-tip="${tt("Garmin's sleep score (0–100)")}">${num(n.score)}</span><small>${rating}</small></div>` : ""}
+      ${value(slDur(n.sleep), tt("asleep"))}
+      ${diff != null ? value(`${diff >= 0 ? "+" : "−"}${slDur(Math.abs(diff))}`, diff >= 0 ? tt("over the need") : tt("short of the need"), diff < -900 ? "short" : "ok") : ""}
+      ${n.resting != null ? value(`${num(n.resting)} bpm`, `${tt("resting")}${lo ? ` · ${tt("{0}–{1} in {2} days", num(lo.resting_hr), num(hi.resting_hr), HOME_DAYS)}` : ""}`, "", muteDark(RC_HEART)) : ""}
     </div>${shares}<div class="home-nightplot"></div></div>`,
-  `Night from ${homeDayName(slAdd(n.day, -1))} to ${homeDayName(n.day)}`);
+  tt("Night from {0} to {1}", homeDayName(slAdd(n.day, -1)), homeDayName(n.day)));
 }
 
 // Draws again only when the tile got another width: the new width, else 0.
@@ -232,16 +238,16 @@ function homeNightChart(grid, n) {
   if (stress.length > 1) {
     const v = stress.map((p) => p[1]), top = Math.max(50, ...v), each = Math.min(...stress.slice(1).map(([t], i) => t - stress[i][0])), w = Math.max(1, X(n.start + each) - L - 0.6);
     const avg = n.stress ?? wbAvg(v, (x) => x), mid = bottom - STRESS / 2;
-    const zone = (x) => SL_STRESS_NAMES[SL_STRESS_ZONES.indexOf(slStressZone(x))].toLowerCase();
+    const zone = (x) => ttLow(SL_STRESS_NAMES[SL_STRESS_ZONES.indexOf(slStressZone(x))]);
     out.push(...stress.map(([t, x]) => { const h = Math.max(1.5, (x / top) * STRESS); return `<rect x="${f(X(t))}" y="${f(bottom - h)}" width="${f(Math.min(w, W - R - X(t)))}" height="${f(h)}" fill="${muteDark(slStressZone(x)[2])}"/>`; }),
-      `<line class="home-axis" x1="${L}" x2="${W - R}" y1="${bottom}" y2="${bottom}"/>`, text(0, mid + 4, "Stress", `class="wb-tick"`),
-      text(W, mid - 3, "Average", `class="wb-tick" text-anchor="end"`), text(W, mid + 11, num(avg), `class="home-edge" text-anchor="end"`));
+      `<line class="home-axis" x1="${L}" x2="${W - R}" y1="${bottom}" y2="${bottom}"/>`, text(0, mid + 4, tt("Stress"), `class="wb-tick"`),
+      text(W, mid - 3, tt("Average"), `class="wb-tick" text-anchor="end"`), text(W, mid + 11, num(avg), `class="home-edge" text-anchor="end"`));
     // the value under the pointer, every 10 minutes
     for (let t = n.start; t < n.end; t += 600) {
       const part = stress.filter(([x]) => x >= t && x < t + 600);
       if (!part.length) continue;
       const here = wbAvg(part, (p) => p[1]);
-      out.push(`<rect x="${f(X(t))}" y="${bottom - STRESS}" width="${f(X(t + 600) - X(t))}" height="${STRESS}" fill="transparent" data-tip="${esc(`${slClock(t)}\nStress ${num(here)} · ${zone(here)}`)}"/>`);
+      out.push(`<rect x="${f(X(t))}" y="${bottom - STRESS}" width="${f(X(t + 600) - X(t))}" height="${STRESS}" fill="transparent" data-tip="${esc(tt("{0}\nStress {1} · {2}", slClock(t), num(here), tt(zone(here))))}"/>`);
     }
   }
   box.innerHTML = `<svg class="wb-svg" width="${W}" height="${bottom + 20}">${out.join("")}</svg>`;
@@ -256,24 +262,24 @@ function homeIntensity(d) {
   const total = Object.values(d.done).reduce((a, b) => a + b, 0);
   const body = total ? `<div class="home-pyramid">${[...NEXT_LEVELS].reverse().map(([k, label, color, what]) => {
     const share = d.done[k] / total, asked = d.target[k];
-    const tip = `${label} (${d.limits ? nextRange(k, d.limits, d.limits_by_sport) : what}): ${hm(d.done[k])} · the model asks ${num(asked * 100)} %`;
+    const tip = tt("{0} ({1}): {2} · the model asks {3} %", tt(label), d.limits ? nextRange(k, d.limits, d.limits_by_sport) : what, hm(d.done[k]), num(asked * 100));
     return `<div data-tip="${esc(tip)}"><span>${label}</span><div><i style="width:${(share * 100).toFixed(1)}%;background:${muteDark(color)}"></i><u style="width:${(asked * 100).toFixed(1)}%"></u></div><b>${num(share * 100)} %</b></div>`;
-  }).join("")}</div><div class="stat-note">Dashed: ${esc(d.models[d.model].toLowerCase())} model</div>` : hint("No training with heart rate in the last 7 days.");
-  return homeTile("intensity", ICON_NEXT, "Intensity", "#/calendar", "", `<div class="home-fill">${body}</div>`, "last 7 days");
+  }).join("")}</div><div class="stat-note">${tt("Dashed: {0} model", esc(ttLow(d.models[d.model])))}</div>` : hint(tt("No training with heart rate in the last 7 days."));
+  return homeTile("intensity", ICON_NEXT, tt("Intensity"), "#/calendar", "", `<div class="home-fill">${body}</div>`, tt("last 7 days"));
 }
 
 // the tiles of Calendar › Next workout, their label given by the tile's title
 const homePolarization = (d) => {
   const t = d?.polarization?.time;
-  return t && t.easy + t.moderate + t.hard ? homeTile("polarization", ICON_BARS, "Polarization", "#/manual/next/polarization", "", `<div class="cal-next home-nx">${polarizationItem(d, true)}</div>`, "last 30 days") : "";
+  return t && t.easy + t.moderate + t.hard ? homeTile("polarization", ICON_BARS, tt("Polarization"), "#/manual/next/polarization", "", `<div class="cal-next home-nx">${polarizationItem(d, true)}</div>`, tt("last 30 days")) : "";
 };
-const homeFatigue = (d) => (d?.fatigue ? homeTile("fatigue", ICON_FORM, "Fatigue", "#/fitness", "", `<div class="cal-next home-nx">${fatigueItem(d, true)}</div>`, "last 7 days") : "");
+const homeFatigue = (d) => (d?.fatigue ? homeTile("fatigue", ICON_FORM, tt("Fatigue"), "#/fitness", "", `<div class="cal-next home-nx">${fatigueItem(d, true)}</div>`, tt("last 7 days")) : "");
 
 // Two weeks of both lines, every day named below; the latest values at their ends.
 function homeFitnessChart(grid, s) {
   const box = grid.querySelector(".home-fitplot"), W = homeWidth(box);
   if (!W || s.length < 2) return;
-  const f = (v) => v.toFixed(1), lines = [["Fitness", "ctl", muteDark(COLORS.ctl)], ["Fatigue", "atl", muteDark(COLORS.atl)]];
+  const f = (v) => v.toFixed(1), lines = [[tt("Fitness"), "ctl", muteDark(COLORS.ctl)], [tt("Fatigue"), "atl", muteDark(COLORS.atl)]];
   const all = s.flatMap((d) => [d.ctl, d.atl]).filter((v) => v != null), L = 26, R = 56, T = 6, H = 118;
   const span = Math.max(2, Math.max(...all) - Math.min(...all)), lo = Math.max(0, Math.min(...all) - span * 0.12), hi = Math.max(...all) + span * 0.12;
   const X = (i) => L + (i / (s.length - 1)) * (W - L - R), Y = (v) => T + ((hi - v) / (hi - lo)) * H, out = [], day = X(1) - X(0);
@@ -303,14 +309,14 @@ function homeFitnessChart(grid, s) {
 // ---- VO2 max, HRV ------------------------------------------------------------------------------
 
 // Running and cycling on one chart: how the watch's estimate went over half a year.
-const homeVo2Sports = (s) => [["run", "Running"], ["ride", "Cycling"]].map(([g, label]) => ({ g, label, color: muteDark(VO2_COLORS[g]),
+const homeVo2Sports = (s) => [["run", tt("Running")], ["ride", tt("Cycling")]].map(([g, label]) => ({ g, label, color: muteDark(VO2_COLORS[g]),
   points: s.map((d, i) => [i, d[`vo2_${g}`]]).filter(([, v]) => v != null) })).filter((x) => x.points.length);
 function homeVo2(s) {
   const sports = homeVo2Sports(s);
   if (!sports.length) return "";
-  return homeTile("vo2max", ICON_VO2, "VO2 max", "#/fitness", "VO2 max the watch estimated (ml/kg/min); running and cycling have their own.",
-    `<div class="home-nums home-vo2">${sports.map((x) => `<div class="home-num"><b style="color:${x.color}">${groupIcon(x.g, 18)}${num(x.points.at(-1)[1])}</b><small>${x.label}<br>highest ${num(Math.max(...x.points.map((p) => p[1])))}</small></div>`).join("")}</div>
-     <div class="home-vo2plot"></div>`, "last 6 months");
+  return homeTile("vo2max", ICON_VO2, "VO2 max", "#/fitness", tt("VO2 max the watch estimated (ml/kg/min); running and cycling have their own."),
+    `<div class="home-nums home-vo2">${sports.map((x) => `<div class="home-num"><b style="color:${x.color}">${groupIcon(x.g, 18)}${num(x.points.at(-1)[1])}</b><small>${tt("{0}<br>highest {1}", tt(x.label), num(Math.max(...x.points.map((p) => p[1]))))}</small></div>`).join("")}</div>
+     <div class="home-vo2plot"></div>`, tt("last 6 months"));
 }
 
 function homeVo2Chart(grid, s) {
@@ -346,9 +352,9 @@ function homeHrv(rec) {
   if (!rows.length) return "";
   const week = rows.findLast((d) => d.hrv_week != null), st = rows[rows.length - 1], status = rcStatusOf(st);
   const word = SL_HRV_STATUS[st.hrv_status] || (status && RC_HRV_WORD[status][0].toUpperCase() + RC_HRV_WORD[status].slice(1));
-  return homeTile("hrv", metricIcon("hrv", 18), "HRV", "#/wellbeing/recovery", "A dot a night: blue in Garmin's balanced range (the band), amber outside it, red when low. The line: the 7-day average.",
-    `<div class="home-nums">${week ? `<div class="home-num"><b>${num(week.hrv_week)} ms</b><small>7-day average</small></div>` : ""}${word ? `<div class="home-num"><b style="color:${muteDark(RC_HRV[status] || RC_HRV.ok)}">${word}</b><small>status</small></div>` : ""}</div>
-     <div class="home-hrv"><span data-sl-title hidden></span><div class="sl-plot"></div><div class="chart-stats" hidden></div></div>`, `last ${HOME_DAYS} days`);
+  return homeTile("hrv", metricIcon("hrv", 18), "HRV", "#/wellbeing/recovery", tt("A dot a night: blue in Garmin's balanced range (the band), amber outside it, red when low. The line: the 7-day average."),
+    `<div class="home-nums">${week ? `<div class="home-num"><b>${num(week.hrv_week)} ms</b><small>${tt("7-day average")}</small></div>` : ""}${word ? `<div class="home-num"><b style="color:${muteDark(RC_HRV[status] || RC_HRV.ok)}">${word}</b><small>${tt("status")}</small></div>` : ""}</div>
+     <div class="home-hrv"><span data-sl-title hidden></span><div class="sl-plot"></div><div class="chart-stats" hidden></div></div>`, tt("last {0} days", HOME_DAYS));
 }
 
 // The chart of Stress & recovery in the tile, without its pills and axis title.
@@ -373,9 +379,9 @@ function homeHrvChart(grid, rec) {
 const HOME_SLEEP_STAGES = SL_STAGES.filter(([k]) => k !== "awake");
 function homeSleeps(nights) {
   if (!nights.some((n) => n.sleep != null)) return "";
-  return homeTile("hrv", slMoon(), "Sleep", "#/sleep", "A bar a night: the time asleep, its stages on one another.",
+  return homeTile("hrv", slMoon(), tt("Sleep"), "#/sleep", tt("A bar a night: the time asleep, its stages on one another."),
     `<div class="home-sleeps"></div><div class="home-legend">${HOME_SLEEP_STAGES.map(([, label, color]) => `<span><i style="background:${muteDark(color)}"></i>${label}</span>`).join("")}</div>`,
-    `last ${HOME_DAYS} days`);
+    tt("last {0} days", HOME_DAYS));
 }
 
 function homeSleepsChart(grid, nights, today) {
@@ -396,14 +402,14 @@ function homeSleepsChart(grid, nights, today) {
     }
     if (!n || n.sleep == null) return;
     // the stages, else the time asleep as one bar
-    const parts = HOME_SLEEP_STAGES.some(([k]) => n[k]) ? HOME_SLEEP_STAGES.filter(([k]) => n[k]) : [["sleep", "Asleep", SL_STAGES[1][2]]];
+    const parts = HOME_SLEEP_STAGES.some(([k]) => n[k]) ? HOME_SLEEP_STAGES.filter(([k]) => n[k]) : [["sleep", tt("Asleep"), SL_STAGES[1][2]]];
     let top = 0;
     for (const [k, , color] of parts) {
       const h = n[k] / 3600;
       out.push(`<rect x="${f(X(i) - bar / 2)}" y="${f(Y(top + h))}" width="${f(bar)}" height="${f(Y(top) - Y(top + h))}" fill="${muteDark(color)}"/>`);
       top += h;
     }
-    const tip = [homeDayName(day), `Asleep ${slDur(n.sleep)}`, ...HOME_SLEEP_STAGES.filter(([k]) => n[k] != null).map(([k, label]) => `${label} ${slDur(n[k])}`)];
+    const tip = [homeDayName(day), tt("Asleep {0}", slDur(n.sleep)), ...HOME_SLEEP_STAGES.filter(([k]) => n[k] != null).map(([k, label]) => `${label} ${slDur(n[k])}`)];
     out.push(`<rect x="${f(X(i) - slot / 2)}" y="${T}" width="${f(slot)}" height="${H}" fill="transparent" data-tip="${esc(tip.join("\n"))}" data-day="${day}" style="cursor:pointer"/>`);
   });
   out.push(`<line class="home-axis" x1="${L}" x2="${W - R}" y1="${T + H}" y2="${T + H}"/>`);
@@ -415,7 +421,7 @@ function homeSleepsChart(grid, nights, today) {
 
 function homeBadges(d) {
   if (!d?.total?.badges) return "";
-  return homeTile("badges", metricIcon("garmin_badge", 18), "Garmin badges", "#/stats?tab=timeline", "All Garmin badges; a repeated badge counts every time. Below the latest ones.",
-    `<div class="home-nums"><div class="home-num badge-sum"><b>${num(d.total.points)} points</b><small>${num(d.total.badges)} badges</small></div></div>
+  return homeTile("badges", metricIcon("garmin_badge", 18), tt("Garmin badges"), "#/stats?tab=timeline", tt("All Garmin badges; a repeated badge counts every time. Below the latest ones."),
+    `<div class="home-nums"><div class="home-num badge-sum"><b>${tt("{0} points", num(d.total.points))}</b><small>${tt("{0} badges", num(d.total.badges))}</small></div></div>
      <div class="home-badges">${d.latest.map((b) => `<div><span title="${esc(b.name)}">${esc(b.name)}</span><small>${homeDate(b.day)}</small></div>`).join("")}</div>`);
 }

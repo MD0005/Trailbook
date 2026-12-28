@@ -99,19 +99,19 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
   const g = { kind, plots: [], pins: [], range: null, hoverIdx: null, dragged: false, mark: null, hidden: new Set(hidden), secs: [].concat(sections || []) };
   const syncKey = "tb-" + Math.random().toString(36).slice(2);
   const xs = () => x[g.kind];
-  const X_TITLE = { distance: ["Distance (km)", "Distance from the start."], time: ["Elapsed time (h:mm)", "Time from the start, pauses and stops included."],
-                    timer: ["Timer time (h:mm)", "Time with the watch running: pauses left out."],
-                    percent: ["Progress (%)", "Share of the whole activity: distance, or time when there is no distance."],
-                    together: ["Time from meeting (h:mm)", "Clock time from the first moment together, the same for both; negative before it."] };
+  const X_TITLE = { distance: [tt("Distance (km)"), tt("Distance from the start.")], time: [tt("Elapsed time (h:mm)"), tt("Time from the start, pauses and stops included.")],
+                    timer: [tt("Timer time (h:mm)"), tt("Time with the watch running: pauses left out.")],
+                    percent: [tt("Progress (%)"), tt("Share of the whole activity: distance, or time when there is no distance.")],
+                    together: [tt("Time from meeting (h:mm)"), tt("Clock time from the first moment together, the same for both; negative before it.")] };
   const fmtTime = (s, sec = false) => {
     const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = Math.floor(s % 60);
     return `${h}:${String(m).padStart(2, "0")}${sec ? ":" + String(ss).padStart(2, "0") : ""}`;
   };
   const stepDec = (incr) => Math.min(2, Math.max(0, -Math.floor(Math.log10(incr) + 1e-9)));
-  const fmtDate = (v) => new Date(v * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  const fmtDate = (v) => new Date(v * 1000).toLocaleDateString(LANG_DATES, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   // Date axis: even steps - a week, 1, 2, 3 or 6 months, a year - as many as fit (~56 px each).
   // Month ticks show "Mar"; the first tick and every January carry the year below.
-  const MONTHS_3 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const MONTHS_3 = monthNames("short");
   const DATE_STEPS = [["w", 1], ["m", 1], ["m", 2], ["m", 3], ["m", 6], ["y", 1], ["y", 2], ["y", 5]];
   const dateSplits = (u, ai, min, max) => {
     const days = (max - min) / 86400, fit = Math.max(2, Math.floor(u.bbox.width / (devicePixelRatio || 1) / 56));
@@ -158,8 +158,8 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     const v = x.together, steps = v.slice(1).map((q, k) => q - v[k]).sort((p, q) => p - q);
     return Math.max(30, 3 * (steps[Math.floor(steps.length / 2)] || 0));
   })();
-  const fmtPeriod = (v, exact) => (g.kind === "month" ? (exact ? MONTHS_FULL[v - 1] : MONTHS_3[v - 1]) : `${exact ? "Week " : "W"}${v}`);
-  const MONTHS_FULL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const fmtPeriod = (v, exact) => (g.kind === "month" ? (exact ? MONTHS_FULL[v - 1] : MONTHS_3[v - 1]) : exact ? tt("Week {0}", v) : `${WEEK_W}${v}`);
+  const MONTHS_FULL = monthNames("long");
   const fmtClock = (s) => fmtTime(((s % 86400) + 86400) % 86400).padStart(5, "0");
   const fmtX = (v, exact = false, incr = 1) => (v == null ? "" : exact && xExact ? xExact(v) : g.kind === "clock" ? fmtClock(v) : g.kind === "month" || g.kind === "week" ? fmtPeriod(Math.round(v), exact) : g.kind === "date" ? fmtDate(v) : g.kind === "distance" ? (exact ? `${num(v, 2)} km` : num(v, stepDec(incr)))
     : g.kind === "percent" ? `${num(v, exact ? 1 : 0)}${exact ? " %" : ""}` : g.kind === "together" ? fmtSigned(v, exact) : fmtTime(v, exact));
@@ -175,14 +175,14 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     el.dataset.key = s.key;
     const xt = X_TITLE[g.kind];
     const side = s.tags ? s.tags.map((t, k) => (s.tagsInside
-      ? `<div class="chart-stat chart-tag inside${t.off ? " off" : ""}" data-tag="${k}" data-tip="${esc(t.tip || `${t.label}: ${t.text}${t.note || ""} · click to ${t.off ? "show" : "hide"}`)}"><span class="chart-ribbon" style="--c:${t.color}"><span class="chart-ribbon-label">${t.label}</span>${t.text}</span></div>`
+      ? `<div class="chart-stat chart-tag inside${t.off ? " off" : ""}" data-tag="${k}" data-tip="${esc(t.tip || tt("{0}: {1}{2} · click to {3}", tt(t.label), t.text, t.note || "", t.off ? tt("show") : tt("hide")))}"><span class="chart-ribbon" style="--c:${t.color}"><span class="chart-ribbon-label">${t.label}</span>${t.text}</span></div>`
       : `<div class="chart-stat chart-tag" data-tag="${k}"${t.tip ? ` data-tip="${esc(t.tip)}"` : ""}><span class="chart-stat-label">${t.label}</span><span class="chart-ribbon" style="--c:${t.color}">${t.text}</span></div>`)).join("")
       : (s.lines?.length && s.legend !== false ? [{ label: s.label, color: s.color }, ...s.lines].map((l) => `<div class="chart-legend-item"><i style="background:${l.color}${l.dash ? ";opacity:.9" : ""}" class="${l.dash ? "dash" : ""}"></i>${l.label}</div>`).join("") : "");
     // with tags: a pill like theirs (label inside), placed at its value's height among them
     const statPills = (s.stats || []).map(([l, v, m, tip], k) => (v == null || v === "–" ? "" : s.tags
       ? `<div class="chart-stat chart-tag chart-tag-stat${s.tagsInside ? " inside" : ""}" data-stat="${k}" data-tip="${esc(tip || statTip(l, s))}">${s.statsStacked ? `<span class="chart-stat-label">${l}</span><span class="chart-ribbon" style="--c:${m?.color || s.color}">${v}</span>` : `<span class="chart-ribbon" style="--c:${m?.color || s.color}"><span class="chart-ribbon-label">${l}</span>${v}</span>`}</div>`
       : `<div class="chart-stat" data-stat="${k}" data-tip="${esc(tip || statTip(l, s))}"><span class="chart-stat-label">${l}</span><span class="chart-ribbon" style="--c:${m?.color || s.color}">${v}</span></div>`)).join("");
-    el.innerHTML = `<div class="card-head"><h3 class="chart-title" data-tip="${esc(s.tip)}">${s.iconHtml || (s.icon ? metricIcon(s.icon, 18) : "")}<span>${s.title || s.label}</span></h3>${s.source ? `<a class="chart-source" href="${esc(s.source.href)}" data-tip="How it is computed and the source, in the Manual">${esc(s.source.text)}</a>` : ""}${s.headHtml ? `<span class="spacer"></span>${s.headHtml}` : ""}</div>
+    el.innerHTML = `<div class="card-head"><h3 class="chart-title" data-tip="${esc(s.tip)}">${s.iconHtml || (s.icon ? metricIcon(s.icon, 18) : "")}<span>${s.title || s.label}</span></h3>${s.source ? `<a class="chart-source" href="${esc(s.source.href)}" data-tip="${tt("How it is computed and the source, in the Manual")}">${esc(s.source.text)}</a>` : ""}${s.headHtml ? `<span class="spacer"></span>${s.headHtml}` : ""}</div>
       <div class="chart-row">
         <div class="chart-frame">
           ${hasSec(s) ? `<div class="chart-sections" style="height:${18 + 14 * (secOf(s).lines || 2)}px"><div class="sec-cells"></div><span class="sec-ball sec-add" hidden>+</span></div>` : ""}
@@ -336,7 +336,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
       ctx.fillStyle = withAlpha(z.color, dark() ? 0.07 : 0.05);
       ctx.fillRect(left, y0, width, h);
       // the zone name in its top left corner (when the band is tall enough)
-      if (z.label && h > 14 * dpr) { ctx.fillStyle = withAlpha(z.color, 0.7); ctx.fillText(z.label, left + 6 * dpr, y0 + 3 * dpr); }
+      if (z.label && h > 14 * dpr) { ctx.fillStyle = withAlpha(z.color, 0.7); ctx.fillText(tt(z.label), left + 6 * dpr, y0 + 3 * dpr); }
     }
     ctx.restore();
   }
@@ -374,10 +374,10 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     const html = groups.map(({ px, items }, k) => {
       if (dots) return `<span class="chart-mark dot${s.onMarks ? " click" : ""}${dim(items)}" data-mark-group="${k}" style="left:${left + px}px;--d:${dotSize}px"></span>`;
       const tip = s.marksTip ? s.marksTip(items)
-        : items.slice(0, 8).map((m) => m.tip).join("\n\n") + (items.length > 8 ? `\n\n+${items.length - 8} more` : "");
+        : items.slice(0, 8).map((m) => m.tip).join("\n\n") + (items.length > 8 ? `\n\n${tt("+{0} more", items.length - 8)}` : "");
       const tag = !s.onMarks && items.length === 1 && items[0].href ? "a" : "span";
       const small = size < 16 ? `;--mk:${size}px` : "", count = items.length > 1 && pitch >= MARK_COUNT_PITCH;
-      return `<${tag} class="chart-mark${s.onMarks ? " click" : ""}${dim(items)}" data-mark-group="${k}" style="left:${left + px}px${small}" data-tip="${esc(tip)}"${tag === "a" ? ` href="${items[0].href}"` : ""}>${items[0].icon}${count ? `<b>${items.length}</b>` : ""}</${tag}>`;
+      return `<${tag} class="chart-mark${s.onMarks ? tt(" click") : ""}${dim(items)}" data-mark-group="${k}" style="left:${left + px}px${small}" data-tip="${esc(tip)}"${tag === "a" ? ` href="${items[0].href}"` : ""}>${items[0].icon}${count ? `<b>${items.length}</b>` : ""}</${tag}>`;
     }).join("");
     if (html !== box._html) { box.innerHTML = html; box._html = html; }
   }
@@ -886,7 +886,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
         t.off = off;
         const pill = el.querySelector(`[data-tag="${k}"]`);
         pill?.classList.toggle("off", off);
-        pill?.setAttribute("data-tip", t.tip || `${t.label}: ${t.text}${t.note || ""} · click to ${off ? "show" : "hide"}`);
+        pill?.setAttribute("data-tip", t.tip || tt("{0}: {1}{2} · click to {3}", tt(t.label), t.text, t.note || "", off ? tt("show") : tt("hide")));
       });
       placeTags(u, s);
     }
@@ -1066,7 +1066,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
         const on = j !== i && l.values[j] != null ? ` <span class="chart-tip-name">${fmtDate(xs()[j]).replace(/ \d{4}$/, "")}</span>` : "";
         return `<div><span class="chart-tip-name">${l.label}</span>${on} <b style="color:${l.color}">${l.fmt ? (l.values[j] == null ? "–" : l.fmt(l.values[j])) : fmtY(s, l.values[j])}</b></div>`;
       }).join("")
-      : `<span class="chart-tip-name">${s.label}</span> <b style="color:${colorAt(s, v)}">${fmtY(s, v)}</b>${z?.label ? ` <span class="chart-tip-name">· ${z.label}</span>` : ""}${surfaceAt(s, i) ? `<div class="chart-tip-target"><span class="surface-swatch s-${surfaceAt(s, i)}"></span>${SURFACE_LABEL[surfaceAt(s, i)]}</div>` : ""}${t ? `<div class="chart-tip-target"><span class="chart-tip-swatch"></span>Target ${num(t.lo, s.dec)}–${num(t.hi, s.dec)}${s.unit ? " " + s.unit : ""}${v != null && (v < t.lo || v > t.hi) ? ` <span class="chart-tip-out">${v < t.lo ? "below" : "above"}</span>` : ""}</div>` : ""}`;
+      : `<span class="chart-tip-name">${s.label}</span> <b style="color:${colorAt(s, v)}">${fmtY(s, v)}</b>${z?.label ? ` <span class="chart-tip-name">· ${tt(z.label)}</span>` : ""}${surfaceAt(s, i) ? `<div class="chart-tip-target"><span class="surface-swatch s-${surfaceAt(s, i)}"></span>${SURFACE_LABEL[surfaceAt(s, i)]}</div>` : ""}${t ? `<div class="chart-tip-target"><span class="chart-tip-swatch"></span>${tt("Target {0}–{1}{2}", num(t.lo, s.dec), num(t.hi, s.dec), s.unit ? " " + s.unit : "")}${v != null && (v < t.lo || v > t.hi) ? ` <span class="chart-tip-out">${v < t.lo ? tt("below") : tt("above")}</span>` : ""}</div>` : ""}`;
     // a stretch under the cursor (s.climbs.tip): its line in the value flag
     const st = s.climbs?.tip && s.climbs.items.find((c) => i >= c.i0 && i <= c.i1);
     if (st) b.tip.insertAdjacentHTML("beforeend", `<div class="chart-tip-target">${s.climbs.tip(st.i0, st.i1, i)}</div>`);
@@ -1155,7 +1155,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
     if (hasSec(s)) { bindSections(u, el, secOf(s)); placeSections(u, s); }
     if (s.climbs) { bindClimbs(u, s); placeClimbs(u, s); }
     // Reset: a refresh pictogram in the plot's top right corner, only when needed.
-    const reset = Object.assign(document.createElement("button"), { className: "chart-reset", hidden: true, title: "Reset zoom and pins" });
+    const reset = Object.assign(document.createElement("button"), { className: "chart-reset", hidden: true, title: tt("Reset zoom and pins") });
     reset.dataset.chartReset = "";
     reset.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>`;
     u.root.appendChild(reset);
@@ -1426,7 +1426,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
       const total = Object.values(shares).reduce((x, y) => x + y, 0) || 1;
       const kinds = SURFACE_KINDS.filter((k) => k !== "unknown" && shares[k]);
       p.el.querySelector(".chart-stats").insertAdjacentHTML("beforeend", kinds.map((k) =>
-        `<div class="chart-stat surface-stat" data-surface="${k}" data-tip="${SURFACE_LABEL[k]} road (OpenStreetMap): ${num(shares[k] / 1000, 2)} km">
+        `<div class="chart-stat surface-stat" data-surface="${k}" data-tip="${tt("{0} road (OpenStreetMap): {1} km", tt(SURFACE_LABEL[k]), num(shares[k] / 1000, 2))}">
           <span class="chart-stat-label">${SURFACE_LABEL[k]}</span><span class="chart-ribbon s-${k}" style="--c:${SURFACE_COLOR[k]}">${num((shares[k] / total) * 100)}%</span></div>`).join(""));
       p.el.querySelectorAll(".surface-stat").forEach((el) => {
         el.onmouseenter = () => { el.classList.add("on"); onKind(el.dataset.surface); };
@@ -1527,7 +1527,7 @@ function chartGroup(root, { x, kind, series, hidden = [], sections = null, share
 const SURFACE_STRIP_PX = 9; // height of the road surface strip at the bottom of a chart
 // Road surface kinds: the same hatching on the chart strip, the legend and the shares bar.
 const SURFACE_KINDS = ["paved", "gravel", "dirt", "unknown"];
-const SURFACE_LABEL = { paved: "Paved", gravel: "Gravel", dirt: "Dirt", unknown: "Unknown" };
+const SURFACE_LABEL = { paved: tt("Paved"), gravel: tt("Gravel"), dirt: tt("Dirt"), unknown: tt("Unknown") };
 const SURFACE_COLOR = { paved: "#6b7280", gravel: "#c08a2e", dirt: "#8b5a2b", unknown: "#b8bec7" }; // pills, map
 const surfacePatterns = {};
 function surfacePattern(ctx, kind, dpr) {
@@ -1544,7 +1544,7 @@ function surfacePattern(ctx, kind, dpr) {
 // A very light grip on a card's bottom edge (right side): dragging it up or down changes the
 // height of the card's content - get() the current height, set(h) applies it.
 function cardResize(card, get, set, min, max) {
-  const grip = Object.assign(document.createElement("div"), { className: "card-resize", title: "Drag to change the height" });
+  const grip = Object.assign(document.createElement("div"), { className: "card-resize", title: tt("Drag to change the height") });
   card.appendChild(grip);
   grip.addEventListener("pointerdown", (e) => {
     e.preventDefault(); e.stopPropagation();
@@ -1560,8 +1560,8 @@ function cardResize(card, get, set, min, max) {
 }
 
 // Full name of a short stat label for its tooltip: "Avg" on the power chart → "Average power".
-const STAT_WORDS = { Avg: "Average", Max: "Maximum", Min: "Minimum" };
-const statTip = (label, s) => (STAT_WORDS[label] ? `${STAT_WORDS[label]} ${s.label.toLowerCase()}` : label);
+const STAT_WORDS = { [tt("Avg")]: tt("Average"), [tt("Max")]: tt("Maximum"), [tt("Min")]: tt("Minimum") };
+const statTip = (label, s) => (STAT_WORDS[label] ? `${STAT_WORDS[label]} ${ttLow(s.label)}` : label);
 
 // Duration curve (best average over 5 s … 1 h) as a chart of the standard: framed plot,
 // axis titles, dense ticks, dashed grid, crosshair with a value flag, filled series (this
@@ -1574,8 +1574,8 @@ const statTip = (label, s) => (STAT_WORDS[label] ? `${STAT_WORDS[label]} ${s.lab
 // place on the x axis, also one without a value.
 const durShort = (s) => (s < 60 ? `${s}s` : s < 3600 ? `${s / 60}m` : `${num(s / 3600, s % 3600 ? 1 : 0)}h`);
 const durFull = (s) => (s < 60 ? `${s} s` : s < 3600 ? `${s / 60} min` : `${num(s / 3600, s % 3600 ? 1 : 0)} h`);
-function curveChart(root, { points, color, unit, label, compareLabel, onHover = () => {}, onClick = null, mainLabel = "this activity",
-  keyShort = durShort, keyFull = durFull, xTitle = "Duration", xTip = "How long the average was held.", fmt = null, dots = false, tags = false, level = null, span = null }) {
+function curveChart(root, { points, color, unit, label, compareLabel, onHover = () => {}, onClick = null, mainLabel = tt("this activity"),
+  keyShort = durShort, keyFull = durFull, xTitle = tt("Duration"), xTip = tt("How long the average was held."), fmt = null, dots = false, tags = false, level = null, span = null }) {
   const pts = points.filter((p) => span || p.value != null || p.compare != null).sort((p, q) => p.key - q.key); // none in the period: the comparison alone
   if (pts.length < 2 || !pts.some((p) => p.value != null || p.compare != null)) return null;
   color = muteDark(color); // dark theme: calmer colour and weaker fills, like the activity charts
@@ -1629,7 +1629,7 @@ function curveChart(root, { points, color, unit, label, compareLabel, onHover = 
         if (tip.hidden) return;
         // compact: the duration or distance, then one line per series - value, its name, the date
         const line = (v, c, name, date) => `<div><b${c ? ` style="color:${c}"` : ""}>${fmtVal(v, p)}</b> <span class="chart-tip-name">${name}${date ? ` · ${date}` : ""}</span></div>`;
-        tip.innerHTML = `<div class="chart-tip-name">Best ${keyFull(p.key)}</div>${p.value != null ? line(p.value, color, mainLabel.toLowerCase(), p.date) : ""}${p.compare != null ? line(p.compare, "", compareLabel.toLowerCase(), p.compareDate) : ""}`;
+        tip.innerHTML = `<div class="chart-tip-name">${tt("Best {0}", keyFull(p.key))}</div>${p.value != null ? line(p.value, color, ttLow(mainLabel), p.date) : ""}${p.compare != null ? line(p.compare, "", compareLabel.toLowerCase(), p.compareDate) : ""}`;
         const left = uu.cursor.left, w = uu.over.clientWidth, r = uu.over.getBoundingClientRect();
         const x = r.left + (left + 12 + tip.offsetWidth > w ? left - 12 - tip.offsetWidth : left + 12);
         tip.style.transform = `translate(${Math.max(8, Math.min(x, document.documentElement.clientWidth - tip.offsetWidth - 8))}px, ${r.top + 4}px)`;
@@ -1670,7 +1670,7 @@ function curveChart(root, { points, color, unit, label, compareLabel, onHover = 
     const grey = "#8a8f98";
     const items = [[mainLabel, last.value, color], [compareLabel, last.compare, grey]].filter(([, v]) => v != null);
     // the series name only: one number for a whole curve would mislead (the values are on hover)
-    const tipOf = (l) => `${l}: hover the curve or a row of the table for the values`;
+    const tipOf = (l) => tt("{0}: hover the curve or a row of the table for the values", l);
     if (level) items.push([level.label, level.value, level.color, level.tip]);
     box.innerHTML = items.map(([l, , c, t], k) => `<div class="chart-stat chart-tag inside${k ? " curve-tag-dash" : ""}" data-tip="${esc(t || tipOf(l))}"><span class="chart-ribbon" style="--c:${c}">${esc(l)}</span></div>`).join("");
     const off = u.over.getBoundingClientRect().top - box.getBoundingClientRect().top, h = 20, step = 22;

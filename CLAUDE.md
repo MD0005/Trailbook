@@ -23,6 +23,8 @@
 - The UI design comes from the owner; until then the frontend is a plain technical preview.
 - **Numbers in the UI: decimal comma, space between thousands** (`1 234,56 km`), everywhere —
   always format through `num()` in `preview.js`, never `toFixed()` for displayed values.
+- Every UI text goes through `tt()` / `ttn()` (`static/i18n.js`) and gets a translation in every
+  `backend/src/trailbook/lang/*.json` in the same change (`docs/SPEC.md` › Languages).
 - UI rules (one button style, controls, maps, defaults) are in `docs/SPEC.md` › UI rules;
   charts in `docs/CHARTS.md`.
 - How computed values work (formulas, weights, limits) goes into `docs/MANUAL.md`; keep it in

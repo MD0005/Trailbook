@@ -9,7 +9,7 @@ const ON_FOOT = new Set(["run", "walk", "hike"]);
 // Segments counted in both directions: two arrows (top right of the map), both ends yellow.
 const ICON_TWO_WAY = svg(`<path d="M4 8h15l-4-4M20 16H5l4 4"/>`);
 const SEG_TWO_WAY_END = "#f5b400";
-const TWO_WAY_TIP = "Counted in both directions";
+const TWO_WAY_TIP = tt("Counted in both directions");
 const SEG_WIDTH_DEFAULT = 30; // segments.TRACK_RADIUS_M: the corridor's default half width (m)
 
 // Pace for on-foot groups, speed otherwise.
@@ -24,7 +24,7 @@ const effortDay = (e) => localTime(e).slice(0, 10);
 const personBit = (e) => (CURRENT === "all" ? ` · ${avatar(person(e.person_id), 16)} ${esc(personLabel(e.person_id))}` : "");
 const effortDetails = (e, group) => [
   segSpeed(e.avg_speed, group),
-  e.avg_hr != null ? `HR ${num(e.avg_hr)} / ${bpm(e.max_hr)}` : "",
+  e.avg_hr != null ? tt("HR {0} / {1}", num(e.avg_hr), bpm(e.max_hr)) : "",
   e.avg_power != null ? watts(e.avg_power) : "",
 ].filter(Boolean).join(" · ");
 
@@ -100,43 +100,43 @@ function staticMap(polyline, { W = 560, H = 230, cls = "seg-map", tiles = "seg-t
 
 function newSegmentPanel() {
   return `<div class="seg-new">
-    <a class="seg-new-item" href="#/segments/new/map">${ICON_PIN}<span><b>From the map</b><span class="hint">Place pins along your route; they snap to your own tracks.</span></span></a>
-    <a class="seg-new-item" href="#/segments/new/activity">${ICON_SLICE}<span><b>From an activity</b><span class="hint">Choose an activity and cut a part of it.</span></span></a></div>`;
+    <a class="seg-new-item" href="#/segments/new/map">${ICON_PIN}<span><b>${tt("From the map")}</b><span class="hint">${tt("Place pins along your route; they snap to your own tracks.")}</span></span></a>
+    <a class="seg-new-item" href="#/segments/new/activity">${ICON_SLICE}<span><b>${tt("From an activity")}</b><span class="hint">${tt("Choose an activity and cut a part of it.")}</span></span></a></div>`;
 }
 
 function segmentCard(s, fqs = "") {
   const g = s.category;
-  const n = s.efforts ? ` · <b class="seg-n">${num(s.efforts)}</b> effort${s.efforts === 1 ? "" : "s"}${CURRENT === "all" && s.people > 1 ? ` · ${num(s.people)} people` : ""}` : "";
+  const n = s.efforts ? ` · <b class="seg-n">${ttn(s.efforts, "{0}</b> effort", "{0}</b> efforts", num(s.efforts))}${CURRENT === "all" && s.people > 1 ? ` · ${tt("{0} people", num(s.people))}` : ""}` : "";
   const head = `<div class="seg-card-head"><span class="tile-icon">${g ? groupIcon(g, 28) : typeIcon("other", 28)}</span>
-    <span class="tile-title"><b>${esc(s.name)}</b><span class="hint">${km(s.distance_m)} · ${meters(s.ascent_m)} up · ${g ? esc(groupLabel(g)) : "any type"}${n}</span></span>
-    ${s.pending ? state("matching…", "warn") : ""}</div>`;
+    <span class="tile-title"><b>${esc(s.name)}</b><span class="hint">${tt("{0} · {1} up · {2}{3}", km(s.distance_m), meters(s.ascent_m), g ? esc(groupLabel(g)) : tt("any type"), n)}</span></span>
+    ${s.pending ? state(tt("matching…"), "warn") : ""}</div>`;
   // Best and Last: icon and label, the date on the right, the time big, then speed, heart
   // rate and power with their icons.
   const onFoot = ON_FOOT.has(g);
   const meta = (ic, v, tip) => (v == null || v === "–" ? "" : `<span title="${tip}">${metricIcon(ic, 14)}${v}</span>`);
   const block = (label, icon, e) => (e ? `<div class="seg-eb">
       <div class="seg-eb-head">${icon}<span>${label}</span><span class="seg-eb-date">${effortDay(e)}</span></div>
-      <div class="seg-eb-time">${mmss(e.elapsed_s)}${e.reverse ? ` <span class="hint other-way" title="Ridden in the opposite direction">⇄</span>` : ""}</div>
-      <div class="seg-eb-meta">${meta(onFoot ? "avg_pace" : "avg_speed", segSpeed(e.avg_speed, g), onFoot ? "Average pace" : "Average speed")}
-        ${meta("avg_heart_rate", e.avg_hr != null ? bpm(e.avg_hr) : null, "Average heart rate")}${meta("avg_power", e.avg_power != null ? watts(e.avg_power) : null, "Average power")}</div>
+      <div class="seg-eb-time">${mmss(e.elapsed_s)}${e.reverse ? ` <span class="hint other-way" title="${tt("Ridden in the opposite direction")}">⇄</span>` : ""}</div>
+      <div class="seg-eb-meta">${meta(onFoot ? "avg_pace" : "avg_speed", segSpeed(e.avg_speed, g), onFoot ? tt("Average pace") : tt("Average speed"))}
+        ${meta("avg_heart_rate", e.avg_hr != null ? bpm(e.avg_hr) : null, tt("Average heart rate"))}${meta("avg_power", e.avg_power != null ? watts(e.avg_power) : null, tt("Average power"))}</div>
       ${CURRENT === "all" ? `<div class="seg-eb-who">${avatar(person(e.person_id), 16)} ${esc(personLabel(e.person_id))}</div>` : ""}</div>` : "");
   return `<a class="card seg-card" href="#/segment/${s.id}${fqs ? "?" + fqs : ""}">
     <div class="seg-map-wrap">${staticMap(s.polyline, { dashed: true, twoWay: s.two_way })}${s.two_way ? `<span class="seg-two-way" title="${TWO_WAY_TIP}">${ICON_TWO_WAY}</span>` : ""}</div>${head}
-    ${s.efforts ? `<div class="seg-ebs">${block("Best", LAUREL_SVG, s.best)}${block("Most recent", metricIcon("date", 15), s.last)}</div>` : hint(s.pending ? "Looking for efforts in all activities…" : "No efforts yet.")}</a>`;
+    ${s.efforts ? `<div class="seg-ebs">${block(tt("Best"), LAUREL_SVG, s.best)}${block(tt("Most recent"), metricIcon("date", 15), s.last)}</div>` : hint(s.pending ? tt("Looking for efforts in all activities…") : tt("No efforts yet."))}</a>`;
 }
 
 async function renderSegments(params) {
   const [data] = await Promise.all([api("segments?" + new URLSearchParams({ ...personParam(), ...filterQuery(params) })), (async () => { BASEMAPS ??= await api("basemaps"); })()]);
   const showEmpty = store.get("segments-empty") === "1";
   const shown = data.items.filter((s) => s.efforts || s.pending || showEmpty);
-  const who = CURRENT === "all" ? "anyone" : esc(personLabel(CURRENT));
+  const who = CURRENT === "all" ? tt("anyone") : esc(personLabel(CURRENT));
   view.innerHTML = `
-    ${pageHead("Segments", `
+    ${pageHead(tt("Segments"), `
       ${timeBadge(params)}${typeBadge(params)}
-      ${badgeHtml("new", "New segment", "", { panel: newSegmentPanel() })}
-      ${badgeHtml("options", "Options", "", { panel: `<div class="opt-panel">${checkCtl("segments-empty", showEmpty, "Show segments without efforts")}</div>` })}`)}
+      ${badgeHtml("new", tt("New segment"), "", { panel: newSegmentPanel() })}
+      ${badgeHtml("options", tt("Options"), "", { panel: `<div class="opt-panel">${checkCtl("segments-empty", showEmpty, tt("Show segments without efforts"))}</div>` })}`)}
     ${shown.length ? `<div class="seg-grid">${shown.map((s) => segmentCard(s, new URLSearchParams(filterQuery(params)).toString())).join("")}</div>`
-      : `<div class="card">${hint(data.items.length ? `No segment has an effort by ${who} yet.` : "No segments yet. A segment is a piece of route — a climb, a sprint, a lap — and every activity that covers it gets a time. Create one with <b>New segment</b>.")}</div>`}`;
+      : `<div class="card">${hint(data.items.length ? tt("No segment has an effort by {0} yet.", tt(who)) : tt("No segments yet. A segment is a piece of route — a climb, a sprint, a lap — and every activity that covers it gets a time. Create one with <b>New segment</b>."))}</div>`}`;
   bindBadges(view.querySelector(".page-head"));
   bindFilterBadges(view.querySelector(".page-head"), "#/segments", params);
   view.querySelector("input[name=segments-empty]").onchange = (e) => { store.set("segments-empty", e.target.checked ? "1" : "0"); renderSegments(params); };
@@ -171,13 +171,13 @@ function segmentTrend(root, series) {
   SEGMENT_CHART = chartGroup(root, {
     x: { date: x }, kind: "date",
     series: [{
-      key: "time", label: "Time", title: "Trend", icon: "elapsed_time", unit: "m:ss", values: v, fmt: mmss, points: true, fill: false,
-      invert: true, color: accent, tip: "Effort times in the period, faster higher. Dashed: robust LOESS trend over date.",
-      lines: trend ? [{ label: "Trend", values: trend, color: grey, dash: [6, 4] }] : [], legend: false,
-      tags: [tag("Most recent", v[last], last, accent, v, "The most recent effort"),
-        ...(trend ? [tag("Trend", trend[last], last, grey, trend, "LOESS at the last effort: local linear fit, span 0,6, tricube weights in days, 2 bisquare robustness passes (outliers > 6·MAD → 0)")] : []),
-        tag("Best", v[best], best, accent, v, "Minimum in the period"),
-        tag("Avg", avg, null, accent, v, "Arithmetic mean in the period")],
+      key: "time", label: tt("Time"), title: tt("Trend"), icon: "elapsed_time", unit: "m:ss", values: v, fmt: mmss, points: true, fill: false,
+      invert: true, color: accent, tip: tt("Effort times in the period, faster higher. Dashed: robust LOESS trend over date."),
+      lines: trend ? [{ label: tt("Trend"), values: trend, color: grey, dash: [6, 4] }] : [], legend: false,
+      tags: [tag(tt("Most recent"), v[last], last, accent, v, tt("The most recent effort")),
+        ...(trend ? [tag(tt("Trend"), trend[last], last, grey, trend, tt("LOESS at the last effort: local linear fit, span 0,6, tricube weights in days, 2 bisquare robustness passes (outliers > 6·MAD → 0)"))] : []),
+        tag(tt("Best"), v[best], best, accent, v, tt("Minimum in the period")),
+        tag(tt("Avg"), avg, null, accent, v, tt("Arithmetic mean in the period"))],
     }],
   });
 }
@@ -242,9 +242,9 @@ function segWindAlong(polyline, reverse, w) {
 // better (8–18 °C), heat costs more, rain less. Other sports and indoor or virtual
 // activities (trainer, Zwift, treadmill) get no verdict: the model weather is not theirs.
 const HELP_PROFILES = {
-  ride: { label: "riding", wind: 1, loop: 0.1, loopMax: 3, lo: 12, cold: 0.5, hi: 24, heat: 0.6, tempMax: 8,
+  ride: { label: tt("riding"), wind: 1, loop: 0.1, loopMax: 3, lo: 12, cold: 0.5, hi: 24, heat: 0.6, tempMax: 8,
           rain: -3, rainHeavy: -5, snow: -5, storm: -4 },
-  run: { label: "running", wind: 0.35, loop: 0.035, loopMax: 1, lo: 8, cold: 0.3, hi: 18, heat: 0.8, tempMax: 10,
+  run: { label: tt("running"), wind: 0.35, loop: 0.035, loopMax: 1, lo: 8, cold: 0.3, hi: 18, heat: 0.8, tempMax: 10,
          rain: -1, rainHeavy: -2, snow: -3, storm: -2 },
 };
 function helpProfile(activityType) {
@@ -257,8 +257,8 @@ const isSnow = (code) => (code >= 71 && code <= 77) || code === 85 || code === 8
 // a small cost for wind both ways (a loop is not quite neutral: headwind parts take longer
 // than tailwind parts save), then temperature and rain or snow. Returns { score, level
 // (-3..3), tip } with the breakdown of this case, or null without weather or a profile.
-const HELP_WORDS = { 3: "Helped a lot", 2: "Helped", 1: "Helped a little", 0: "About neutral",
-  "-1": "Held back a little", "-2": "Held back", "-3": "Held back a lot" };
+const HELP_WORDS = { 3: tt("Helped a lot"), 2: tt("Helped"), 1: tt("Helped a little"), 0: tt("About neutral"),
+  "-1": tt("Held back a little"), "-2": tt("Held back"), "-3": tt("Held back a lot") };
 const signed = (v) => `${v >= 0.5 ? "+" : v <= -0.5 ? "−" : "±"}${num(Math.abs(v))}`;
 function weatherHelp(polyline, reverse, w, prof, what = "segment") {
   if (!w || w.temp == null || !prof) return null;
@@ -279,23 +279,23 @@ function weatherHelp(polyline, reverse, w, prof, what = "segment") {
     `<div class="wh-part"><div class="aq-head"><span>${name}</span><b>${signed(points)}</b></div>
       <u><i style="left:${a.toFixed(1)}%;width:${(b - a).toFixed(1)}%"></i>${value == null ? "" : `<em class="${points >= 0.5 ? "pos" : points <= -0.5 ? "neg" : ""}" style="left:${value.toFixed(1)}%"></em>`}</u>
       <div class="wh-ends"><span>${lo}</span><span>${hi}</span></div><small>${why}</small></div>`;
-  const weight = prof.wind !== 1 ? `; counts × ${num(prof.wind, 2)} for ${prof.label}` : "";
+  const weight = prof.wind !== 1 ? tt("; counts × {0} for {1}", num(prof.wind, 2), tt(prof.label)) : "";
   const parts = [
-    block(tail == null ? "Wind" : Math.abs(tail) < 3 ? "Wind: about neutral" : `${tail > 0 ? "Tailwind" : "Headwind"} ${num(Math.abs(tail))} km/h`, windTerm,
-      { good: [50, 100], value: tail == null ? null : at(tail, -25, 25), ends: ["headwind", "tailwind"] },
-      tail == null ? "No wind data" : `${num(w.wind_speed)} km/h from the ${from}, ${num(Math.abs(tail))} km/h along the ${what}${weight}`),
-    loopTerm <= -0.5 && block(`Wind both ways ${num(along.mixed * 100)} %`, loopTerm,
-      { good: [0, at(0.5 / (prof.loop * w.wind_speed), 0, 1)], value: at(along.mixed, 0, 1), ends: ["one way", "there and back"] },
-      "Riding into the wind and back costs more than the tailwind returns"),
-    block(`Temperature ${num(t)} °C`, tempTerm,
+    block(tail == null ? tt("Wind") : Math.abs(tail) < 3 ? tt("Wind: about neutral") : `${tail > 0 ? tt("Tailwind") : tt("Headwind")} ${num(Math.abs(tail))} km/h`, windTerm,
+      { good: [50, 100], value: tail == null ? null : at(tail, -25, 25), ends: [tt("headwind"), tt("tailwind")] },
+      tail == null ? tt("No wind data") : tt("{0} km/h from the {1}, {2} km/h along the {3}{4}", num(w.wind_speed), from, num(Math.abs(tail)), tt(what), weight)),
+    loopTerm <= -0.5 && block(tt("Wind both ways {0} %", num(along.mixed * 100)), loopTerm,
+      { good: [0, at(0.5 / (prof.loop * w.wind_speed), 0, 1)], value: at(along.mixed, 0, 1), ends: [tt("one way"), tt("there and back")] },
+      tt("Riding into the wind and back costs more than the tailwind returns")),
+    block(tt("Temperature {0} °C", num(t)), tempTerm,
       { good: [at(prof.lo, -5, 35), at(prof.hi, -5, 35)], value: at(t, -5, 35), ends: ["−5 °C", "35 °C"] },
-      `${prof.lo}–${prof.hi} °C is best for ${prof.label}`),
-    block(`${isSnow(code) ? "Snow" : code >= 95 ? "Thunderstorm" : "Rain"} ${wet ? `${num(wet, 1)} mm` : "· dry"}`, wetTerm,
-      { good: [0, at(0.5, 0, 5)], value: at(wet, 0, 5), ends: ["dry", "5 mm"] },
-      isSnow(code) || code >= 95 ? "Costs points whatever the amount" : "Counts from 0,5 mm, more from 3 mm"),
+      tt("{0}–{1} °C is best for {2}", prof.lo, prof.hi, tt(prof.label))),
+    block(`${isSnow(code) ? tt("Snow") : code >= 95 ? tt("Thunderstorm") : tt("Rain")} ${wet ? `${num(wet, 1)} mm` : tt("· dry")}`, wetTerm,
+      { good: [0, at(0.5, 0, 5)], value: at(wet, 0, 5), ends: [tt("dry"), "5 mm"] },
+      isSnow(code) || code >= 95 ? tt("Costs points whatever the amount") : tt("Counts from 0,5 mm, more from 3 mm")),
   ].filter(Boolean);
   const title = `${HELP_WORDS[level]} (${signed(score)})`;
-  const tip = `<div class="wh-tip"><div class="aq-head"><b>${title}</b><small>points</small></div>${parts.join("")}<div class="aq-foot">Green: no points lost · dot: this ${what}<br>1 point ≈ 1 km/h of tailwind on a bike</div></div>`;
+  const tip = `<div class="wh-tip"><div class="aq-head"><b>${title}</b><small>${tt("points")}</small></div>${parts.join("")}<div class="aq-foot">${tt("Green: no points lost · dot: this {0}<br>1 point ≈ 1 km/h of tailwind on a bike", tt(what))}</div></div>`;
   return { score, level, tip, title };
 }
 const parseWx = (e) => {
@@ -398,10 +398,10 @@ function effortTable(rows, group, { sort = null, power = SEG_HAS_POWER, sections
     : rows.map((e) => effortRow(e, group, opts)).join("");
   // Fixed column widths: several tables one under another line up.
   const colgroup = `<colgroup><col class="c-rank"><col class="c-date">${CURRENT === "all" ? `<col class="c-person">` : ""}<col class="c-num"><col class="c-num"><col class="c-num"><col class="c-num"><col class="c-num">${power ? `<col class="c-num">` : ""}<col class="c-act">${polyline ? `<col class="c-wx">` : ""}</colgroup>`;
-  return `<div class="scroll"><table class="data seg-table${polyline ? " with-wx" : ""}${CURRENT === "all" ? " with-person" : ""}"${polyline ? ` data-polyline="${esc(polyline)}"` : ""}>${colgroup}<thead><tr><th>#</th>${head("date", "Date", "date", false)}
-      ${CURRENT === "all" ? head("", "Person", null, false) : ""}${head("elapsed_time", "Time", "time")}
-      ${head(onFoot ? "avg_pace" : "avg_speed", onFoot ? "Avg pace" : "Avg speed")}${head(onFoot ? "best_pace" : "max_speed", onFoot ? "Best pace" : "Max speed")}${head("avg_heart_rate", "Avg HR")}${head("max_heart_rate", "Max HR")}
-      ${power ? head("avg_power", "Avg power") : ""}${head("name", "Activity", null, false).replace("<th class=\"\">", "<th class=\"c-act\">")}${polyline ? head("weather", "Weather", null, false).replace("<th class=\"\">", "<th class=\"c-wx\">") : ""}</tr></thead>
+  return `<div class="scroll"><table class="data seg-table${polyline ? " with-wx" : ""}${CURRENT === "all" ? " with-person" : ""}"${polyline ? ` data-polyline="${esc(polyline)}"` : ""}>${colgroup}<thead><tr><th>#</th>${head("date", tt("Date"), "date", false)}
+      ${CURRENT === "all" ? head("", tt("Person"), null, false) : ""}${head("elapsed_time", tt("Time"), "time")}
+      ${head(onFoot ? "avg_pace" : "avg_speed", onFoot ? tt("Avg pace") : tt("Avg speed"))}${head(onFoot ? "best_pace" : "max_speed", onFoot ? tt("Best pace") : tt("Max speed"))}${head("avg_heart_rate", tt("Avg HR"))}${head("max_heart_rate", tt("Max HR"))}
+      ${power ? head("avg_power", tt("Avg power")) : ""}${head("name", tt("Activity"), null, false).replace("<th class=\"\">", "<th class=\"c-act\">")}${polyline ? head("weather", tt("Weather"), null, false).replace("<th class=\"\">", "<th class=\"c-wx\">") : ""}</tr></thead>
       <tbody data-rows>${body}</tbody></table></div>`;
 }
 let SEG_HAS_POWER = false; // the Avg power column only when some effort of the segment has power
@@ -410,11 +410,11 @@ function effortRow(e, group, { power = SEG_HAS_POWER, thisId = null, wx = false,
   const w = wx ? parseWx(e) : null;
   const wxCell = !wx ? "" : w === undefined && !isIndoor(e.activity_type) ? `<td class="c-wx" data-wx-pending="${e.activity_id}" data-rev="${e.reverse ? 1 : 0}" data-type="${esc(e.activity_type || "")}"><span class="hint">…</span></td>`
     : `<td class="c-wx">${weatherCell(w, polyline, e.reverse, e.activity_type)}</td>`;
-  return `<tr class="${mine ? "this" : ""}"><td>${e.rank ?? ""}</td><td>${localTime(e)}${e.reverse ? ` <span class="hint other-way" title="Ridden in the opposite direction">⇄</span>` : ""}</td>
+  return `<tr class="${mine ? "this" : ""}"><td>${e.rank ?? ""}</td><td>${localTime(e)}${e.reverse ? ` <span class="hint other-way" title="${tt("Ridden in the opposite direction")}">⇄</span>` : ""}</td>
     ${CURRENT === "all" ? `<td>${avatar(person(e.person_id), 18)} ${esc(personLabel(e.person_id))}</td>` : ""}
     <td class="num"><b>${mmss(e.elapsed_s)}</b></td><td class="num">${segSpeed(e.avg_speed, group)}</td><td class="num">${segSpeed(e.max_speed, group)}</td>
     <td class="num">${bpm(e.avg_hr)}</td><td class="num">${bpm(e.max_hr)}</td>${power ? `<td class="num">${watts(e.avg_power)}</td>` : ""}
-    <td class="c-act">${mine ? `<span class="this-tag">This activity</span>` : `<a href="#/activity/${e.activity_id}">${typeName(e.activity_type, e.activity_name || typeLabel(e.activity_type))}</a>`}</td>${wxCell}</tr>`;
+    <td class="c-act">${mine ? `<span class="this-tag">${tt("This activity")}</span>` : `<a href="#/activity/${e.activity_id}">${typeName(e.activity_type, e.activity_name || typeLabel(e.activity_type))}</a>`}</td>${wxCell}</tr>`;
 }
 
 // Most recent / best effort: a card titled like the activity tiles, its values as small tiles in
@@ -428,17 +428,17 @@ function effortCard(title, icon, e, group, both = [e]) {
   const tile = (ic, label, value) => (FIELD[label] && !both.some((x) => x?.[FIELD[label]]) ? ""
     : `<div class="seg-eff-tile"><span class="tile-title">${metricIcon(ic, 18)}<span>${label}</span></span><b>${value ?? "–"}</b></div>`);
   return `<div class="card seg-eff"><div class="seg-eff-head">${head}
-    <div class="hint seg-eff-sub">${localTime(e)}${personBit(e)} · <a href="#/activity/${e.activity_id}">${esc(e.activity_name || typeLabel(e.activity_type))}</a>${e.rank ? ` · rank ${e.rank}` : ""}${e.reverse ? " · other way ⇄" : ""}</div></div>
-    <div class="seg-eff-tiles">${tile("elapsed_time", "Time", mmss(e.elapsed_s))}
-      ${tile(onFoot ? "avg_pace" : "avg_speed", onFoot ? "Avg pace" : "Avg speed", segSpeed(e.avg_speed, group))}
-      ${tile(onFoot ? "best_pace" : "max_speed", onFoot ? "Best pace" : "Max speed", e.max_speed ? segSpeed(e.max_speed, group) : null)}
-      ${tile("avg_heart_rate", "Avg HR", e.avg_hr != null ? bpm(e.avg_hr) : null)}${tile("max_heart_rate", "Max HR", e.max_hr != null ? bpm(e.max_hr) : null)}
-      ${SEG_HAS_POWER ? tile("avg_power", "Avg power", e.avg_power != null ? watts(e.avg_power) : null) : ""}${tile("avg_cadence", "Cadence", e.avg_cadence != null ? cadence(e.avg_cadence, group) : null)}</div></div>`;
+    <div class="hint seg-eff-sub">${localTime(e)}${personBit(e)} · <a href="#/activity/${e.activity_id}">${esc(e.activity_name || typeLabel(e.activity_type))}</a>${e.rank ? ` · ${tt("rank {0}", e.rank)}` : ""}${e.reverse ? tt(" · other way ⇄") : ""}</div></div>
+    <div class="seg-eff-tiles">${tile("elapsed_time", tt("Time"), mmss(e.elapsed_s))}
+      ${tile(onFoot ? "avg_pace" : "avg_speed", onFoot ? tt("Avg pace") : tt("Avg speed"), segSpeed(e.avg_speed, group))}
+      ${tile(onFoot ? "best_pace" : "max_speed", onFoot ? tt("Best pace") : tt("Max speed"), e.max_speed ? segSpeed(e.max_speed, group) : null)}
+      ${tile("avg_heart_rate", tt("Avg HR"), e.avg_hr != null ? bpm(e.avg_hr) : null)}${tile("max_heart_rate", tt("Max HR"), e.max_hr != null ? bpm(e.max_hr) : null)}
+      ${SEG_HAS_POWER ? tile("avg_power", tt("Avg power"), e.avg_power != null ? watts(e.avg_power) : null) : ""}${tile("avg_cadence", tt("Cadence"), e.avg_cadence != null ? cadence(e.avg_cadence, group) : null)}</div></div>`;
 }
 
 // Route card of a segment: Data None | Altitude | Surface. Altitude and surface come from an
 // activity that rode it (its own direction), cut to the segment.
-const SEG_ROUTE_MODES = [["plain", "None"], ["altitude", "Altitude"], ["surface", "Surface"]];
+const SEG_ROUTE_MODES = [["plain", tt("None")], ["altitude", tt("Altitude")], ["surface", tt("Surface")]];
 
 async function renderSegment(id, params) {
   const pq = new URLSearchParams({ ...personParam(), ...filterQuery(params) });
@@ -450,59 +450,59 @@ async function renderSegment(id, params) {
   const first = await api(`segments/${id}/efforts?${new URLSearchParams(allQ)}`);
   // an effort ridden in the segment's own direction: altitude and surface for the map come from it
   const routeRef = [d.best, ...(d.top || [])].find((e) => e && !e.reverse) || null;
-  const grade = s.ascent_m != null && s.distance_m ? `${num((s.ascent_m / s.distance_m) * 100, 1)} % avg climb` : "";
+  const grade = s.ascent_m != null && s.distance_m ? tt("{0} % avg climb", num((s.ascent_m / s.distance_m) * 100, 1)) : "";
   const showSummary = UI.data["segment-summary"] ?? true; // remembered per person, on by default
   // Edit: name, which activities count, delete.
   const srcGroup = d.source?.category || typeOf(d.source?.activity_type)?.group || g;
-  const groupTypes = srcGroup ? TYPES.types.filter((t) => t.group === srcGroup).slice(0, 4).map((t) => t.en.toLowerCase()) : [];
+  const groupTypes = srcGroup ? TYPES.types.filter((t) => t.group === srcGroup).slice(0, 4).map((t) => ttLow(t.en)) : [];
   const optLabel = (label, tip) => `${label}<small class="opt-hint">${tip}</small>`;
   const editPanel = `<div class="opt-panel">
-      ${row("Name", `<input name="seg-name" value="${esc(s.name)}" maxlength="120">`)}
-      ${srcGroup ? row(optLabel("Counts", `${esc(groupLabel(srcGroup))} only: all its types (${esc(groupTypes.slice(0, 3).join(", "))}…)`),
-        pickList("seg-types", [["group", `${groupLabel(srcGroup)} only`], ["any", "Any activity type"]], g ? "group" : "any")) : ""}
-      ${row(optLabel("Direction", `Automatic: both ways on flat segments (now ${s.two_way_auto ? "both ways" : "one way"})`),
-        pickList("seg-twoway", [["auto", "Automatic"], ["on", "Both ways"], ["off", "One way"]], s.two_way_mode || "auto"))}
-      ${row(optLabel("Match width", `How far from the line an effort may run, e.g. the other side of the street (default ${num(SEG_WIDTH_DEFAULT)} m)`),
+      ${row(tt("Name"), `<input name="seg-name" value="${esc(s.name)}" maxlength="120">`)}
+      ${srcGroup ? row(optLabel(tt("Counts"), tt("{0} only: all its types ({1}…)", esc(groupLabel(srcGroup)), esc(groupTypes.slice(0, 3).join(", ")))),
+        pickList("seg-types", [["group", tt("{0} only", groupLabel(srcGroup))], ["any", tt("Any activity type")]], g ? "group" : "any")) : ""}
+      ${row(optLabel(tt("Direction"), tt("Automatic: both ways on flat segments (now {0})", s.two_way_auto ? tt("both ways") : tt("one way"))),
+        pickList("seg-twoway", [["auto", tt("Automatic")], ["on", tt("Both ways")], ["off", tt("One way")]], s.two_way_mode || "auto"))}
+      ${row(optLabel(tt("Match width"), tt("How far from the line an effort may run, e.g. the other side of the street (default {0} m)", num(SEG_WIDTH_DEFAULT))),
         `<span class="seg-range"><input type="range" name="seg-width" min="15" max="75" step="5" value="${s.match_width_m}"><b data-seg-width>${num(s.match_width_m)} m</b></span>`)}
-      ${row(optLabel("One detour", "Once per effort, this much of the segment may be left out (around a block)"),
-        `<span class="seg-range"><input type="range" name="seg-detour" min="0" max="500" step="25" value="${s.match_detour_m}"><b data-seg-detour>${s.match_detour_m ? `${num(s.match_detour_m)} m` : "none"}</b></span>`)}
-      ${row("", `<button class="badge danger" data-del>Delete segment</button>`)}</div>`;
+      ${row(optLabel(tt("One detour"), tt("Once per effort, this much of the segment may be left out (around a block)")),
+        `<span class="seg-range"><input type="range" name="seg-detour" min="0" max="500" step="25" value="${s.match_detour_m}"><b data-seg-detour>${s.match_detour_m ? `${num(s.match_detour_m)} m` : tt("none")}</b></span>`)}
+      ${row("", `<button class="badge danger" data-del>${tt("Delete segment")}</button>`)}</div>`;
   const src = d.source ? `${localTime(d.source).slice(0, 10)}${d.source.location ? ` · ${esc(d.source.location)}` : ""}` : "";
   const fq = new URLSearchParams(filterQuery(params)).toString();
   view.innerHTML = `
-    ${backLink(`#/segments${fq ? "?" + fq : ""}`, "Segments")}
-    <div class="page-head"><h2 class="tb-activity-name">${g ? groupIcon(g, 24) : typeIcon("other", 24)}<span>${esc(s.name)}</span>${src ? `<a class="head-date" href="#/activity/${d.source.id}" title="Created from this activity">${src}</a>` : ""}</h2>
+    ${backLink(`#/segments${fq ? "?" + fq : ""}`, tt("Segments"))}
+    <div class="page-head"><h2 class="tb-activity-name">${g ? groupIcon(g, 24) : typeIcon("other", 24)}<span>${esc(s.name)}</span>${src ? `<a class="head-date" href="#/activity/${d.source.id}" title="${tt("Created from this activity")}">${src}</a>` : ""}</h2>
       <div class="badges">${timeBadge(params)}${typeBadge(params, d.type_counts || {})}
-        ${badgeHtml("edit", "Edit", "", { panel: editPanel })}
-        <button class="badge ${showSummary ? "on" : ""}" data-summary-toggle>Summary</button>
-        ${s.pending ? state("matching…", "warn") : ""}</div><span class="spacer"></span></div>
+        ${badgeHtml("edit", tt("Edit"), "", { panel: editPanel })}
+        <button class="badge ${showSummary ? "on" : ""}" data-summary-toggle>${tt("Summary")}</button>
+        ${s.pending ? state(tt("matching…"), "warn") : ""}</div><span class="spacer"></span></div>
     <div data-summary ${showSummary ? "" : "hidden"}>${statStrip([
-      ["Distance", km(s.distance_m), ""],
-      ["Elevation gain", meters(s.ascent_m), grade],
-      ["Direction", s.two_way ? "Both ways" : "One way", s.net_climb_m != null ? `end ${s.net_climb_m >= 0 ? "+" : "−"}${num(Math.abs(s.net_climb_m))} m vs start` : ""],
-      ["Efforts", num(sum.count), CURRENT === "all" && d.people.length ? `${num(d.people.length)} ${d.people.length === 1 ? "person" : "people"}` : ""],
-      ...(s.two_way ? [["By direction", `${num(sum.count - (sum.reverse || 0))} · ${num(sum.reverse || 0)}`, "this way · other way ⇄"]] : []),
-      ["Best", mmss(sum.best_s), d.best ? effortDay(d.best) : ""],
-      ["Average", mmss(sum.avg_s), sum.median_s != null ? `median ${mmss(sum.median_s)}` : ""],
-      ["Most recent", d.last ? mmss(d.last.elapsed_s) : "–", d.last ? effortDay(d.last) : ""],
+      [tt("Distance"), km(s.distance_m), ""],
+      [tt("Elevation gain"), meters(s.ascent_m), grade],
+      [tt("Direction"), s.two_way ? tt("Both ways") : tt("One way"), s.net_climb_m != null ? tt("end {0}{1} m vs start", s.net_climb_m >= 0 ? "+" : "−", num(Math.abs(s.net_climb_m))) : ""],
+      [tt("Efforts"), num(sum.count), CURRENT === "all" && d.people.length ? `${ttn(d.people.length, "{0} person", "{0} people", num(d.people.length))}` : ""],
+      ...(s.two_way ? [[tt("By direction"), `${num(sum.count - (sum.reverse || 0))} · ${num(sum.reverse || 0)}`, tt("this way · other way ⇄")]] : []),
+      [tt("Best"), mmss(sum.best_s), d.best ? effortDay(d.best) : ""],
+      [tt("Average"), mmss(sum.avg_s), sum.median_s != null ? tt("median {0}", mmss(sum.median_s)) : ""],
+      [tt("Most recent"), d.last ? mmss(d.last.elapsed_s) : "–", d.last ? effortDay(d.last) : ""],
     ])}</div>
-    <div class="card route-card"><div class="card-head"><h3 class="tile-title">${metricIcon("route", 18)}<span>Route</span></h3>
-        ${s.two_way ? `<span class="hint seg-two-way-note" title="${TWO_WAY_TIP}">${ICON_TWO_WAY} both ways</span>` : ""}<span class="spacer"></span>
-        ${routeRef ? `<div class="badges">${badgeHtml("route-color", "Data", routeModeLabel("plain"), { panel: `<div class="opt-panel">${pickList("route-color", SEG_ROUTE_MODES, "plain", () => "", routeModeIcon)}</div>`, right: true })}</div>` : ""}</div>
+    <div class="card route-card"><div class="card-head"><h3 class="tile-title">${metricIcon("route", 18)}<span>${tt("Route")}</span></h3>
+        ${s.two_way ? `<span class="hint seg-two-way-note" title="${TWO_WAY_TIP}">${ICON_TWO_WAY} ${tt("both ways")}</span>` : ""}<span class="spacer"></span>
+        ${routeRef ? `<div class="badges">${badgeHtml("route-color", tt("Data"), routeModeLabel("plain"), { panel: `<div class="opt-panel">${pickList("route-color", SEG_ROUTE_MODES, "plain", () => "", routeModeIcon)}</div>`, right: true })}</div>` : ""}</div>
       <div class="route-wrap"><div id="seg-map" class="map"></div><div class="route-overlays"><div class="route-legend" id="route-legend" hidden></div></div></div></div>
     ${sum.count ? `
-    <div class="seg-eff-row">${effortCard("Most recent effort", metricIcon("date", 18), d.last, g, [d.last, d.best])}${effortCard("Best effort", LAUREL_SVG, d.best, g, [d.last, d.best])}</div>
+    <div class="seg-eff-row">${effortCard(tt("Most recent effort"), metricIcon("date", 18), d.last, g, [d.last, d.best])}${effortCard(tt("Best effort"), LAUREL_SVG, d.best, g, [d.last, d.best])}</div>
     <div class="charts" data-trend></div>
-    ${CURRENT === "all" && d.people.length ? `<div class="card"><h3>People</h3><div class="scroll"><table class="data"><thead><tr>${thIcon("", "Person", false)}
-      ${thIcon("elapsed_time", "Best")}${thIcon("elapsed_time", "Average")}<th class="num">Efforts</th>${thIcon("date", "Most recent", false)}</tr></thead><tbody>
+    ${CURRENT === "all" && d.people.length ? `<div class="card"><h3>${tt("People")}</h3><div class="scroll"><table class="data"><thead><tr>${thIcon("", tt("Person"), false)}
+      ${thIcon("elapsed_time", tt("Best"))}${thIcon("elapsed_time", tt("Average"))}<th class="num">${tt("Efforts")}</th>${thIcon("date", tt("Most recent"), false)}</tr></thead><tbody>
       ${d.people.map((p) => `<tr><td>${avatar(person(p.person_id), 18)} ${esc(personLabel(p.person_id))}</td><td class="num"><b>${mmss(p.best_s)}</b></td>
         <td class="num">${mmss(p.avg_s)}</td><td class="num">${num(p.count)}</td><td>${mmss(p.last.elapsed_s)} <span class="hint">${effortDay(p.last)}</span></td></tr>`).join("")}
       </tbody></table></div></div>` : ""}
-    <div class="card" data-top10><h3>Top 10</h3>${effortTable(d.top, g, { polyline: s.polyline })}</div>
-    <div class="card" data-all><div class="card-row"><h3 style="margin:0">All efforts</h3><span class="hint" data-count>${countText(first.items.length, first.total)}</span></div>
+    <div class="card" data-top10><h3>${tt("Top 10")}</h3>${effortTable(d.top, g, { polyline: s.polyline })}</div>
+    <div class="card" data-all><div class="card-row"><h3 style="margin:0">${tt("All efforts")}</h3><span class="hint" data-count>${countText(first.items.length, first.total)}</span></div>
       ${effortTable(first.items, g, { sort: effortSort, polyline: s.polyline })}
       ${first.items.length < first.total ? `<div class="sentinel" data-sentinel>${loaderHtml()}</div>` : ""}</div>`
-    : `<div class="card">${hint(s.pending ? "Looking for efforts in all activities…" : CURRENT === "all" ? "No activity covers this segment in this period." : `${esc(personLabel(CURRENT))} has no effort on this segment in this period.`)}</div>`}`;
+    : `<div class="card">${hint(s.pending ? tt("Looking for efforts in all activities…") : CURRENT === "all" ? tt("No activity covers this segment in this period.") : tt("{0} has no effort on this segment in this period.", esc(personLabel(CURRENT))))}</div>`}`;
 
   const headEl = view.querySelector(".page-head");
   bindBadges(view); // the header badges and the Data badge of the route card
@@ -551,7 +551,7 @@ async function renderSegment(id, params) {
     panel.querySelector("[data-seg-width]").textContent = `${num(+widthIn.value)} m`;
     setCorridor(activeMap, lonLat(s.polyline), +widthIn.value);
   };
-  detourIn.oninput = () => { panel.querySelector("[data-seg-detour]").textContent = +detourIn.value ? `${num(+detourIn.value)} m` : "none"; };
+  detourIn.oninput = () => { panel.querySelector("[data-seg-detour]").textContent = +detourIn.value ? `${num(+detourIn.value)} m` : tt("none"); };
   const saveMatch = async (body) => {
     await api(`segments/${id}`, { method: "PATCH", body: JSON.stringify(body) }).catch((err) => alert(err.message));
     renderSegment(id, params);
@@ -559,7 +559,7 @@ async function renderSegment(id, params) {
   widthIn.onchange = () => { setCorridor(activeMap, lonLat(s.polyline), corridorOf(+widthIn.value)); saveMatch({ match_width_m: +widthIn.value }); };
   detourIn.onchange = () => saveMatch({ match_detour_m: +detourIn.value });
   panel.querySelector("[data-del]").onclick = async () => {
-    if (!confirm(`Delete the segment “${s.name}” and all its efforts?\n\nActivities are not touched.`)) return;
+    if (!confirm(tt("Delete the segment “{0}” and all its efforts?\n\nActivities are not touched.", s.name))) return;
     await api(`segments/${id}`, { method: "DELETE" });
     location.hash = "#/segments";
   };
@@ -569,7 +569,7 @@ async function renderSegment(id, params) {
   let route = null;
   const mapReady = showRouteMap("seg-map", s.polyline, { dashed: true, ends: s.two_way ? SEG_TWO_WAY_END : null,
     corridor: s.match_width_m !== SEG_WIDTH_DEFAULT ? s.match_width_m : 0 }).catch((e) => {
-    document.getElementById("seg-map").outerHTML = state("Map unavailable: " + esc(e.message), "bad") + staticMap(s.polyline, { dashed: true, twoWay: s.two_way });
+    document.getElementById("seg-map").outerHTML = state(tt("Map unavailable: ") + esc(e.message), "bad") + staticMap(s.polyline, { dashed: true, twoWay: s.two_way });
   });
   // Data: altitude or surface of the reference effort's activity, cut to the segment.
   const loadRoute = async () => {
@@ -617,12 +617,12 @@ async function renderSegmentFromActivity(params) {
     <td><a href="#/segments/new/activity?id=${a.id}">${esc(a.name || typeLabel(a.activity_type))}</a></td><td class="num">${km(a.distance_m)}</td>
     <td class="num">${dur(a.time_s)}</td>${CURRENT === "all" ? `<td>${avatar(person(a.person_id), 18)} ${esc(personLabel(a.person_id))}</td>` : ""}</tr>`;
   view.innerHTML = `
-    ${backLink(`#/segments`, "Segments")}
-    ${pageHead("New segment from an activity")}
-    <div class="card">${hint("Step 1 of 2 — choose an activity with GPS. Next you cut the part that becomes the segment.")}
-      <form class="card-row" data-search><input name="q" placeholder="Search by name…" value="${esc(params.q || "")}" style="min-width:240px"><button class="primary">Search</button></form>
-      <div class="scroll"><table class="data"><thead><tr><th>Date</th><th>Type</th><th>Name</th><th class="num">Distance</th><th class="num">Time</th>${CURRENT === "all" ? "<th>Person</th>" : ""}</tr></thead>
-      <tbody data-rows>${data.items.map(row).join("") || `<tr><td colspan="6" class="hint">No activities with GPS.</td></tr>`}</tbody></table></div>
+    ${backLink(`#/segments`, tt("Segments"))}
+    ${pageHead(tt("New segment from an activity"))}
+    <div class="card">${hint(tt("Step 1 of 2 — choose an activity with GPS. Next you cut the part that becomes the segment."))}
+      <form class="card-row" data-search><input name="q" placeholder="${tt("Search by name…")}" value="${esc(params.q || "")}" style="min-width:240px"><button class="primary">${tt("Search")}</button></form>
+      <div class="scroll"><table class="data"><thead><tr><th>${tt("Date")}</th><th>${tt("Type")}</th><th>${tt("Name")}</th><th class="num">${tt("Distance")}</th><th class="num">${tt("Time")}</th>${CURRENT === "all" ? `<th>${tt("Person")}</th>` : ""}</tr></thead>
+      <tbody data-rows>${data.items.map(row).join("") || `<tr><td colspan="6" class="hint">${tt("No activities with GPS.")}</td></tr>`}</tbody></table></div>
       ${data.items.length < data.total ? `<div class="sentinel" data-sentinel>${loaderHtml()}</div>` : ""}</div>`;
   view.querySelector("[data-search]").onsubmit = (e) => {
     e.preventDefault();
@@ -638,7 +638,7 @@ async function segmentSlicer(id, params = {}) {
   const st = s.streams;
   const idx = [];
   for (let i = 0; i < (st.time || []).length; i++) if (st.lat?.[i] != null && st.lon?.[i] != null && st.time[i] != null) idx.push(i);
-  if (idx.length < 2) { view.innerHTML = `<div class="card">${state("This activity has no GPS track.", "bad")}</div>`; return; }
+  if (idx.length < 2) { view.innerHTML = `<div class="card">${state(tt("This activity has no GPS track."), "bad")}</div>`; return; }
   const P = idx.map((i) => [st.lat[i], st.lon[i]]), T = idx.map((i) => st.time[i]), A = idx.map((i) => st.altitude?.[i] ?? null);
   const D = [0];
   for (let i = 1; i < P.length; i++) D.push(D[i - 1] + haversine(P[i - 1], P[i]));
@@ -655,25 +655,25 @@ async function segmentSlicer(id, params = {}) {
   const prof = alts.length ? A.map((v, i) => (v == null ? "" : `${i ? "L" : "M"}${px(i).toFixed(1)},${py(v).toFixed(1)}`)).join("") : "";
 
   view.innerHTML = `
-    ${params.from === "activity" ? backLink(`#/activity/${params.id}`, "Activity") : backLink(`#/segments/new/activity`, "Choose another activity")}
-    ${pageHead("New segment from an activity")}
+    ${params.from === "activity" ? backLink(`#/activity/${params.id}`, tt("Activity")) : backLink(`#/segments/new/activity`, tt("Choose another activity"))}
+    ${pageHead(tt("New segment from an activity"))}
     <div class="card">
       <div id="slice-map" class="map seg-big-map"></div>
       <svg class="seg-profile" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
         <rect data-win y="0" height="${H}" class="seg-window"/>
         ${prof ? `<path d="${prof}" class="seg-profile-line" vector-effect="non-scaling-stroke"/>` : ""}</svg>
       <div class="tf-slider seg-slider"><div class="tf-track"><div class="tf-fill" data-fill></div></div>
-        <input type="range" class="tf-thumb" min="0" max="${Math.round(D[n])}" data-end="lo" aria-label="Start">
-        <input type="range" class="tf-thumb" min="0" max="${Math.round(D[n])}" data-end="hi" aria-label="End"></div>
+        <input type="range" class="tf-thumb" min="0" max="${Math.round(D[n])}" data-end="lo" aria-label="${tt("Start")}">
+        <input type="range" class="tf-thumb" min="0" max="${Math.round(D[n])}" data-end="hi" aria-label="${tt("End")}"></div>
       <div class="tf-values"><span data-at="lo"></span><span data-at="hi"></span></div>
       <div class="stat-strip seg-slice-stats">
-        <div class="stat-item"><span class="stat-label">Length</span><span class="stat-value" data-len></span><span class="stat-note" data-len-note></span></div>
-        <div class="stat-item"><span class="stat-label">Time</span><span class="stat-value" data-time></span></div>
-        ${alts.length ? `<div class="stat-item"><span class="stat-label">Climb</span><span class="stat-value" data-up></span></div>` : ""}</div>
+        <div class="stat-item"><span class="stat-label">${tt("Length")}</span><span class="stat-value" data-len></span><span class="stat-note" data-len-note></span></div>
+        <div class="stat-item"><span class="stat-label">${tt("Time")}</span><span class="stat-value" data-time></span></div>
+        ${alts.length ? `<div class="stat-item"><span class="stat-label">${tt("Climb")}</span><span class="stat-value" data-up></span></div>` : ""}</div>
       <div class="seg-slice-form">
-        <input name="seg-name" placeholder="Segment name" maxlength="120">
-        ${checkCtl("any-type", false, `Any activity type, not only ${esc(groupLabel(a.category).toLowerCase())}`)}</div>
-      <div class="panel-actions"><span data-msg></span><button class="primary" data-save>Create segment</button></div></div>`;
+        <input name="seg-name" placeholder="${tt("Segment name")}" maxlength="120">
+        ${checkCtl("any-type", false, tt("Any activity type, not only {0}", esc(ttLow(groupLabel(a.category)))))}</div>
+      <div class="panel-actions"><span data-msg></span><button class="primary" data-save>${tt("Create segment")}</button></div></div>`;
   const inputs = { lo: view.querySelector('[data-end="lo"]'), hi: view.querySelector('[data-end="hi"]') };
   const win = view.querySelector("[data-win]"), fill = view.querySelector("[data-fill]");
   const at = (m) => { // index of the point nearest to a distance along the track
@@ -690,13 +690,13 @@ async function segmentSlicer(id, params = {}) {
     win.setAttribute("width", Math.max(1, px(hi) - px(lo)).toFixed(1));
     fill.style.left = `${(px(lo) / W) * 100}%`;
     fill.style.width = `${((px(hi) - px(lo)) / W) * 100}%`;
-    view.querySelector('[data-at="lo"]').textContent = `Start ${km(D[lo])}`;
-    view.querySelector('[data-at="hi"]').textContent = `End ${km(D[hi])}`;
+    view.querySelector('[data-at="lo"]').textContent = tt("Start {0}", km(D[lo]));
+    view.querySelector('[data-at="hi"]').textContent = tt("End {0}", km(D[hi]));
     const len = D[hi] - D[lo];
     let up = 0;
     for (let i = lo + 1; i <= hi; i++) if (A[i] != null && A[i - 1] != null && A[i] > A[i - 1]) up += A[i] - A[i - 1];
     view.querySelector("[data-len]").textContent = km(len);
-    view.querySelector("[data-len-note]").innerHTML = len < 100 ? state("at least 100 m", "bad") : "";
+    view.querySelector("[data-len-note]").innerHTML = len < 100 ? state(tt("at least 100 m"), "bad") : "";
     view.querySelector("[data-time]").textContent = dur(T[hi] - T[lo]);
     if (alts.length) view.querySelector("[data-up]").textContent = `${meters(up)}`;
     if (map?.getSource("slice")) {
@@ -747,7 +747,7 @@ async function segmentSlicer(id, params = {}) {
       schedule();
     });
   } catch (err) {
-    document.getElementById("slice-map").outerHTML = state("Map unavailable: " + esc(err.message), "bad");
+    document.getElementById("slice-map").outerHTML = state(tt("Map unavailable: ") + esc(err.message), "bad");
   }
 }
 
@@ -758,12 +758,12 @@ async function renderSegmentFromMap(params) {
   const [tracks] = await Promise.all([api("heatmap/tracks?" + new URLSearchParams(q)), (async () => { BASEMAPS ??= await api("basemaps"); })()]);
   const groups = [...new Set(tracks.items.map((t) => t.category))];
   view.innerHTML = `
-    ${backLink(`#/segments`, "Segments")}
-    ${pageHead("New segment from the map")}
-    <div class="card">${hint("Click the map to place pins along the route, in riding order (drag a pin to move it). Grey lines are your routes; the segment follows the activity that passes every pin (within 50 m), cut between the first and the last pin.")}
-      <div class="card-row">${row("Group", selectCtl("snap-group", [["", "Any group"], ...groups.map((g) => [g, groupLabel(g)])], ""))}
-        <span data-pins class="hint">No pins yet.</span><span class="spacer"></span>
-        <button data-undo>Undo pin</button><button data-clear>Clear</button><button class="primary" data-snap>Snap to my tracks</button></div>
+    ${backLink(`#/segments`, tt("Segments"))}
+    ${pageHead(tt("New segment from the map"))}
+    <div class="card">${hint(tt("Click the map to place pins along the route, in riding order (drag a pin to move it). Grey lines are your routes; the segment follows the activity that passes every pin (within 50 m), cut between the first and the last pin."))}
+      <div class="card-row">${row(tt("Group"), selectCtl("snap-group", [["", tt("Any group")], ...groups.map((g) => [g, groupLabel(g)])], ""))}
+        <span data-pins class="hint">${tt("No pins yet.")}</span><span class="spacer"></span>
+        <button data-undo>${tt("Undo pin")}</button><button data-clear>${tt("Clear")}</button><button class="primary" data-snap>${tt("Snap to my tracks")}</button></div>
       <div id="pin-map" class="map seg-big-map"></div>
       <div data-result></div></div>`;
   const pins = [];
@@ -780,7 +780,7 @@ async function renderSegmentFromMap(params) {
   const clearResult = () => { result = null; resultEl.innerHTML = ""; map.getSource("snapped").setData({ type: "FeatureCollection", features: [] }); };
   const refresh = () => {
     markers.forEach((m, i) => { m.getElement().textContent = String(i + 1); });
-    view.querySelector("[data-pins]").textContent = pins.length ? `${pins.length} pin(s)` : "No pins yet.";
+    view.querySelector("[data-pins]").textContent = pins.length ? `${ttn(pins.length, "{0} pin", "{0} pins", pins.length)}` : tt("No pins yet.");
   };
   const addPin = (lngLat) => {
     const el = document.createElement("div");
@@ -795,18 +795,16 @@ async function renderSegmentFromMap(params) {
   view.querySelector("[data-clear]").onclick = () => { pins.length = 0; markers.splice(0).forEach((m) => m.remove()); clearResult(); refresh(); };
   view.querySelector("[data-snap]").onclick = async (e) => {
     const btn = e.currentTarget;
-    if (pins.length < 2) { resultEl.innerHTML = state("Place at least two pins.", "bad"); return; }
+    if (pins.length < 2) { resultEl.innerHTML = state(tt("Place at least two pins."), "bad"); return; }
     btn.disabled = true;
-    resultEl.innerHTML = state("Searching your activities…", "warn");
+    resultEl.innerHTML = state(tt("Searching your activities…"), "warn");
     try {
       result = await api("segments/snap", { method: "POST", body: JSON.stringify({ pins, category: view.querySelector("select[name=snap-group]").value || null }) });
       map.getSource("snapped").setData(lineFeature(lonLat(result.polyline)));
-      resultEl.innerHTML = `<div class="card-row"><b>${km(result.distance_m)}</b><span class="hint">following
-          <a href="#/activity/${result.activity_id}">${esc(result.activity_name || typeLabel(result.activity_type))}</a> (${localTime(result).slice(0, 10)}),
-          pins on average ${meters(result.pin_distance_m)} from the track · ${num(result.candidates)} activities checked</span></div>
-        <div class="card-row"><input name="seg-name" placeholder="Segment name" style="min-width:260px" maxlength="120">
-          ${checkCtl("any-type", false, `Match any activity type (otherwise ${esc(groupLabel(result.category).toLowerCase())} only)`)}
-          <span class="spacer"></span><span data-msg></span><button class="primary" data-save>Create segment</button></div>`;
+      resultEl.innerHTML = `<div class="card-row"><b>${km(result.distance_m)}</b><span class="hint">${tt("following <a href=\"#/activity/{0}\">{1}</a> ({2}), pins on average {3} from the track · {4} activities checked", result.activity_id, esc(result.activity_name || typeLabel(result.activity_type)), localTime(result).slice(0, 10), meters(result.pin_distance_m), num(result.candidates))}</span></div>
+        <div class="card-row"><input name="seg-name" placeholder="${tt("Segment name")}" style="min-width:260px" maxlength="120">
+          ${checkCtl("any-type", false, tt("Match any activity type (otherwise {0} only)", esc(ttLow(groupLabel(result.category)))))}
+          <span class="spacer"></span><span data-msg></span><button class="primary" data-save>${tt("Create segment")}</button></div>`;
       resultEl.querySelector("[data-save]").onclick = async (ev) => {
         ev.currentTarget.disabled = true;
         try {

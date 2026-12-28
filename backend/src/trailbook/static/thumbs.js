@@ -3,7 +3,7 @@
 // Their look is one setting for everyone, the light and the dark theme apart.
 "use strict";
 
-const THUMB_TONES = [["pale", "Pale"], ["pale-dark", "Pale dark"], ...BASE_TONES.map(([k, l]) => [k, l])];
+const THUMB_TONES = [["pale", tt("Pale")], ["pale-dark", tt("Pale dark")], ...BASE_TONES.map(([k, l]) => [k, l])];
 let thumbState = null; // GET /api/thumbs, asked again on every list
 const THUMB_URLS = new Map(); // theme, look and place -> the drawn image (a promise)
 const loadThumbState = () => (thumbState ??= api("thumbs").catch((e) => { thumbState = null; throw e; }));
@@ -105,9 +105,9 @@ new MutationObserver(() => fillThumbs(true)).observe(document.documentElement, {
 // ---- Settings › General › Activity thumbnails ----------------------------------------------
 
 const THUMB_ROWS = (cfg) => [
-  ["source", "Map", [...BASEMAPS.map((b) => [b.key, b.label]), ["none", "None"]], cfg.source],
-  ["tone", "Colours", THUMB_TONES, cfg.tone],
-  ["relief", "Relief", [["on", "On"], ["off", "Off"]], cfg.relief],
+  ["source", tt("Map"), [...BASEMAPS.map((b) => [b.key, b.label]), ["none", tt("None")]], cfg.source],
+  ["tone", tt("Colours"), THUMB_TONES, cfg.tone],
+  ["relief", tt("Relief"), [["on", tt("On")], ["off", tt("Off")]], cfg.relief],
 ];
 
 function thumbSettingsHtml(state) {
@@ -115,9 +115,9 @@ function thumbSettingsHtml(state) {
     badgeHtml(`thumb-${theme}-${key}`, label, esc((options.find(([k]) => k === cur) || options[0])[1].split(" (")[0]),
       { panel: `<div class="opt-panel">${pickList(`thumb-${theme}-${key}`, options, cur)}</div>` })).join("")}</div></div>`;
   return `<div class="card gen-card" data-thumbs>
-      <h3>Activity thumbnails</h3>
-      <div class="hint">Used by everyone. A change redraws that theme's thumbnails. <span data-msg></span></div>
-      <div class="thumb-split"><div class="appearance-grid">${column("light", "Light theme")}${column("dark", "Dark theme")}</div>
+      <h3>${tt("Activity thumbnails")}</h3>
+      <div class="hint">${tt("Used by everyone. A change redraws that theme's thumbnails.")} <span data-msg></span></div>
+      <div class="thumb-split"><div class="appearance-grid">${column("light", tt("Light theme"))}${column("dark", tt("Dark theme"))}</div>
         <div class="thumb-samples" data-samples></div></div>
     </div>`;
 }
@@ -129,7 +129,7 @@ async function showThumbSamples(box, state) {
   const a = found?.items.find((x) => x.polyline);
   if (!a || !box.isConnected) return;
   const accent = ACCENTS.find(([k]) => k === store.get("accent")) || ACCENTS[0];
-  box.innerHTML = [["light", "Light theme", accent[2]], ["dark", "Dark theme", accent[3]]].map(([theme, title, colour]) =>
+  box.innerHTML = [["light", tt("Light theme"), accent[2]], ["dark", tt("Dark theme"), accent[3]]].map(([theme, title, colour]) =>
     `<figure data-sample="${theme}" style="--accent:${colour}"><figcaption>${title}</figcaption><div class="tile-map">${staticMap(a.polyline, { W: 400, H: 160, cls: "tile-track", thumb: 0 }).replace("data-thumb=", "data-sample-thumb=")}</div></figure>`).join("");
   box.querySelectorAll("[data-sample]").forEach((figure) => {
     const theme = figure.dataset.sample, image = figure.querySelector("image[data-sample-thumb]");

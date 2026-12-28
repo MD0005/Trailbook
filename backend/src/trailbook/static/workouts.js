@@ -6,10 +6,10 @@ const ICON_WORKOUTS = svg(`<rect x="3" y="12" width="4" height="8" rx="1"/><rect
 const ICON_SYNC_OFF = svg(`<path d="M20 11a8 8 0 0 0-14.5-4.5L4 8"/><path d="M4 13a8 8 0 0 0 14.5 4.5L20 16"/><path d="M4 4v4h4M20 20v-4h-4"/><path d="M3 3l18 18"/>`);
 const ICON_PLANNED = svg(`<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="m8.5 15 2.5 2.5 4.5-4.5"/>`);
 
-const WO_TYPES = [["warmup", "Warm-up"], ["active", "Interval"], ["recovery", "Recovery"], ["rest", "Rest"], ["cooldown", "Cool-down"]];
+const WO_TYPES = [["warmup", tt("Warm-up")], ["active", tt("Interval")], ["recovery", tt("Recovery")], ["rest", tt("Rest")], ["cooldown", tt("Cool-down")]];
 const woTypeLabel = (t) => WO_TYPES.find(([k]) => k === t)?.[1] || t;
-const WO_SPORTS = [["run", "Run"], ["ride", "Ride"]];
-const WO_TARGETS = { run: [["hr", "Heart rate"], ["pace", "Pace"]], ride: [["hr", "Heart rate"], ["power", "Power"]] };
+const WO_SPORTS = [["run", tt("Run")], ["ride", tt("Ride")]];
+const WO_TARGETS = { run: [["hr", tt("Heart rate")], ["pace", tt("Pace")]], ride: [["hr", tt("Heart rate")], ["power", tt("Power")]] };
 const woZones = (target) => (target === "power" ? 7 : 5);
 
 // The best length for each step type: time, except a running interval (distance: the heart
@@ -85,7 +85,7 @@ function planChart(est) {
 const PLAN_ITEMS = new Map(); // planned workouts drawn in the calendar, by id (to edit one)
 function planCardHtml(w, { extra = "", badge = "", attrs = "", cls = "" } = {}) {
   const e = w.estimate;
-  const facts = [dur(e.duration_s), e.distance_m ? `≈ ${km(e.distance_m)}` : "", `load ≈ ${num(e.load)}`].filter(Boolean).join(" · ");
+  const facts = [dur(e.duration_s), e.distance_m ? `≈ ${km(e.distance_m)}` : "", tt("load ≈ {0}", num(e.load))].filter(Boolean).join(" · ");
   return `<div class="cal-act plan ${cls}" ${attrs}>
     <span class="cal-act-head" title="${esc(facts)}">${groupIcon(w.sport, 16)}<span class="cal-act-text">${esc(shortDur(e.duration_s))}</span>${badge}
       <span class="cal-kind">${esc(workoutLabel(e.kind))}</span>${extra}</span>
@@ -126,51 +126,51 @@ function woSuggestName(w, est) {
   return [kind, core].filter(Boolean).join(" ").slice(0, 60);
 }
 const planSyncIcon = (p) => (p.sync ? `<span class="cal-sync-off" title="${esc(p.sync)}">${ICON_SYNC_OFF}</span>` : "");
-const plannedFlag = (p) => `<span class="cal-planned" title="Planned: ${esc(p.name)} · ${esc(dur(p.estimate.duration_s))} · ${esc(workoutLabel(p.estimate.kind))}">${ICON_PLANNED}</span>`;
+const plannedFlag = (p) => `<span class="cal-planned" title="${tt("Planned: {0} · {1} · {2}", esc(p.name), esc(dur(p.estimate.duration_s)), esc(workoutLabel(p.estimate.kind)))}">${ICON_PLANNED}</span>`;
 
 // ---- Settings › Workouts API ----------------------------------------------------------------------
 
 async function settingsWorkouts(el) {
   const [{ accounts }] = await Promise.all([api("icu"), api("persons").then((p) => { PERSONS = p; })]);
   const people = realPeople();
-  const ST = { new: ["not tested", "warn"], ok: ["connected", "ok"], error: ["not reachable", "warn"], auth_error: ["key refused", "bad"] };
+  const ST = { new: [tt("not tested"), "warn"], ok: [tt("connected"), "ok"], error: [tt("not reachable"), "warn"], auth_error: [tt("key refused"), "bad"] };
   const rowHtml = (p) => {
     const a = accounts[p.id];
-    const st = a ? ST[a.status] || [a.status, ""] : ["not connected", "muted"];
+    const st = a ? ST[a.status] || [a.status, ""] : [tt("not connected"), "muted"];
     return `<div class="garmin-person ${a?.key_hint ? "on" : ""}" data-iperson="${esc(p.id)}">
       <div class="garmin-head"><span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span>${state(st[0], st[1])}
-        ${a?.athlete ? `<span class="hint">intervals.icu: ${esc(a.athlete)}</span>` : ""}</div>
+        ${a?.athlete ? `<span class="hint">${tt("intervals.icu: {0}", esc(a.athlete))}</span>` : ""}</div>
       ${a?.last_error ? `<div class="hint garmin-err">${esc(a.last_error)}</div>` : ""}
       <div class="garmin-form one">
-        <label><span class="opt-label">intervals.icu API key</span>
-          <input type="password" name="ikey" autocomplete="off" spellcheck="false" placeholder="${a?.key_hint ? `Stored (${esc(a.key_hint)}) — paste a new key to replace it` : "Paste the key from intervals.icu"}"></label>
+        <label><span class="opt-label">${tt("intervals.icu API key")}</span>
+          <input type="password" name="ikey" autocomplete="off" spellcheck="false" placeholder="${a?.key_hint ? tt("Stored ({0}) — paste a new key to replace it", esc(a.key_hint)) : tt("Paste the key from intervals.icu")}"></label>
         <div class="garmin-actions">
-          <button class="primary small" data-isave>${a ? "Save" : "Connect"}</button>
-          ${a ? `<button class="small" data-itest>Test</button><button class="small" data-iremove>Disconnect</button>` : ""}
+          <button class="primary small" data-isave>${a ? tt("Save") : tt("Connect")}</button>
+          ${a ? `<button class="small" data-itest>${tt("Test")}</button><button class="small" data-iremove>${tt("Disconnect")}</button>` : ""}
           <span data-imsg></span>
         </div>
       </div>
     </div>`;
   };
   el.innerHTML = `<div class="card gen-card">
-      <h3>Send workouts to a Garmin watch</h3>
-      <div class="hint">Through intervals.icu, free.</div>
-      <div>Instructions:</div>
+      <h3>${tt("Send workouts to a Garmin watch")}</h3>
+      <div class="hint">${tt("Through intervals.icu, free.")}</div>
+      <div>${tt("Instructions:")}</div>
       <ol class="plain steps">
-        <li>Create an account on <b>intervals.icu</b> and connect Garmin Connect there (Settings › Connections › Garmin).</li>
-        <li>In that Garmin connection turn on <b>Upload planned workouts</b>.</li>
-        <li>In intervals.icu set your <b>threshold heart rate (LTHR)</b> for running and cycling, and the <b>threshold pace</b> for running (pace targets).</li>
-        <li>intervals.icu › Settings › Developer settings › <b>API key</b>: copy it and paste it below.</li>
+        <li>${tt("Create an account on <b>intervals.icu</b> and connect Garmin Connect there (Settings › Connections › Garmin).")}</li>
+        <li>${tt("In that Garmin connection turn on <b>Upload planned workouts</b>.")}</li>
+        <li>${tt("In intervals.icu set your <b>threshold heart rate (LTHR)</b> for running and cycling, and the <b>threshold pace</b> for running (pace targets).")}</li>
+        <li>${tt("intervals.icu › Settings › Developer settings › <b>API key</b>: copy it and paste it below.")}</li>
       </ol>
-      <div class="garmin-people half">${people.map(rowHtml).join("") || hint("Add people first (Settings › People).")}</div>
+      <div class="garmin-people half">${people.map(rowHtml).join("") || hint(tt("Add people first (Settings › People)."))}</div>
     </div>`;
   const reload = () => settingsWorkouts(el);
   el.querySelectorAll("[data-iperson]").forEach((box) => {
     const pid = encodeURIComponent(box.dataset.iperson), out = box.querySelector("[data-imsg]");
-    const show = (r) => { out.innerHTML = r.ok ? state(`Connected${r.athlete ? ` · ${esc(r.athlete)}` : ""}`, "ok") : state(esc(r.error || "Failed"), "bad"); };
+    const show = (r) => { out.innerHTML = r.ok ? state(`${tt("Connected")}${r.athlete ? ` · ${esc(r.athlete)}` : ""}`, "ok") : state(esc(ttError(r.error) || tt("Failed")), "bad"); };
     box.querySelector("[data-isave]").onclick = async (e) => {
       e.target.disabled = true;
-      out.innerHTML = state("Checking the key with intervals.icu…");
+      out.innerHTML = state(tt("Checking the key with intervals.icu…"));
       try {
         const r = await api("icu/" + pid, { method: "PUT", body: JSON.stringify({ api_key: box.querySelector("[name=ikey]").value.trim() }) });
         if (r.ok) { reload(); return; }
@@ -180,12 +180,12 @@ async function settingsWorkouts(el) {
     };
     const test = box.querySelector("[data-itest]");
     if (test) test.onclick = async () => {
-      out.innerHTML = state("Checking…");
+      out.innerHTML = state(tt("Checking…"));
       try { show(await api(`icu/${pid}/test`, { method: "POST" })); } catch (err) { out.innerHTML = state(esc(err.message), "bad"); }
     };
     const rm = box.querySelector("[data-iremove]");
     if (rm) rm.onclick = async () => {
-      if (!confirm("Disconnect intervals.icu? The stored key is deleted; workouts already on the watch stay.")) return;
+      if (!confirm(tt("Disconnect intervals.icu? The stored key is deleted; workouts already on the watch stay."))) return;
       await api("icu/" + pid, { method: "DELETE" });
       reload();
     };
@@ -199,13 +199,13 @@ async function renderWorkoutTray(box, onPlaced) {
   const pid = CURRENT;
   const data = await api("workouts?" + new URLSearchParams({ person: pid }));
   const list = data.workouts;
-  box.innerHTML = `<div class="wo-panel"><h3 class="tile-title wo-panel-title">${ICON_WORKOUTS}<span>Workouts</span></h3>
+  box.innerHTML = `<div class="wo-panel"><h3 class="tile-title wo-panel-title">${ICON_WORKOUTS}<span>${tt("Workouts")}</span></h3>
     <div class="wo-tray" data-wotray>${list.map((w) => planCardHtml(w, {
       cls: "wo-tile", attrs: `draggable="true" data-wo="${w.id}"`,
       extra: `<span class="wo-tools">
-        <button class="icon" data-wo-edit="${w.id}" title="Edit workout" aria-label="Edit workout">${ICON.pencil}</button>
-        <button class="icon delete" data-wo-del="${w.id}" title="Delete workout" aria-label="Delete workout">${ICON.trash}</button></span>` })).join("")}
-    <button class="wo-add" data-wo-add>Add new</button></div></div>`;
+        <button class="icon" data-wo-edit="${w.id}" title="${tt("Edit workout")}" aria-label="${tt("Edit workout")}">${ICON.pencil}</button>
+        <button class="icon delete" data-wo-del="${w.id}" title="${tt("Delete workout")}" aria-label="${tt("Delete workout")}">${ICON.trash}</button></span>` })).join("")}
+    <button class="wo-add" data-wo-add>${tt("Add new")}</button></div></div>`;
   const tray = box.querySelector("[data-wotray]");
   // a scrollbar takes the space under the tiles; without one the tray keeps an equal margin
   const fit = () => tray.classList.toggle("scrolls", tray.scrollWidth > tray.clientWidth + 1);
@@ -220,7 +220,7 @@ async function renderWorkoutTray(box, onPlaced) {
   tray.querySelectorAll("[data-wo-del]").forEach((b) => b.onclick = async (e) => {
     e.stopPropagation();
     const w = list.find((x) => x.id === +b.dataset.woDel);
-    if (!confirm(`Delete the workout "${w.name}"? Workouts already in the calendar stay.`)) return;
+    if (!confirm(tt("Delete the workout \"{0}\"? Workouts already in the calendar stay.", w.name))) return;
     await api(`workouts/${w.id}`, { method: "DELETE" });
     reload();
   });
@@ -485,19 +485,19 @@ function openWorkoutCreator(workout, ctx, onSaved, { save = null } = {}) {
   const suggestion = () => woSuggestName(tree(), est);
   const showSuggestion = () => {
     const inp = dlg.querySelector("[data-wo-name]");
-    if (inp) inp.placeholder = suggestion() || "New workout name";
+    if (inp) inp.placeholder = suggestion() || tt("New workout name");
   };
   const changed = () => { est = null; drawCanvas(); refresh(); drawSettings(); record(); };
   const drawPaceSettings = (s, box) => {
     const usual = ctx?.[w.sport]?.speed || 3;
     const pace = s.target?.pace || woPaceOfZone(woDefaultStep(s.type, w.sport).target?.zone || [2, 2], usual);
-    box.innerHTML = field("Type", woPick("type", "Type", WO_TYPES, s.type))
-      + field("Pace", `${woPick("tkind", "Target", [["value", "Pace range"], ["none", "None"]], s.target ? "value" : "none")}
+    box.innerHTML = field(tt("Type"), woPick("type", tt("Type"), WO_TYPES, s.type))
+      + field(tt("Pace"), `${woPick("tkind", tt("Target"), [["value", tt("Pace range")], ["none", tt("None")]], s.target ? "value" : "none")}
         ${s.target ? `<div class="wo-inline"><input type="text" inputmode="decimal" data-p="0" value="${woPaceText(pace[0])}">–<input type="text" inputmode="decimal" data-p="1" value="${woPaceText(pace[1])}"><span class="hint">min/km</span></div>
-        <span class="hint">Your usual pace: ${woPaceText(1000 / usual)} /km</span>` : ""}`)
-      + field("Length", lengthCtl(s))
-      + field("Cue", `<input type="text" maxlength="40" data-cue value="${esc(s.cue || "")}" placeholder="${esc(woTypeLabel(s.type))} (shown on the watch)">`)
-      + `<div class="wo-actions"><span class="spacer"></span><button class="badge" data-dup>Duplicate</button><button class="badge danger" data-del>Remove</button></div>`;
+        <span class="hint">${tt("Your usual pace: {0} /km", woPaceText(1000 / usual))}</span>` : ""}`)
+      + field(tt("Length"), lengthCtl(s))
+      + field(tt("Cue"), `<input type="text" maxlength="40" data-cue value="${esc(s.cue || "")}" placeholder="${tt("{0} (shown on the watch)", esc(woTypeLabel(s.type)))}">`)
+      + `<div class="wo-actions"><span class="spacer"></span><button class="badge" data-dup>${tt("Duplicate")}</button><button class="badge danger" data-del>${tt("Remove")}</button></div>`;
     bindWoPicks(box, (name, v) => {
       if (name === "type") setType(s, v);
       if (name === "tkind") s.target = v === "none" ? null : { pace };
@@ -591,7 +591,7 @@ function openWorkoutCreator(workout, ctx, onSaved, { save = null } = {}) {
         if (v.frame) {
           el.className = "wo-frame";
           el.innerHTML = `<span class="wo-frame-tag" draggable="true"></span><span class="wo-handle l" data-handle="l"></span><span class="wo-handle r" data-handle="r"></span>`;
-        } else if (v.ph) el.innerHTML = `<span class="wo-ph-text">Drop a step</span>`;
+        } else if (v.ph) el.innerHTML = `<span class="wo-ph-text">${tt("Drop a step")}</span>`;
         else el.innerHTML = `<i class="band"></i><i class="core"></i><span class="wo-blk-labs"><span class="wo-blk-z"></span><span class="wo-blk-len"></span></span>`;
         el.style.left = `${v.left}%`;
         el.style.width = `${v.width}%`;
@@ -631,8 +631,8 @@ function openWorkoutCreator(workout, ctx, onSaved, { save = null } = {}) {
       el.querySelector(".wo-blk-len").textContent = v.len;
     }
     const e = previewing ? null : est;
-    if (e) dlg.querySelector("[data-wo-kpis]").innerHTML = [["Time", durMin(e.duration_s)], ["Distance", e.distance_m ? `≈ ${km(e.distance_m)}` : ""],
-      ["Load", `≈ ${num(e.load)}`], ["Kind", workoutLabel(e.kind)], ["Watch steps", num(e.steps)]]
+    if (e) dlg.querySelector("[data-wo-kpis]").innerHTML = [[tt("Time"), durMin(e.duration_s)], [tt("Distance"), e.distance_m ? `≈ ${km(e.distance_m)}` : ""],
+      [tt("Load"), `≈ ${num(e.load)}`], [tt("Kind"), workoutLabel(e.kind)], [tt("Watch steps"), num(e.steps)]]
       .filter(([, v]) => v).map(([l, v]) => `<span class="wo-kpi"><span>${l}</span><b>${esc(v)}</b></span>`).join("");
   };
 
@@ -642,8 +642,8 @@ function openWorkoutCreator(workout, ctx, onSaved, { save = null } = {}) {
     const box = dlg.querySelector("[data-wo-settings]");
     if (sel?.group != null && groups[sel.group]) {
       const g = sel.group;
-      box.innerHTML = field("Repeat", `<div class="wo-inline"><input type="number" min="1" max="50" step="1" value="${groups[g]}" data-rep-count><span class="hint">times</span></div>`)
-        + `<div class="wo-actions"><span class="spacer"></span><button class="badge danger" data-rep-remove>Remove repeat</button></div>`;
+      box.innerHTML = field(tt("Repeat"), `<div class="wo-inline"><input type="number" min="1" max="50" step="1" value="${groups[g]}" data-rep-count><span class="hint">${tt("times")}</span></div>`)
+        + `<div class="wo-actions"><span class="spacer"></span><button class="badge danger" data-rep-remove>${tt("Remove repeat")}</button></div>`;
       box.querySelector("[data-rep-count]").oninput = (e) => {
         const v = Math.round(+e.target.value);
         if (v >= 1 && v <= 50) { groups[g] = v; est = null; drawCanvas(); refresh(); record(); }
@@ -658,23 +658,23 @@ function openWorkoutCreator(workout, ctx, onSaved, { save = null } = {}) {
       return;
     }
     const s = sel?.step != null ? items[sel.step] : null;
-    if (!s) { box.innerHTML = `<div class="hint wo-none">Click a step to change it.</div>`; return; }
+    if (!s) { box.innerHTML = `<div class="hint wo-none">${tt("Click a step to change it.")}</div>`; return; }
     if (w.target === "pace") return drawPaceSettings(s, box);
     const kind = s.target?.bpm || s.target?.watts ? "value" : s.target ? "zone" : "none";
     const power = w.target === "power", unitTxt = power ? "W" : "bpm";
     const b = bounds(), n = zonesN();
     const zr = s.target?.zone || [1, 1];
     const vals = s.target?.bpm || s.target?.watts || (b ? [b[zr[0] - 1], b[zr[1]]] : [power ? 200 : 140, power ? 240 : 150]);
-    const zoneNote = b ? `Z${zr[0]}${zr[1] > zr[0] ? `–Z${zr[1]}` : ""} = ${num(b[zr[0] - 1])}–${num(b[zr[1]])} ${unitTxt} · your latest ${w.sport === "run" ? "run" : "ride"} (${esc(ctx[w.sport].from || "")})`
-      : "No zones yet: they come from the latest activity of this sport.";
-    box.innerHTML = field("Type", woPick("type", "Type", WO_TYPES, s.type))
-      + field(power ? "Power" : "Heart rate", `${woPick("tkind", "Target", [["zone", "Zone"], ["value", `${power ? "Watt" : "bpm"} range`], ["none", "None"]], kind)}
+    const zoneNote = b ? tt("Z{0}{1} = {2}–{3} {4} · your latest {5} ({6})", zr[0], zr[1] > zr[0] ? `–Z${zr[1]}` : "", num(b[zr[0] - 1]), num(b[zr[1]]), unitTxt, w.sport === "run" ? tt("run") : tt("ride"), esc(ctx[w.sport].from || ""))
+      : tt("No zones yet: they come from the latest activity of this sport.");
+    box.innerHTML = field(tt("Type"), woPick("type", tt("Type"), WO_TYPES, s.type))
+      + field(power ? tt("Power") : tt("Heart rate"), `${woPick("tkind", tt("Target"), [["zone", tt("Zone")], ["value", tt("{0} range", power ? tt("Watt") : "bpm")], ["none", tt("None")]], kind)}
         ${kind === "zone" ? `<div class="wo-zones" data-zones>${[...Array(n)].map((_, i) => `<button type="button" class="wo-zone ${i + 1 >= zr[0] && i + 1 <= zr[1] ? "on" : ""}" data-z="${i + 1}" style="--zc:${woZoneColor(i + 1, n)}">Z${i + 1}</button>`).join("")}</div>
           <span class="hint">${zoneNote}</span>` : ""}
         ${kind === "value" ? `<div class="wo-inline"><input type="number" data-v="0" value="${Math.round(vals[0])}">–<input type="number" data-v="1" value="${Math.round(vals[1])}"><span class="hint">${unitTxt}</span></div>` : ""}`)
-      + field("Length", lengthCtl(s))
-      + field("Cue", `<input type="text" maxlength="40" data-cue value="${esc(s.cue || "")}" placeholder="${esc(woTypeLabel(s.type))} (shown on the watch)">`)
-      + `<div class="wo-actions"><span class="spacer"></span><button class="badge" data-dup>Duplicate</button><button class="badge danger" data-del>Remove</button></div>`;
+      + field(tt("Length"), lengthCtl(s))
+      + field(tt("Cue"), `<input type="text" maxlength="40" data-cue value="${esc(s.cue || "")}" placeholder="${tt("{0} (shown on the watch)", esc(woTypeLabel(s.type)))}">`)
+      + `<div class="wo-actions"><span class="spacer"></span><button class="badge" data-dup>${tt("Duplicate")}</button><button class="badge danger" data-del>${tt("Remove")}</button></div>`;
     bindWoPicks(box, (name, v) => {
       if (name === "type") setType(s, v);
       if (name === "tkind") s.target = v === "none" ? null : v === "zone" ? { zone: zr } : { [power ? "watts" : "bpm"]: vals.map(Math.round) };
@@ -704,12 +704,12 @@ function openWorkoutCreator(workout, ctx, onSaved, { save = null } = {}) {
   // a rest stands still: a time only, so no switch
   const lengthCtl = (st) => {
     const list = WO_LENGTHS[st.length.kind];
-    const kinds = st.type === "rest" ? `<span class="hint">Time only — for a distance use Recovery.</span>`
-      : `<label class="wo-switch"><span class="${st.length.kind === "time" ? "on" : ""}">Time</span>
+    const kinds = st.type === "rest" ? `<span class="hint">${tt("Time only — for a distance use Recovery.")}</span>`
+      : `<label class="wo-switch"><span class="${st.length.kind === "time" ? "on" : ""}">${tt("Time")}</span>
         <input type="checkbox" data-lswitch ${st.length.kind === "distance" ? "checked" : ""}><i></i>
-        <span class="${st.length.kind === "distance" ? "on" : ""}">Distance</span></label>`;
+        <span class="${st.length.kind === "distance" ? "on" : ""}">${tt("Distance")}</span></label>`;
     return `<div class="wo-len">${kinds}
-      <div class="wo-slide"><input type="range" min="0" max="${list.length - 1}" step="1" value="${woNearest(list, st.length.value)}" data-lslide><input type="text" class="wo-lval" data-lval value="${esc(woLength(st.length))}" spellcheck="false" aria-label="Length"></div></div>`;
+      <div class="wo-slide"><input type="range" min="0" max="${list.length - 1}" step="1" value="${woNearest(list, st.length.value)}" data-lslide><input type="text" class="wo-lval" data-lval value="${esc(woLength(st.length))}" spellcheck="false" aria-label="${tt("Length")}"></div></div>`;
   };
   // the other kind of length, about as long at the step's speed
   const setLengthKind = (s, kind) => {
@@ -921,31 +921,31 @@ function openWorkoutCreator(workout, ctx, onSaved, { save = null } = {}) {
   const draw = () => {
     dlg.innerHTML = `
       <div class="wo-head">
-        <input type="text" class="wo-name" maxlength="60" placeholder="New workout name" value="${esc(w.name)}" data-wo-name>
-        ${woPick("sport", "Sport", WO_SPORTS, w.sport)}
-        ${woPick("target", "Target", WO_TARGETS[w.sport], w.target)}
+        <input type="text" class="wo-name" maxlength="60" placeholder="${tt("New workout name")}" value="${esc(w.name)}" data-wo-name>
+        ${woPick("sport", tt("Sport"), WO_SPORTS, w.sport)}
+        ${woPick("target", tt("Target"), WO_TARGETS[w.sport], w.target)}
       </div>
       <div class="wo-board">
         <div class="wo-canvas" data-wo-canvas>
           <div class="wo-grid">${[...Array(zonesN())].map((_, i) => `<i style="bottom:${((i + 1) / zonesN()) * WO_HEAD * 100}%"></i>`).join("")}</div>
-          <div class="wo-empty">Drop the first step here</div>
+          <div class="wo-empty">${tt("Drop the first step here")}</div>
           <div class="wo-track" data-wo-track></div>
           <div class="wo-drop" data-wo-drop hidden></div>
         </div>
         <div class="wo-kpis" data-wo-kpis></div>
       </div>
       <div class="wo-cols">
-        <div class="wo-col"><div class="panel-title">Steps</div>
+        <div class="wo-col"><div class="panel-title">${tt("Steps")}</div>
           ${WO_TYPES.map(([k, l]) => { const d = woDefaultStep(k, w.sport); return woToolHtml(k, l, woLength(d.length), [[1, d.target?.zone]]); }).join("")}
-          ${woToolHtml("repeat", "Repeat", "frames a step", [], true)}</div>
-        <div class="wo-col"><div class="panel-title">Ready steps</div>${WO_SETS[w.sport].map(([name, times, steps]) =>
+          ${woToolHtml("repeat", tt("Repeat"), tt("frames a step"), [], true)}</div>
+        <div class="wo-col"><div class="panel-title">${tt("Ready steps")}</div>${WO_SETS[w.sport].map(([name, times, steps]) =>
           woToolHtml(`set:${name}`, name, "", [...Array(Math.min(times, 4))].flatMap(() => steps.map(([, kind, value, zone]) => [kind === "time" ? value : value / 4, zone])))).join("")}</div>
-        <div class="wo-col wo-settings"><div class="panel-title">Step settings</div><div data-wo-settings></div></div>
+        <div class="wo-col wo-settings"><div class="panel-title">${tt("Step settings")}</div><div data-wo-settings></div></div>
       </div>
-      <div class="wo-foot"><button type="button" class="badge" data-wo-undo title="Undo the last change (Ctrl+Z)" ${history.length ? "" : "disabled"}>Undo</button>
+      <div class="wo-foot"><button type="button" class="badge" data-wo-undo title="${tt("Undo the last change (Ctrl+Z)")}" ${history.length ? "" : "disabled"}>${tt("Undo")}</button>
         <span data-wo-msg></span><span class="spacer"></span>
-        <button type="button" class="badge" data-wo-cancel>Cancel</button>
-        <button type="button" class="badge on" data-wo-save>Save</button></div>`;
+        <button type="button" class="badge" data-wo-cancel>${tt("Cancel")}</button>
+        <button type="button" class="badge on" data-wo-save>${tt("Save")}</button></div>`;
     dlg.querySelector("[data-wo-name]").oninput = (e) => { w.name = e.target.value; };
     bindWoPicks(dlg.querySelector(".wo-head"), (name, v) => {
       if (name === "sport" && v !== w.sport) {
@@ -977,7 +977,7 @@ function openWorkoutCreator(workout, ctx, onSaved, { save = null } = {}) {
     dlg.querySelector("[data-wo-save]").onclick = async () => {
       const msg = dlg.querySelector("[data-wo-msg]");
       if (!w.name.trim()) w.name = suggestion(); // the suggested name, unless one was typed
-      if (!w.name.trim()) { msg.innerHTML = state("Enter a name", "bad"); dlg.querySelector("[data-wo-name]").focus(); return; }
+      if (!w.name.trim()) { msg.innerHTML = state(tt("Enter a name"), "bad"); dlg.querySelector("[data-wo-name]").focus(); return; }
       try {
         const q = new URLSearchParams({ person: CURRENT });
         if (save) await save(tree());

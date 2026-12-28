@@ -5,12 +5,12 @@
 // The parts of the sleep score, in the order of their bars: Garmin rates each in four steps.
 const SL_STRESS_COLOR = "#ea7a0c"; // the stress family (--m-stress) wherever stress is shown
 const SL_PARTS = [
-  ["duration", "Duration", "#26a69a"], ["deep", "Deep sleep", "#4b64b5"], ["light", "Light sleep", "#86aef5"],
-  ["rem", "REM sleep", "#a974d6"], ["awakenings", "Awakenings", "#f0a43a"], ["restlessness", "Restlessness", "#7cc08a"],
-  ["stress", "Stress", SL_STRESS_COLOR],
+  ["duration", tt("Duration"), "#26a69a"], ["deep", tt("Deep sleep"), "#4b64b5"], ["light", tt("Light sleep"), "#86aef5"],
+  ["rem", tt("REM sleep"), "#a974d6"], ["awakenings", tt("Awakenings"), "#f0a43a"], ["restlessness", tt("Restlessness"), "#7cc08a"],
+  ["stress", tt("Stress"), SL_STRESS_COLOR],
 ];
-const SL_LEVELS = ["", "Poor", "Fair", "Good", "Excellent"];
-const SL_STAGES = [["deep", "Deep", "#4b64b5"], ["light", "Light", "#86aef5"], ["rem", "REM", "#a974d6"], ["awake", "Awake", "#f0a43a"]]; // bottom to top
+const SL_LEVELS = ["", tt("Poor"), tt("Fair"), tt("Good"), tt("Excellent")];
+const SL_STAGES = [["deep", tt("Deep"), "#4b64b5"], ["light", tt("Light"), "#86aef5"], ["rem", "REM", "#a974d6"], ["awake", tt("Awake"), "#f0a43a"]]; // bottom to top
 const SL_SCORE = "#d29a12", SL_NEED = "#8d99ae", SL_BED = "#6f8fbf", SL_WAKE = "#f0a43a";
 // a part of the score has one colour wherever it shows (duration also for any length of sleep)
 const slColor = (key) => [...SL_PARTS, ...SL_STAGES].find(([k]) => k === key)[2];
@@ -40,14 +40,14 @@ const slHref = (day) => `#/sleep/night/${day}`;
 
 // The Sleep page (#/sleep, #/sleep/list): tabs Overview | List in the top right and the Time
 // filter after the title (on every visit: Overview the last month, List all time).
-const SL_TABS = [["overview", "Overview", () => slMoon(16)],
-  ["list", "List", () => dayIc(`<path d="M9 6h11M9 12h11M9 18h11" ${iconLine()}/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" ${iconLine(2.8)}/>`, "--m-sleep")]];
+const SL_TABS = [["overview", tt("Overview"), () => slMoon(16)],
+  ["list", tt("List"), () => dayIc(`<path d="M9 6h11M9 12h11M9 18h11" ${iconLine()}/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" ${iconLine(2.8)}/>`, "--m-sleep")]];
 async function renderSleep(tab, params) {
   tab = tab === "list" ? "list" : "overview";
   const chosen = Object.fromEntries(TIME_KEYS.filter((k) => params[k]).map((k) => [k, params[k]]));
   if (!timeActive(params)) params = { ...params, last: tab === "list" ? "all" : "1m" };
   const sw = switchHtml("sltab", SL_TABS.map(([k, l, icon]) => [k, `${icon()}<span>${l}</span>`]), tab);
-  view.innerHTML = `${pageHead("Sleep", timeBadge(params), sw)}<div class="charts" data-wb><div class="page-loader">${loaderHtml()}</div></div>`;
+  view.innerHTML = `${pageHead(tt("Sleep"), timeBadge(params), sw)}<div class="charts" data-wb><div class="page-loader">${loaderHtml()}</div></div>`;
   const head = view.querySelector(".page-head");
   bindBadges(head);
   bindFilterBadges(head, tab === "list" ? "#/sleep/list" : "#/sleep", params, { allTime: "all" });
@@ -65,12 +65,12 @@ async function renderSleep(tab, params) {
 
 // The measurement behind a part, as text: "19 % · ideal 16–33 %".
 function slPartValue(key, p) {
-  const range = (unit) => (p.lo != null && p.hi != null ? ` · ideal ${num(p.lo)}–${num(p.hi)}${unit}` : "");
+  const range = (unit) => (p.lo != null && p.hi != null ? ` · ${tt("ideal {0}–{1}{2}", num(p.lo), num(p.hi), tt(unit))}` : "");
   if (p.value == null) return "";
   if (key === "duration") return slDur(p.value);
-  if (key === "awakenings") return `${num(p.value)} ${p.value === 1 ? "awakening" : "awakenings"}${range("")}`;
+  if (key === "awakenings") return `${ttn(p.value, "{0} awakening", "{0} awakenings", num(p.value))}${range("")}`;
   if (key === "stress") return `${num(p.value)}${range("")}`;
-  return `${num(p.value)} % of the night${range(" %")}`;
+  return tt("{0} % of the night{1}", num(p.value), range(" %"));
 }
 
 // ---- columns: one per night, or per several of them --------------------------------------
@@ -85,7 +85,7 @@ function slBuckets(from, to, max) {
   }
   const monday = slAdd(from, -((wbDow(from) + 6) % 7)), weeks = Math.floor(slDayIdx(to, monday) / 7) + 1;
   if (weeks <= max) {
-    return { step: 7, title: "weekly average", list: [...Array(weeks)].map((_, k) => ({ from: slAdd(monday, 7 * k), to: slAdd(monday, 7 * k + 6) })) };
+    return { step: 7, title: tt("weekly average"), list: [...Array(weeks)].map((_, k) => ({ from: slAdd(monday, 7 * k), to: slAdd(monday, 7 * k + 6) })) };
   }
   const list = [];
   for (let m = from.slice(0, 7); m <= to.slice(0, 7);) {
@@ -93,7 +93,7 @@ function slBuckets(from, to, max) {
     list.push({ from: first, to: last });
     m = mm === 12 ? `${y + 1}-01` : `${y}-${String(mm + 1).padStart(2, "0")}`;
   }
-  return { step: 30, title: "monthly average", list };
+  return { step: 30, title: tt("monthly average"), list };
 }
 
 const slAvg = (nights, f) => wbAvg(nights, f);
@@ -110,7 +110,7 @@ function slColumns(data, max) {
     }
     // weeks are numbered as on Movement and Statistics
     const label = step === 1 ? wbDayLabel(b.from) : step === 30 ? `${MONTHS[+b.from.slice(5, 7) - 1]} ${b.from.slice(0, 4)}`
-      : `Week ${wbWeekNo(b.from)} ${b.from.slice(0, 4)} · ${slShort(b.from)} – ${slShort(b.to)}`;
+      : tt("Week {0} {1} · {2} – {3}", wbWeekNo(b.from), b.from.slice(0, 4), slShort(b.from), slShort(b.to));
     return {
       ...b, label, nights, parts, days: slDayIdx(b.to, b.from) + 1,
       ...Object.fromEntries(["score", "sleep", "deep", "light", "rem", "awake", "need"].map((k) => [k, slAvg(nights, (n) => n[k])])),
@@ -201,7 +201,7 @@ function sleepOverview(box, data) {
   }
 }
 
-const slEmpty = (data) => `<div class="card">${hint(data.first ? "No night in this period." : "No sleep data yet: it comes from Garmin Connect (Settings › Data sources).")}</div>`;
+const slEmpty = (data) => `<div class="card">${hint(data.first ? tt("No night in this period.") : tt("No sleep data yet: it comes from Garmin Connect (Settings › Data sources)."))}</div>`;
 const slOnlyPart = (svg, part) => {
   svg.classList.toggle("only-part", !!part);
   svg.querySelectorAll("[data-part]").forEach((r) => r.classList.toggle("on", r.dataset.part === part));
@@ -246,7 +246,7 @@ function slXAxis(ctx, y) {
   page.cols.forEach((c, i) => {
     if ((page.cols.length - 1 - i) % every) return;
     const x = (geo.x(c.from) + ((c.days - 1) * geo.dayW) / 2).toFixed(1);
-    const text = page.step === 30 ? WB_MONTHS[+c.from.slice(5, 7) - 1] : page.step === 7 ? `W${wbWeekNo(c.from)}` : slShort(c.from);
+    const text = page.step === 30 ? WB_MONTHS[+c.from.slice(5, 7) - 1] : page.step === 7 ? `${WEEK_W}${wbWeekNo(c.from)}` : slShort(c.from);
     out.push(`<text class="wb-tick" x="${x}" y="${y + 13}" text-anchor="middle">${text}</text>`);
     if (page.step > 1 && c.from.slice(0, 4) !== year) {
       year = c.from.slice(0, 4);
@@ -263,7 +263,7 @@ function slCol(ctx, col, top, height, tip, body) {
   const x = ctx.geo.x(col.from) - ctx.geo.dayW / 2, w = col.days * ctx.geo.dayW;
   return `<g class="sl-col" data-days="${col.nights.map((n) => n.day).join(" ")}"><rect class="sl-hit" x="${x.toFixed(1)}" y="${top}" width="${w.toFixed(1)}" height="${height}"${col.nights.length ? ` data-tip="${esc(tip)}"` : ""}/>${body(x + w / 2, w)}</g>`;
 }
-const slColTip = (col, lines) => [col.label, ...(col.nights.length > 1 ? [`${num(col.nights.length)} nights, on average`] : []), ...lines.filter(Boolean)].join("\n");
+const slColTip = (col, lines) => [col.label, ...(col.nights.length > 1 ? [tt("{0} nights, on average", num(col.nights.length))] : []), ...lines.filter(Boolean)].join("\n");
 
 // A part's line: from under the circle at (mid, cy) to its own place x at the common level
 // `base`, then straight up to y.
@@ -291,7 +291,7 @@ function slScoreChart(card, ctx) {
   const size = (score) => dmin + (dmax - dmin) * Math.max(0, Math.min(1, (score - 40) / 60));
   const mids = [], body = [];
   page.cols.forEach((c, i) => {
-    const tip = slColTip(c, [c.score != null && `Sleep score ${num(c.score)}`, c.sleep != null && `Slept ${slDur(c.sleep)}`]);
+    const tip = slColTip(c, [c.score != null && tt("Sleep score {0}", num(c.score)), c.sleep != null && tt("Slept {0}", slDur(c.sleep))]);
     const x = geo.x(c.from) - geo.dayW / 2, w = c.days * geo.dayW, mid = x + w / 2;
     mids.push(mid);
     if (c.score == null) return;
@@ -326,7 +326,7 @@ function slScoreChart(card, ctx) {
       const left = Math.max(SL_L + 6, Math.min(SL_L + geo.pw - wide - 6, mid - wide / 2));
       const rays = shown.map(([key, label, color], k) => {
         const p = c.parts[key], rating = SL_LEVELS[Math.round(p.level)];
-        const text = [label, `${rating}${c.nights.length > 1 ? ` · ${num(p.level, 1)} of 4 on average` : ""}`, slPartValue(key, p), c.label].filter(Boolean).join("\n");
+        const text = [label, `${rating}${c.nights.length > 1 ? ` · ${tt("{0} of 4 on average", num(p.level, 1))}` : ""}`, slPartValue(key, p), c.label].filter(Boolean).join("\n");
         const x = (left + k * SL_RAY_STEP).toFixed(1), y = base - slRise(p.level, barMax, 3);
         const d = slRayPath(mid, cy, +x, base, y);
         return `<g class="sl-ray" data-tip="${esc(text)}" style="--delay:${Math.round(Math.abs(k - middle) * 35)}ms"><path class="sl-ray-hit" d="${d}"/><path class="sl-ray-line" d="${d}" pathLength="1" stroke="${muteDark(color)}"/></g>`;
@@ -336,15 +336,15 @@ function slScoreChart(card, ctx) {
       layer.innerHTML = `<rect class="sl-hit" x="${(left - 16).toFixed(1)}" y="0" width="${wide + 32}" height="${row + 1}"/>${rays}`;
     },
   };
-  slTitle(card, slMoon(), `Sleep score${page.title ? `, ${page.title}` : ""}`,
-    "Garmin's sleep score (0–100), a bigger circle for a better night. Point at a circle to see its parts: duration, deep, light, REM, awakenings, restlessness and stress, as high as Garmin rates them (Poor to Excellent).");
+  slTitle(card, slMoon(), `${tt("Sleep score")}${page.title ? `, ${page.title}` : ""}`,
+    tt("Garmin's sleep score (0–100), a bigger circle for a better night. Point at a circle to see its parts: duration, deep, light, REM, awakenings, restlessness and stress, as high as Garmin rates them (Poor to Excellent)."));
   const scored = data.nights.filter((n) => n.score != null);
   const best = scored.reduce((b, n) => (!b || n.score > b.score ? n : b), null);
   const worst = scored.reduce((b, n) => (!b || n.score < b.score ? n : b), null);
   slPills(card, [
-    ...(best ? [{ key: "max", label: "Max score", value: num(best.score), color: SL_SCORE, tip: `Best score: ${num(best.score)}, ${wbDayLabel(best.day)}`, on: () => ctx.mark([best.day]) }] : []),
-    ...(scored.length ? [{ key: "avg", label: "Avg score", value: num(slAvg(scored, (n) => n.score)), color: SL_SCORE, tip: `Average score of ${num(scored.length)} nights` }] : []),
-    ...(worst ? [{ key: "min", label: "Weakest night", value: `${num(worst.score)} · ${slShort(worst.day)}`, color: "#e5737a", tip: `Lowest score: ${num(worst.score)}, ${wbDayLabel(worst.day)}`, on: () => ctx.mark([worst.day]) }] : []),
+    ...(best ? [{ key: "max", label: tt("Max score"), value: num(best.score), color: SL_SCORE, tip: tt("Best score: {0}, {1}", num(best.score), wbDayLabel(best.day)), on: () => ctx.mark([best.day]) }] : []),
+    ...(scored.length ? [{ key: "avg", label: tt("Avg score"), value: num(slAvg(scored, (n) => n.score)), color: SL_SCORE, tip: tt("Average score of {0} nights", num(scored.length)) }] : []),
+    ...(worst ? [{ key: "min", label: tt("Weakest night"), value: `${num(worst.score)} · ${slShort(worst.day)}`, color: "#e5737a", tip: tt("Lowest score: {0}, {1}", num(worst.score), wbDayLabel(worst.day)), on: () => ctx.mark([worst.day]) }] : []),
   ], ctx);
   return fan;
 }
@@ -359,7 +359,7 @@ function slStagesChart(card, ctx) {
   for (let v = 0; v <= top; v += step * 3600) body.push(`<line class="wb-row-line" x1="${SL_L}" x2="${SL_L + geo.pw}" y1="${Y(v)}" y2="${Y(v)}"/><text class="wb-tick" x="${SL_L - 5}" y="${Y(v)}" text-anchor="end" dominant-baseline="central">${v / 3600}</text>`);
   const need = [];
   for (const c of page.cols) {
-    const tip = slColTip(c, [c.sleep != null && `Slept ${slDur(c.sleep)}`, ...SL_STAGES.map(([k, l]) => c[k] != null && `${l} ${slDur(c[k])}`), c.need != null && `Sleep need ${slDur(c.need)}`]);
+    const tip = slColTip(c, [c.sleep != null && tt("Slept {0}", slDur(c.sleep)), ...SL_STAGES.map(([k, l]) => c[k] != null && `${l} ${slDur(c[k])}`), c.need != null && tt("Sleep need {0}", slDur(c.need))]);
     body.push(slCol(ctx, c, T, ph, tip, (mid, w) => {
       const bw = Math.max(2, Math.min(46, w * 0.74));
       let sum = 0;
@@ -378,16 +378,16 @@ function slStagesChart(card, ctx) {
   const path = need.map(([a, b, y], i) => `${i && Math.abs(need[i - 1][1] - a) < 0.5 ? "L" : "M"}${a.toFixed(1)},${y.toFixed(1)}L${b.toFixed(1)},${y.toFixed(1)}`).join("");
   if (path) body.push(`<path class="sl-need" data-part="need" d="${path}"/>`);
   body.push(`<rect class="wb-frame" x="${SL_L}" y="${T}" width="${geo.pw}" height="${ph}"/><line class="sl-avg-line" x1="${SL_L}" x2="${SL_L + geo.pw}" style="display:none"/>`, slXAxis(ctx, H - B));
-  card.querySelector(".sl-plot").innerHTML = slSvg(ctx, H, "Time (h)", body.join(""));
-  slTitle(card, slMoon(), `Sleep stages${page.title ? `, ${page.title}` : ""}`,
-    "Deep, light and REM sleep stacked: together the time asleep. The time awake sits on top and does not count into it. Dashed: the sleep Garmin recommended for that night.");
+  card.querySelector(".sl-plot").innerHTML = slSvg(ctx, H, tt("Time (h)"), body.join(""));
+  slTitle(card, slMoon(), `${tt("Sleep stages")}${page.title ? `, ${page.title}` : ""}`,
+    tt("Deep, light and REM sleep stacked: together the time asleep. The time awake sits on top and does not count into it. Dashed: the sleep Garmin recommended for that night."));
   const longest = data.nights.reduce((b, n) => (n.sleep != null && (!b || n.sleep > b.sleep) ? n : b), null);
   const avg = slAvg(data.nights, (n) => n.sleep), avgNeed = slAvg(data.nights, (n) => n.need);
   slPills(card, [
-    ...(longest ? [{ key: "max", label: "Max length", value: slDur(longest.sleep), color: slColor("duration"), tip: `Longest sleep: ${slDur(longest.sleep)}, ${wbDayLabel(longest.day)}`, on: () => ctx.mark([longest.day]) }] : []),
-    ...(avg != null ? [{ key: "avg", label: "Avg length", value: slDur(avg), color: slColor("duration"), tip: "Average time asleep a night", on: (svg) => slLine(svg, Y(avg)) }] : []),
-    ...[...SL_STAGES].reverse().map(([k, label, color]) => ({ key: k, label: `${label} avg`, value: slDur(slAvg(data.nights, (n) => n[k])), color, tip: `${label}: average a night. Point at it to see it alone.`, on: (svg) => slOnlyPart(svg, k) })),
-    ...(avgNeed != null ? [{ key: "need", label: "Sleep need avg", value: slDur(avgNeed), color: SL_NEED, dash: true, tip: "The dotted line: the sleep Garmin recommended for each night.", on: (svg) => slOnlyPart(svg, "need") }] : []),
+    ...(longest ? [{ key: "max", label: tt("Max length"), value: slDur(longest.sleep), color: slColor("duration"), tip: tt("Longest sleep: {0}, {1}", slDur(longest.sleep), wbDayLabel(longest.day)), on: () => ctx.mark([longest.day]) }] : []),
+    ...(avg != null ? [{ key: "avg", label: tt("Avg length"), value: slDur(avg), color: slColor("duration"), tip: tt("Average time asleep a night"), on: (svg) => slLine(svg, Y(avg)) }] : []),
+    ...[...SL_STAGES].reverse().map(([k, label, color]) => ({ key: k, label: tt("{0} avg", tt(label)), value: slDur(slAvg(data.nights, (n) => n[k])), color, tip: tt("{0}: average a night. Point at it to see it alone.", tt(label)), on: (svg) => slOnlyPart(svg, k) })),
+    ...(avgNeed != null ? [{ key: "need", label: tt("Sleep need avg"), value: slDur(avgNeed), color: SL_NEED, dash: true, tip: tt("The dotted line: the sleep Garmin recommended for each night."), on: (svg) => slOnlyPart(svg, "need") }] : []),
   ], ctx);
 }
 
@@ -411,7 +411,7 @@ function slTimesChart(card, ctx) {
   const bw = Math.max(1.5, Math.min(6, geo.dayW * 0.28)), r = geo.dayW >= 9 ? Math.min(5, bw * 0.9) : 0;
   body.push(`<linearGradient id="sl-night" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${muteDark(SL_BED)}"/><stop offset="1" stop-color="${muteDark(SL_WAKE)}"/></linearGradient>`);
   for (const n of nights) {
-    const x = geo.x(n.day), tip = `${wbDayLabel(n.day)}\nAsleep ${slClock(n.start)} – ${slClock(n.end)}${n.sleep != null ? `\nSlept ${slDur(n.sleep)}` : ""}`;
+    const x = geo.x(n.day), tip = `${tt("{0}\nAsleep {1} – {2}", wbDayLabel(n.day), slClock(n.start), slClock(n.end))}${n.sleep != null ? `\n${tt("Slept {0}", slDur(n.sleep))}` : ""}`;
     // a night cut at an edge has no dot there; one all outside leaves a short mark at the edge
     const from = Math.min(Y(n.start), T + ph - 4), to = Math.max(Y(n.end), from + 4);
     const dot = (v, color) => (r && v >= lo && v <= hi ? `<circle cx="${x.toFixed(2)}" cy="${Y(v).toFixed(1)}" r="${r.toFixed(1)}" fill="${muteDark(color)}"/>` : "");
@@ -425,17 +425,17 @@ function slTimesChart(card, ctx) {
     }
   }
   body.push(`<rect class="wb-frame" x="${SL_L}" y="${T}" width="${geo.pw}" height="${ph}"/><line class="sl-avg-line" x1="${SL_L}" x2="${SL_L + geo.pw}" style="display:none"/>`, slXAxis(ctx, H - B));
-  card.querySelector(".sl-plot").innerHTML = slSvg(ctx, H, "Time of day", body.join(""));
-  slTitle(card, slMoon(), "Bedtime and wake-up",
-    `A line per night from falling asleep (blue) to waking up (amber), in the watch's local time${page.step > 1 ? " (every night, also while the charts above average them)" : ""}. The fine lines: the trend of both, strongly smoothed. A few nights far from the usual hours are cut at the edge; point at one for its times.`);
+  card.querySelector(".sl-plot").innerHTML = slSvg(ctx, H, tt("Time of day"), body.join(""));
+  slTitle(card, slMoon(), tt("Bedtime and wake-up"),
+    ttn(page.step, "A line per night from falling asleep (blue) to waking up (amber), in the watch's local time. The fine lines: the trend of both, strongly smoothed. A few nights far from the usual hours are cut at the edge; point at one for its times.", "A line per night from falling asleep (blue) to waking up (amber), in the watch's local time (every night, also while the charts above average them). The fine lines: the trend of both, strongly smoothed. A few nights far from the usual hours are cut at the edge; point at one for its times."));
   const avgStart = slAvg(nights, (n) => n.start), avgEnd = slAvg(nights, (n) => n.end);
   const late = nights.reduce((b, n) => (!b || n.end > b.end ? n : b), null);
   const early = nights.reduce((b, n) => (!b || n.start < b.start ? n : b), null);
   slPills(card, [
-    { key: "early", label: "Earliest bedtime", value: `${slClock(early.start)} · ${slShort(early.day)}`, color: SL_BED, tip: `Earliest bedtime: ${wbDayLabel(early.day)}`, on: () => ctx.mark([early.day]) },
-    { key: "bed", label: "Avg bedtime", value: slClock(avgStart), color: SL_BED, tip: "Average time of falling asleep", on: (svg) => slLine(svg, Y(avgStart)) },
-    { key: "wake", label: "Avg wake-up", value: slClock(avgEnd), color: SL_WAKE, tip: "Average time of waking up", on: (svg) => slLine(svg, Y(avgEnd)) },
-    { key: "late", label: "Latest wake-up", value: `${slClock(late.end)} · ${slShort(late.day)}`, color: SL_WAKE, tip: `Latest wake-up: ${wbDayLabel(late.day)}`, on: () => ctx.mark([late.day]) },
+    { key: "early", label: tt("Earliest bedtime"), value: `${slClock(early.start)} · ${slShort(early.day)}`, color: SL_BED, tip: tt("Earliest bedtime: {0}", wbDayLabel(early.day)), on: () => ctx.mark([early.day]) },
+    { key: "bed", label: tt("Avg bedtime"), value: slClock(avgStart), color: SL_BED, tip: tt("Average time of falling asleep"), on: (svg) => slLine(svg, Y(avgStart)) },
+    { key: "wake", label: tt("Avg wake-up"), value: slClock(avgEnd), color: SL_WAKE, tip: tt("Average time of waking up"), on: (svg) => slLine(svg, Y(avgEnd)) },
+    { key: "late", label: tt("Latest wake-up"), value: `${slClock(late.end)} · ${slShort(late.day)}`, color: SL_WAKE, tip: tt("Latest wake-up: {0}", wbDayLabel(late.day)), on: () => ctx.mark([late.day]) },
   ], ctx);
 }
 
@@ -460,16 +460,15 @@ function slBreathChart(card, ctx) {
   const rated = data.nights.filter((n) => slDisrupted(n) != null);
   for (const n of rated) {
     const level = slDisrupted(n);
-    body.push(slNightBar(ctx, n.day, T, ph, `${wbDayLabel(n.day)}
-Breathing disruptions: ${SL_DISRUPTION[level][1]}`, Y(level + 1), Y(0) - Y(level + 1), SL_DISRUPTION[level][2]));
+    body.push(slNightBar(ctx, n.day, T, ph, tt("{0}\nBreathing disruptions: {1}", wbDayLabel(n.day), SL_DISRUPTION[level][1]), Y(level + 1), Y(0) - Y(level + 1), SL_DISRUPTION[level][2]));
   }
   body.push(`<rect class="wb-frame" x="${SL_L}" y="${T}" width="${geo.pw}" height="${ph}"/>`, slXAxis(ctx, H - B));
   card.querySelector(".sl-plot").innerHTML = slSvg(ctx, H, "", body.join(""));
-  slTitle(card, metricIcon("respiration_rate", 16), "Breathing disruptions",
-    "Garmin's rating of each night from the changes of Pulse Ox: None, Low, Medium or High. An estimate from the wrist, not a diagnosis; if nights are often above None, ask a doctor.");
+  slTitle(card, metricIcon("respiration_rate", 16), tt("Breathing disruptions"),
+    tt("Garmin's rating of each night from the changes of Pulse Ox: None, Low, Medium or High. An estimate from the wrist, not a diagnosis; if nights are often above None, ask a doctor."));
   slPills(card, SL_DISRUPTION.map(([k, label, color]) => {
     const hit = rated.filter((n) => n.disruption === k);
-    return { key: k, label: k === "NONE" ? "Clear nights" : `${label} nights`, value: num(hit.length), color, tip: `${num(hit.length)} of ${num(rated.length)} rated nights`, on: () => ctx.mark(hit.map((n) => n.day)) };
+    return { key: k, label: k === "NONE" ? tt("Clear nights") : tt("{0} nights", tt(label)), value: num(hit.length), color, tip: tt("{0} of {1} rated nights", num(hit.length), num(rated.length)), on: () => ctx.mark(hit.map((n) => n.day)) };
   }).filter((p) => p.value !== num(0)), ctx);
 }
 
@@ -486,21 +485,20 @@ function slSkinChart(card, ctx) {
   body.push(`<rect x="${SL_L}" y="${Y(SL_SKIN_USUAL).toFixed(1)}" width="${geo.pw}" height="${(Y(-SL_SKIN_USUAL) - Y(SL_SKIN_USUAL)).toFixed(1)}" fill="#43a977" opacity=".13"/>`);
   for (const v of [-top, 0, top]) body.push(`<line class="wb-row-line" x1="${SL_L}" x2="${SL_L + geo.pw}" y1="${Y(v)}" y2="${Y(v)}"/><text class="wb-tick" x="${SL_L - 5}" y="${Y(v)}" text-anchor="end" dominant-baseline="central">${v > 0 ? "+" : ""}${num(v)} °C</text>`);
   for (const n of nights) {
-    body.push(slNightBar(ctx, n.day, T, ph, `${wbDayLabel(n.day)}
-Skin temperature: ${slDegrees(n.skin)} from your usual`,
+    body.push(slNightBar(ctx, n.day, T, ph, tt("{0}\nSkin temperature: {1} from your usual", wbDayLabel(n.day), slDegrees(n.skin)),
       Math.min(Y(n.skin), Y(0)), Math.abs(Y(n.skin) - Y(0)), slSkinColor(n.skin)));
   }
   body.push(`<rect class="wb-frame" x="${SL_L}" y="${T}" width="${geo.pw}" height="${ph}"/>`, slXAxis(ctx, H - B));
   card.querySelector(".sl-plot").innerHTML = slSvg(ctx, H, "", body.join(""));
-  slTitle(card, metricIcon("temperature", 16), "Skin temperature change",
-    `How far the skin was from your own usual during the night, as Garmin gives it. Shaded: within ${num(SL_SKIN_USUAL, 1)} °C. Several nights above it can go with an infection, a warm room, alcohol or hard training.`);
+  slTitle(card, metricIcon("temperature", 16), tt("Skin temperature change"),
+    tt("How far the skin was from your own usual during the night, as Garmin gives it. Shaded: within {0} °C. Several nights above it can go with an infection, a warm room, alcohol or hard training.", num(SL_SKIN_USUAL, 1)));
   const by = (better) => nights.reduce((b, n) => (!b || better(n.skin, b.skin) ? n : b), null);
   const high = by((a, b) => a > b), low = by((a, b) => a < b);
   const out = nights.filter((n) => Math.abs(n.skin) > SL_SKIN_USUAL);
   slPills(card, [
-    { key: "high", label: "Highest", value: slDegrees(high.skin), color: slSkinColor(high.skin), tip: wbDayLabel(high.day), on: () => ctx.mark([high.day]) },
-    { key: "low", label: "Lowest", value: slDegrees(low.skin), color: slSkinColor(low.skin), tip: wbDayLabel(low.day), on: () => ctx.mark([low.day]) },
-    { key: "out", label: "Outside usual", value: num(out.length), color: "#8d99ae", tip: `${num(out.length)} of ${num(nights.length)} measured nights`, on: () => ctx.mark(out.map((n) => n.day)) },
+    { key: "high", label: tt("Highest"), value: slDegrees(high.skin), color: slSkinColor(high.skin), tip: wbDayLabel(high.day), on: () => ctx.mark([high.day]) },
+    { key: "low", label: tt("Lowest"), value: slDegrees(low.skin), color: slSkinColor(low.skin), tip: wbDayLabel(low.day), on: () => ctx.mark([low.day]) },
+    { key: "out", label: tt("Outside usual"), value: num(out.length), color: "#8d99ae", tip: tt("{0} of {1} measured nights", num(out.length), num(nights.length)), on: () => ctx.mark(out.map((n) => n.day)) },
   ], ctx);
 }
 
@@ -510,7 +508,7 @@ function slPick(nights, anchor) {
   document.querySelector(".mark-pop")?.close();
   const pop = document.createElement("div");
   pop.className = "mark-pop";
-  pop.innerHTML = `<div class="mark-pop-head"><b>${slShort(nights[0].day)} – ${wbShort(nights[nights.length - 1].day)}</b><span>score</span></div>
+  pop.innerHTML = `<div class="mark-pop-head"><b>${slShort(nights[0].day)} – ${wbShort(nights[nights.length - 1].day)}</b><span>${tt("score")}</span></div>
     ${nights.map((n) => `<a class="mark-pop-row" href="${slHref(n.day)}">${slMoon(16)}<span class="mark-pop-name">${wbDayLabel(n.day)}<small>${slDur(n.sleep)} · ${slClock(n.start)} – ${slClock(n.end)}</small></span><span class="mark-pop-load">${n.score != null ? num(n.score) : "–"}</span></a>`).join("")}`;
   document.body.append(pop);
   const r = anchor.getBoundingClientRect();
@@ -536,16 +534,16 @@ function sleepList(box, data, params) {
   const dot = (key, text) => `<i class="sl-dot" style="background:${muteDark(slColor(key))}"></i>${text}`;
   const time = (key, label, colour = key) => ({ key, label, num: true, value: (n) => n[key], render: (n) => dot(colour, slDur(n[key])) });
   const columns = [
-    { key: "date", label: "Date", icon: "date", value: (n) => n.day, render: (n) => `<a class="plain-link" href="${slHref(n.day)}">${n.day}</a>` },
-    { key: "score", label: "Score", center: true, cls: "center", value: (n) => n.score, render: (n) => (n.score == null ? "–"
+    { key: "date", label: tt("Date"), icon: "date", value: (n) => n.day, render: (n) => `<a class="plain-link" href="${slHref(n.day)}">${n.day}</a>` },
+    { key: "score", label: tt("Score"), center: true, cls: "center", value: (n) => n.score, render: (n) => (n.score == null ? "–"
       : `<a class="sl-list-score" href="${slHref(n.day)}" style="--d:${(24 + 10 * Math.max(0, Math.min(1, (n.score - 40) / 60))).toFixed(0)}px;background:${slGold(n.score).fill};color:${slGold(n.score).ink}">${num(n.score)}</a>`) },
-    { ...time("sleep", "Sleep time", "duration"), icon: "sleep" },
-    { key: "need", label: "Sleep need", num: true, value: (n) => n.need, render: (n) => slDur(n.need) },
-    { key: "start", label: "Bedtime", num: true, value: (n) => n.start, render: (n) => slClock(n.start) },
-    { key: "end", label: "Wake-up", num: true, value: (n) => n.end, render: (n) => slClock(n.end) },
-    time("deep", "Deep"), time("light", "Light"), time("rem", "REM"), time("awake", "Awake"),
-    { key: "hr", label: "Avg HR", icon: "avg_heart_rate", num: true, value: (n) => n.hr, render: (n) => (n.hr == null ? "–" : `${num(n.hr)} bpm`) },
-    { key: "stress", label: "Stress", num: true, value: (n) => n.stress, render: (n) => (n.stress == null ? "–" : dot("stress", num(n.stress))) },
+    { ...time("sleep", tt("Sleep time"), "duration"), icon: "sleep" },
+    { key: "need", label: tt("Sleep need"), num: true, value: (n) => n.need, render: (n) => slDur(n.need) },
+    { key: "start", label: tt("Bedtime"), num: true, value: (n) => n.start, render: (n) => slClock(n.start) },
+    { key: "end", label: tt("Wake-up"), num: true, value: (n) => n.end, render: (n) => slClock(n.end) },
+    time("deep", tt("Deep")), time("light", tt("Light")), time("rem", "REM"), time("awake", tt("Awake")),
+    { key: "hr", label: tt("Avg HR"), icon: "avg_heart_rate", num: true, value: (n) => n.hr, render: (n) => (n.hr == null ? "–" : `${num(n.hr)} bpm`) },
+    { key: "stress", label: tt("Stress"), num: true, value: (n) => n.stress, render: (n) => (n.stress == null ? "–" : dot("stress", num(n.stress))) },
   ].map((c) => ({ ...c, sort: true }));
   const by = columns.find((c) => c.key === params.sort) || columns[0], way = params.dir === "asc" ? 1 : -1;
   const rows = [...data.nights].sort((a, b) => {
@@ -561,15 +559,15 @@ function sleepList(box, data, params) {
 
 // Where a night came from, when not from Garmin Connect alone (pointing at its times)
 const SL_SOURCE = {
-  fit: "From the watch's sleep file.",
-  "garmin+fit": "Score and times from Garmin Connect, curves from the watch's files.",
+  fit: tt("From the watch's sleep file."),
+  "garmin+fit": tt("Score and times from Garmin Connect, curves from the watch's files."),
 };
 
 async function renderSleepNight(day) {
   const { night } = await api(`wellbeing/sleep/${encodeURIComponent(day || "")}?` + new URLSearchParams({ person: CURRENT }));
-  const back = backFrom("night", "#/sleep/list", "Sleep list");
+  const back = backFrom("night", "#/sleep/list", tt("Sleep list"));
   if (!night) {
-    view.innerHTML = `${back}<div class="card">${hint("No sleep data of this night.")}</div>`;
+    view.innerHTML = `${back}<div class="card">${hint(tt("No sleep data of this night."))}</div>`;
     return;
   }
   view.innerHTML = `${back}<div class="night-page">
@@ -691,11 +689,11 @@ function slScoreTile(n) {
   };
   const side = (day, mid, word) => {
     const a = day && by.get(day);
-    return a?.score != null ? `<a href="${slHref(day)}" ${slNight(day)} class="night-ghost" data-tip="${esc(`${word}: ${wbDayLabel(day)}, score ${num(a.score)}`)}">${draw(a, mid, 0.58, false)}</a><text class="night-faint" x="${mid}" y="200" text-anchor="middle">${word.toLowerCase()}</text>` : "";
+    return a?.score != null ? `<a href="${slHref(day)}" ${slNight(day)} class="night-ghost" data-tip="${esc(tt("{0}: {1}, score {2}", tt(word), wbDayLabel(day), num(a.score)))}">${draw(a, mid, 0.58, false)}</a><text class="night-faint" x="${mid}" y="200" text-anchor="middle">${word.toLowerCase()}</text>` : "";
   };
-  const rating = n.rating ? n.rating[0] + n.rating.slice(1).toLowerCase() : "";
-  return slTile("score night-parts", "Sleep score", "Garmin's score of the night and its parts, rated Poor to Excellent: duration, deep, light, REM, awakenings, restlessness, stress. Point at a line: what is behind it lights up. Faint: the night before (left) and after (right).",
-    slSvgBox(260, 212, `${side(n.prev, 34, "Night before")}${side(n.next, 226, "Night after")}${draw(n, 130, 1, true)}<text class="wb-xtitle" x="130" y="204" text-anchor="middle">${rating}</text>`, "0 12 260 200"));
+  const rating = n.rating ? tt(n.rating[0] + n.rating.slice(1).toLowerCase()) : "";
+  return slTile("score night-parts", tt("Sleep score"), tt("Garmin's score of the night and its parts, rated Poor to Excellent: duration, deep, light, REM, awakenings, restlessness, stress. Point at a line: what is behind it lights up. Faint: the night before (left) and after (right)."),
+    slSvgBox(260, 212, `${side(n.prev, 34, tt("Night before"))}${side(n.next, 226, tt("Night after"))}${draw(n, 130, 1, true)}<text class="wb-xtitle" x="130" y="204" text-anchor="middle">${rating}</text>`, "0 12 260 200"));
 }
 
 // The time asleep, large; faint beside it the share of the nights around that it beat and that
@@ -707,10 +705,10 @@ function slDurationTile(n) {
   const all = [...others.map((a) => a.sleep), n.sleep], lo = Math.min(...all), hi = Math.max(...all);
   const at = (v) => (hi > lo ? 2 + ((v - lo) / (hi - lo)) * 96 : 50).toFixed(1);
   const side = (word, count) => (others.length ? `<div class="night-side"><b>${num((count / others.length) * 100)} %</b><small>${word}</small></div>` : "<div></div>");
-  const strip = others.length ? `<div class="night-bottom"><div class="night-strip">${others.map((a) => `<a href="${slHref(a.day)}" ${slNight(a.day)} style="left:${at(a.sleep)}%" data-tip="${esc(`${wbDayLabel(a.day)}: ${slDur(a.sleep)}`)}"></a>`).join("")}<u ${slNight(n.day)} style="left:${at(n.sleep)}%;background:${muteDark(slColor("duration"))}" data-tip="${esc(`This night: ${slDur(n.sleep)}`)}"></u></div>
-    <div class="night-bar-ends"><div><small>Shortest</small><b>${slDur(lo)}</b></div><div><small>nights before: ${num(before.length)}</small><span>nights after: ${num(after.length)}</span></div><div><small>Longest</small><b>${slDur(hi)}</b></div></div></div>` : "";
-  return slTile("time", "Sleep time", "The time asleep against the nights around it (up to 30 before and 30 after): the share it was longer than and the share it was shorter than. The tall mark: this night.",
-    `<div class="night-middle"><div class="night-duration" style="--c:${muteDark(slColor("duration"))}">${side("longer than", longer)}<div class="night-main"><b>${slDur(n.sleep)}</b><small>asleep</small></div>${side("shorter than", shorter)}</div></div>${strip}`, slMoon(), ' data-part="duration"');
+  const strip = others.length ? `<div class="night-bottom"><div class="night-strip">${others.map((a) => `<a href="${slHref(a.day)}" ${slNight(a.day)} style="left:${at(a.sleep)}%" data-tip="${esc(`${wbDayLabel(a.day)}: ${slDur(a.sleep)}`)}"></a>`).join("")}<u ${slNight(n.day)} style="left:${at(n.sleep)}%;background:${muteDark(slColor("duration"))}" data-tip="${esc(tt("This night: {0}", slDur(n.sleep)))}"></u></div>
+    <div class="night-bar-ends"><div><small>${tt("Shortest")}</small><b>${slDur(lo)}</b></div><div><small>${tt("nights before: {0}", num(before.length))}</small><span>${tt("nights after: {0}", num(after.length))}</span></div><div><small>${tt("Longest")}</small><b>${slDur(hi)}</b></div></div></div>` : "";
+  return slTile("time", tt("Sleep time"), tt("The time asleep against the nights around it (up to 30 before and 30 after): the share it was longer than and the share it was shorter than. The tall mark: this night."),
+    `<div class="night-middle"><div class="night-duration" style="--c:${muteDark(slColor("duration"))}">${side(tt("longer than"), longer)}<div class="night-main"><b>${slDur(n.sleep)}</b><small>${tt("asleep")}</small></div>${side(tt("shorter than"), shorter)}</div></div>${strip}`, slMoon(), ' data-part="duration"');
 }
 
 // Sleep need and sleep on one bar: filled up to the smaller of the two, the rest the shortfall
@@ -718,9 +716,9 @@ function slDurationTile(n) {
 function slNeedTile(n) {
   if (n.need == null || n.sleep == null) return "";
   const diff = n.sleep - n.need, short = diff < 0, small = Math.min(n.sleep, n.need), large = Math.max(n.sleep, n.need);
-  const ends = (short ? [["Slept", n.sleep], ["Needed", n.need]] : [["Needed", n.need], ["Slept", n.sleep]]);
-  return slTile("need", "Sleep need", "The time asleep against the sleep Garmin recommended for this night.",
-    `<div class="night-middle"><div class="night-big ${diff < -900 ? "short" : "ok"}">${diff >= 0 ? "+" : "−"}${slDur(Math.abs(diff))}<small>${diff >= 0 ? "over the need" : "short of the need"}${n.nap ? ` · naps ${slDur(n.nap)}` : ""}</small></div></div>
+  const ends = (short ? [[tt("Slept"), n.sleep], [tt("Needed"), n.need]] : [[tt("Needed"), n.need], [tt("Slept"), n.sleep]]);
+  return slTile("need", tt("Sleep need"), tt("The time asleep against the sleep Garmin recommended for this night."),
+    `<div class="night-middle"><div class="night-big ${diff < -900 ? "short" : "ok"}">${diff >= 0 ? "+" : "−"}${slDur(Math.abs(diff))}<small>${diff >= 0 ? tt("over the need") : tt("short of the need")}${n.nap ? ` · ${tt("naps {0}", slDur(n.nap))}` : ""}</small></div></div>
     <div class="night-bottom"><div class="night-need${short ? " short" : " over"}" style="--c:${muteDark(slColor("duration"))}"><i style="width:${((small / large) * 100).toFixed(1)}%"></i><em></em></div>
     <div class="night-bar-ends">${ends.map(([label, v]) => `<div><small>${label}</small><b>${slDur(v)}</b></div>`).join("")}</div></div>`);
 }
@@ -728,7 +726,7 @@ function slNeedTile(n) {
 // Where this night lies in the cloud of the nights around it: when they fell asleep (across)
 // against when they woke up (up). Drawn by slDrawCloud, as large as the card has room.
 function slTimesTile(n) {
-  return slTile("times", "Bedtime and wake-up", "Every night is a dot: further right fell asleep later, higher woke up later. The large dot is this night, the others up to 30 before it (filled) and 30 after (hollow); shaded: the middle half of them.",
+  return slTile("times", tt("Bedtime and wake-up"), tt("Every night is a dot: further right fell asleep later, higher woke up later. The large dot is this night, the others up to 30 before it (filled) and 30 after (hollow); shaded: the middle half of them."),
     `<div class="night-cloud"></div>`);
 }
 
@@ -751,16 +749,16 @@ function slDrawCloud(box, n) {
   for (let v = y0; v <= y1; v += ey) body.push(`<line class="wb-row-line" x1="${L}" x2="${L + pw}" y1="${Y(v)}" y2="${Y(v)}"/>${Math.abs(Y(v) - my) < 12 ? "" : `<text class="wb-tick sl-time" x="${L - 5}" y="${Y(v)}" text-anchor="end" dominant-baseline="central">${slTick(v)}</text>`}`);
   if (others.length > 4) {
     const quart = (key, q) => { const v = others.map((a) => a[key]).sort((p, r) => p - r); return v[Math.round((v.length - 1) * q)]; };
-    body.push(`<rect class="night-usual" x="${X(quart("start", 0.25))}" y="${Y(quart("end", 0.75))}" width="${X(quart("start", 0.75)) - X(quart("start", 0.25))}" height="${Y(quart("end", 0.25)) - Y(quart("end", 0.75))}" rx="8" data-tip="Where the middle half of the nights around lies, in both times"/>`);
+    body.push(`<rect class="night-usual" x="${X(quart("start", 0.25))}" y="${Y(quart("end", 0.75))}" width="${X(quart("start", 0.75)) - X(quart("start", 0.25))}" height="${Y(quart("end", 0.25)) - Y(quart("end", 0.75))}" rx="8" data-tip="${tt("Where the middle half of the nights around lies, in both times")}"/>`);
   }
-  for (const [x, y, anchor, text] of [[L + 6, T + ph - 7, "start", "early to bed · early up"], [L + pw - 6, T + ph - 7, "end", "late to bed · early up"],
-    [L + 6, T + 13, "start", "early to bed · late up"], [L + pw - 6, T + 13, "end", "late to bed · late up"]]) body.push(`<text class="night-corner" x="${x}" y="${y}" text-anchor="${anchor}">${text}</text>`);
+  for (const [x, y, anchor, text] of [[L + 6, T + ph - 7, "start", tt("early to bed · early up")], [L + pw - 6, T + ph - 7, "end", tt("late to bed · early up")],
+    [L + 6, T + 13, "start", tt("early to bed · late up")], [L + pw - 6, T + 13, "end", tt("late to bed · late up")]]) body.push(`<text class="night-corner" x="${x}" y="${y}" text-anchor="${anchor}">${text}</text>`);
   for (const a of others) {
     body.push(`<a href="${slHref(a.day)}"><circle ${slNight(a.day)} class="night-dot ${a.day < n.day ? "before" : "after"}" cx="${X(a.start).toFixed(1)}" cy="${Y(a.end).toFixed(1)}" r="4" data-tip="${esc(`${wbDayLabel(a.day)}\n${slClock(a.start)} – ${slClock(a.end)}`)}"/></a>`);
   }
-  body.push(`<path class="night-cross" d="M${mx},${T + ph}V${my}H${L}"/><circle class="night-halo" cx="${mx}" cy="${my}" r="13"/><circle ${slNight(n.day)} class="night-me" cx="${mx}" cy="${my}" r="6.5" data-tip="${esc(`This night\n${slClock(n.start)} – ${slClock(n.end)}`)}"/>
+  body.push(`<path class="night-cross" d="M${mx},${T + ph}V${my}H${L}"/><circle class="night-halo" cx="${mx}" cy="${my}" r="13"/><circle ${slNight(n.day)} class="night-me" cx="${mx}" cy="${my}" r="6.5" data-tip="${esc(tt("This night\n{0} – {1}", slClock(n.start), slClock(n.end)))}"/>
     <text class="night-me-text" x="${mx}" y="${T + ph + 12}" text-anchor="middle">${slTick(n.start)}</text><text class="night-me-text" x="${L - 5}" y="${my}" text-anchor="end" dominant-baseline="central">${slTick(n.end)}</text>
-    <text class="wb-xtitle" x="${L + pw / 2}" y="${H - 2}" text-anchor="middle">Fell asleep</text><text class="wb-xtitle" transform="translate(9 ${T + ph / 2}) rotate(-90)" text-anchor="middle">Woke up</text>`);
+    <text class="wb-xtitle" x="${L + pw / 2}" y="${H - 2}" text-anchor="middle">${tt("Fell asleep")}</text><text class="wb-xtitle" transform="translate(9 ${T + ph / 2}) rotate(-90)" text-anchor="middle">${tt("Woke up")}</text>`);
   box.innerHTML = `<svg class="wb-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${body.join("")}</svg>`;
 }
 
@@ -779,20 +777,20 @@ function slStagesTile(n) {
   const columns = stages.map((s) => {
     const awake = s.key === "awake", count = n.awakenings;
     const below = awake
-      ? (count == null ? "" : `<small>${num(count)} ${count === 1 ? "awakening" : "awakenings"}</small><span class="night-dots">${[...Array(Math.min(count, 12))].map(() => `<i style="background:${s.color}"></i>`).join("")}</span>`)
-      : (s.lo != null ? `<small>ideal ${num(s.lo)}–${num(s.hi)} %</small>` : "");
-    const tip = `${s.label}: ${slDur(n[s.key] ?? 0)}, ${num(s.share)} % of the ${awake ? "time in bed" : "sleep"}${s.lo != null ? `\nGarmin's ideal ${num(s.lo)}–${num(s.hi)} %` : ""}`;
+      ? (count == null ? "" : `<small>${ttn(count, "{0} awakening", "{0} awakenings", num(count))}</small><span class="night-dots">${[...Array(Math.min(count, 12))].map(() => `<i style="background:${s.color}"></i>`).join("")}</span>`)
+      : (s.lo != null ? `<small>${tt("ideal {0}–{1} %", num(s.lo), num(s.hi))}</small>` : "");
+    const tip = `${tt("{0}: {1}, {2} % of the {3}", tt(s.label), slDur(n[s.key] ?? 0), num(s.share), awake ? tt("time in bed") : tt("sleep"))}${s.lo != null ? `\n${tt("Garmin's ideal {0}–{1} %", num(s.lo), num(s.hi))}` : ""}`;
     return `<div class="night-stage" data-part="${awake ? "awakenings" : s.key}" style="--c:${s.color}" data-tip="${esc(tip)}"><b>${slDur(n[s.key] ?? 0)}</b>
       <div class="night-column">${s.lo != null ? `<em style="bottom:${at(s.lo)}%;height:${at(s.hi - s.lo)}%"></em>` : ""}<i style="height:${at(s.share)}%"></i><u style="bottom:${at(s.share)}%">${num(s.share)} %</u></div>
       <span>${s.label}</span><div class="night-below">${below}</div></div>`;
   }).join("");
-  return slTile("stages night-parts", "Sleep stages", "Each stage: its time, and its share of the sleep as a column (the time awake: of the time in bed), all on one scale. The dashed box is Garmin's ideal range.",
+  return slTile("stages night-parts", tt("Sleep stages"), tt("Each stage: its time, and its share of the sleep as a column (the time awake: of the time in bed), all on one scale. The dashed box is Garmin's ideal range."),
     `<div class="night-stages">${columns}</div>`);
 }
 
 // Stress of the night on a half circle of its four levels, under it the nights around.
 const SL_STRESS_ZONES = [[0, 25, "#5b8def"], [25, 50, "#f0c04a"], [50, 75, "#f08a3a"], [75, 100, "#e5484d"]];
-const SL_STRESS_NAMES = ["Rest", "Low", "Medium", "High"];
+const SL_STRESS_NAMES = [tt("Rest"), tt("Low"), tt("Medium"), tt("High")];
 // the one rule that puts a stress value in its level (Garmin: 0–25, 26–50, 51–75, 76–100): tiles,
 // gauges, summaries and the line of a night all use it
 const slStressZone = (v) => SL_STRESS_ZONES.find(([, hi]) => Math.round(v) <= hi) || SL_STRESS_ZONES[3];
@@ -808,32 +806,32 @@ function slStressTile(n) {
   const body = [
     ...SL_STRESS_ZONES.map(([a, b, c]) => `<path class="night-arc" d="${arc(a + 0.6, b - 0.6)}" stroke="${c}" opacity=".22"/>`),
     `<path class="night-arc" d="${arc(0, Math.max(1, n.stress))}" stroke="${zone[2]}"/>`,
-    p?.lo != null ? `<path class="night-ideal" d="${arc(p.lo, p.hi, r + 13)}" data-tip="${esc(`Garmin's ideal: ${num(p.lo)}–${num(p.hi)}`)}"/>` : "",
+    p?.lo != null ? `<path class="night-ideal" d="${arc(p.lo, p.hi, r + 13)}" data-tip="${esc(tt("Garmin's ideal: {0}–{1}", num(p.lo), num(p.hi)))}"/>` : "",
     `<circle cx="${mx}" cy="${my}" r="8" fill="var(--surface)" stroke="${zone[2]}" stroke-width="4"/>`,
-    `<text class="night-gauge-value" x="${cx}" y="${cy - 16}" text-anchor="middle" fill="${zone[2]}">${num(n.stress)}</text><text class="wb-xtitle" x="${cx}" y="${cy + 3}" text-anchor="middle">${p ? SL_LEVELS[p.level] : "average"}</text>`,
+    `<text class="night-gauge-value" x="${cx}" y="${cy - 16}" text-anchor="middle" fill="${zone[2]}">${num(n.stress)}</text><text class="wb-xtitle" x="${cx}" y="${cy + 3}" text-anchor="middle">${p ? SL_LEVELS[p.level] : tt("average")}</text>`,
     `<text class="wb-tick" x="${cx - r}" y="${cy + 16}" text-anchor="middle">0</text><text class="wb-tick" x="${cx + r}" y="${cy + 16}" text-anchor="middle">100</text>`,
   ].join("");
   const before = slBefore(n, "stress"), after = slAfter(n, "stress"), list = [...before, n, ...after];
   const top = Math.max(...list.map((a) => a.stress), 1);
-  const bars = list.length > 1 ? `<div class="night-history">${list.map((a) => `<a href="${slHref(a.day)}" ${slNight(a.day)} class="${a.day === n.day ? "now" : ""}" data-tip="${esc(`${a.day === n.day ? "This night" : wbDayLabel(a.day)}: ${num(a.stress)}`)}"><i style="height:${Math.max(6, (a.stress / top) * 100).toFixed(0)}%${a.day === n.day ? `;background:${SL_NOW}` : ""}"></i></a>`).join("")}</div>
-    <div class="night-history-ends"><small>${before.length ? "nights before" : ""}</small><small>${after.length ? "nights after" : ""}</small></div>` : "";
-  return slTile("stress", "Stress", "Average stress during the sleep (0–100, lower is calmer). The outer green arc: Garmin's ideal range. Columns: up to 30 nights before and 30 after, orange: this one.",
+  const bars = list.length > 1 ? `<div class="night-history">${list.map((a) => `<a href="${slHref(a.day)}" ${slNight(a.day)} class="${a.day === n.day ? "now" : ""}" data-tip="${esc(`${a.day === n.day ? tt("This night") : wbDayLabel(a.day)}: ${num(a.stress)}`)}"><i style="height:${Math.max(6, (a.stress / top) * 100).toFixed(0)}%${a.day === n.day ? `;background:${SL_NOW}` : ""}"></i></a>`).join("")}</div>
+    <div class="night-history-ends"><small>${before.length ? tt("nights before") : ""}</small><small>${after.length ? tt("nights after") : ""}</small></div>` : "";
+  return slTile("stress", tt("Stress"), tt("Average stress during the sleep (0–100, lower is calmer). The outer green arc: Garmin's ideal range. Columns: up to 30 nights before and 30 after, orange: this one."),
     `<div class="night-middle">${slSvgBox(220, 120, body)}</div>${slStressLegend()}${bars}`, DAY_CONTENT.stress[2](), ' data-part="stress"');
 }
 
 // A value of the night among the nights around it: each night an error bar from its lowest to
 // its highest value with a dot at its average; this one bold, with the two numbers.
 const SL_RANGES = {
-  hr: { title: "Heart rate", unit: "bpm", color: "#e5737a", tip: "heart rate", icon: () => metricIcon("heart_rate", 18) },
-  resp: { title: "Respiration", unit: "brpm", color: "#2fa8bd", tip: "breathing rate", icon: () => metricIcon("respiration_rate", 18) },
-  spo2: { title: "Pulse Ox", unit: "%", color: "#7f86f0", tip: "blood oxygen (SpO2)", icon: () => metricIcon("muscle_oxygen", 18) },
+  hr: { title: tt("Heart rate"), unit: "bpm", color: "#e5737a", tip: tt("heart rate"), icon: () => metricIcon("heart_rate", 18) },
+  resp: { title: tt("Respiration"), unit: "brpm", color: "#2fa8bd", tip: tt("breathing rate"), icon: () => metricIcon("respiration_rate", 18) },
+  spo2: { title: tt("Pulse Ox"), unit: "%", color: "#7f86f0", tip: tt("blood oxygen (SpO2)"), icon: () => metricIcon("muscle_oxygen", 18) },
 };
 const SL_POINTS = 30; // nights a range card shows beside this one: 15 before and 15 after
 function slRangeTile(n, key, extra = "", cls = "") {
   const m = SL_RANGES[key], avg = n[key];
   if (avg == null) return "";
-  return slTile(`range ${key} ${cls}`, m.title, `The ${m.tip} of the night among the nights around it (15 before and 15 after, else more of one side): each a line from its lowest to its highest value with a dot at its average. Bold: this night.`,
-    `<div class="night-range-head"><b style="color:${m.color}">${num(avg)}</b> <span>${m.unit}</span><small>night average</small></div><div class="night-plot" data-range="${key}"></div>${extra}`, m.icon());
+  return slTile(tt("range {0} {1}", key, cls), m.title, tt("The {0} of the night among the nights around it (15 before and 15 after, else more of one side): each a line from its lowest to its highest value with a dot at its average. Bold: this night.", tt(m.tip)),
+    `<div class="night-range-head"><b style="color:${m.color}">${num(avg)}</b> <span>${m.unit}</span><small>${tt("night average")}</small></div><div class="night-plot" data-range="${key}"></div>${extra}`, m.icon());
 }
 
 // drawn as large as its card has room
@@ -860,7 +858,7 @@ function slDrawRange(box, n, key) {
   let now = "";
   list.forEach((a, i) => {
     const me = a.day === n.day, x = X(i).toFixed(1), whole = a.lo != null && a.hi != null;
-    const tip = `${me ? "This night" : wbDayLabel(a.day)}: ${num(a.avg)} ${m.unit} on average${whole ? `\nfrom ${num(a.lo)} to ${num(a.hi)}` : ""}`;
+    const tip = `${tt("{0}: {1} {2} on average", me ? tt("This night") : wbDayLabel(a.day), num(a.avg), tt(m.unit))}${whole ? `\n${tt("from {0} to {1}", num(a.lo), num(a.hi))}` : ""}`;
     const cap = (v) => `<line x1="${+x - 4}" x2="${+x + 4}" y1="${Y(v)}" y2="${Y(v)}"/>`;
     const g = `<a href="${slHref(a.day)}" ${slNight(a.day)} class="night-point${me ? " now" : ""}" style="--p:${m.color}" data-tip="${esc(tip)}"><rect x="${(+x - Math.max(3, gap / 2)).toFixed(1)}" y="${T}" width="${Math.max(6, gap).toFixed(1)}" height="${H - T - B}" fill="transparent"/>
       ${whole ? `<g class="night-whisker"><line x1="${x}" x2="${x}" y1="${Y(a.hi)}" y2="${Y(a.lo)}"/>${me ? cap(a.hi) + cap(a.lo) : ""}</g>` : ""}<circle cx="${x}" cy="${Y(a.avg)}" r="${me ? 5 : 2.5}"/>
@@ -872,10 +870,10 @@ function slDrawRange(box, n, key) {
 }
 
 // Respiration, and under it how strongly Garmin saw the breathing disturbed.
-const SL_DISRUPTION = [["NONE", "None", "#43a977"], ["LOW", "Low", "#c9b037"], ["MEDIUM", "Medium", "#ef8f35"], ["HIGH", "High", "#e5484d"]];
+const SL_DISRUPTION = [["NONE", tt("None"), "#43a977"], ["LOW", tt("Low"), "#c9b037"], ["MEDIUM", tt("Medium"), "#ef8f35"], ["HIGH", tt("High"), "#e5484d"]];
 function slRespTile(n) {
   const now = SL_DISRUPTION.find(([k]) => k === n.disruption);
-  const block = !n.disruption ? "" : `<div class="night-disruption" data-tip="How strongly Garmin saw breathing disturbed during the night (from the changes of Pulse Ox)."><span>Breathing disruptions <b style="color:${now?.[2] || "var(--muted)"}">${now?.[1] || "not measurable"}</b></span><span>${SL_DISRUPTION.map(([k, , color]) => `<i class="${k === n.disruption ? "on" : ""}" style="--c:${color}"></i>`).join("")}</span></div>`;
+  const block = !n.disruption ? "" : `<div class="night-disruption" data-tip="${tt("How strongly Garmin saw breathing disturbed during the night (from the changes of Pulse Ox).")}"><span>${tt("Breathing disruptions <b style=\"color:{0}\">{1}</b>", now?.[2] || "var(--muted)", now?.[1] || tt("not measurable"))}</span><span>${SL_DISRUPTION.map(([k, , color]) => `<i class="${k === n.disruption ? "on" : ""}" style="--c:${color}"></i>`).join("")}</span></div>`;
   return slRangeTile(n, "resp", block);
 }
 
@@ -885,9 +883,9 @@ const slSkinSide = (v) => muteDark(v > 0 ? "#f76707" : v < 0 ? "#1c7ed6" : "#868
 function slSkinTile(n) {
   if (n.skin == null) return "";
   const usual = wbAvg(n.around.filter((a) => a.skin != null), (a) => a.skin);
-  return slTile("skin", "Skin temperature", "How far the skin was from your own usual during the night (Garmin Connect, signed in): orange warmer, blue cooler. Dashed: 0,5 °C either side. Columns: this night and up to 4 before and 4 after.",
-    `<div class="night-range-head"><b style="color:${slSkinSide(n.skin)}">${slDegrees(n.skin)}</b><small>from your usual</small></div><div class="night-plot night-skin"></div>
-     <div class="night-note">${usual != null ? `Nights around: ${slDegrees(Math.round(usual * 10) / 10)} on average` : "No other night measured yet"}</div>`, metricIcon("temperature", 18));
+  return slTile("skin", tt("Skin temperature"), tt("How far the skin was from your own usual during the night (Garmin Connect, signed in): orange warmer, blue cooler. Dashed: 0,5 °C either side. Columns: this night and up to 4 before and 4 after."),
+    `<div class="night-range-head"><b style="color:${slSkinSide(n.skin)}">${slDegrees(n.skin)}</b><small>${tt("from your usual")}</small></div><div class="night-plot night-skin"></div>
+     <div class="night-note">${usual != null ? tt("Nights around: {0} on average", slDegrees(Math.round(usual * 10) / 10)) : tt("No other night measured yet")}</div>`, metricIcon("temperature", 18));
 }
 
 // drawn as large as its card has room: a column from zero per night, by date; all columns equally
@@ -907,7 +905,7 @@ function slDrawSkin(box, n) {
   list.forEach((a, i) => {
     const me = a.day === n.day, x = from + slot * (i + 0.5), color = slSkinSide(a.skin);
     const y = Math.min(Y(a.skin), Y(0)), h = Math.max(3, Math.abs(Y(a.skin) - Y(0)));
-    body.push(`<a href="${slHref(a.day)}" ${slNight(a.day)} class="night-warm${me ? " now" : ""}" data-tip="${esc(`${me ? "This night" : wbDayLabel(a.day)}: ${slDegrees(a.skin)}`)}">
+    body.push(`<a href="${slHref(a.day)}" ${slNight(a.day)} class="night-warm${me ? " now" : ""}" data-tip="${esc(`${me ? tt("This night") : wbDayLabel(a.day)}: ${slDegrees(a.skin)}`)}">
       <rect class="slot" x="${x - slot / 2}" y="0" width="${slot}" height="${H}" rx="6"/>
       <rect class="column" x="${x - wide / 2}" y="${y}" width="${wide}" height="${h}" rx="3" fill="${color}"/>
       ${me ? `<text x="${x}" y="${a.skin < 0 ? y + h + 13 : y - 5}" text-anchor="middle">${a.skin > 0 ? "+" : ""}${num(a.skin, 1)}</text>
@@ -929,15 +927,15 @@ function slRestlessTile(n) {
   const earlier = Math.min(before.length, 2 * SL_STRIPS - later);
   const strip = (a) => {
     const me = a.day === n.day, strong = a.restless.filter(([, level]) => slMove(level) === "strong").length;
-    return `<a href="${slHref(a.day)}" ${slNight(a.day)} class="night-moves${me ? " now" : ""}" data-tip="${esc(`${me ? "This night" : wbDayLabel(a.day)}: ${num(a.restless.length)} restless moments, ${num(strong)} with strong movement`)}"><small>${slShort(a.day)}</small><span>${a.restless.map(([x, level]) => `<i class="${slMove(level)}" style="left:${(x * 100).toFixed(1)}%"></i>`).join("")}</span><b>${num(a.restless.length)}</b></a>`;
+    return `<a href="${slHref(a.day)}" ${slNight(a.day)} class="night-moves${me ? " now" : ""}" data-tip="${esc(tt("{0}: {1} restless moments, {2} with strong movement", me ? tt("This night") : wbDayLabel(a.day), num(a.restless.length), num(strong)))}"><small>${slShort(a.day)}</small><span>${a.restless.map(([x, level]) => `<i class="${slMove(level)}" style="left:${(x * 100).toFixed(1)}%"></i>`).join("")}</span><b>${num(a.restless.length)}</b></a>`;
   };
   const list = [...before.slice(before.length - earlier), n, ...after.slice(0, later)];
-  return slTile("restless", "Restlessness", "The restless moments Garmin saw (Garmin Connect, signed in). A strip a night from falling asleep (left) to waking (right), a mark a moment, coloured by the movement in that minute (grey light, orange medium, red strong). The tinted strip: this night.",
-    `<div class="night-range-head"><b>${num(n.restless.length)}</b><small>${usual != null ? `usually ${num(Math.round(usual))}` : "restless moments"}</small></div>
+  return slTile("restless", tt("Restlessness"), tt("The restless moments Garmin saw (Garmin Connect, signed in). A strip a night from falling asleep (left) to waking (right), a mark a moment, coloured by the movement in that minute (grey light, orange medium, red strong). The tinted strip: this night."),
+    `<div class="night-range-head"><b>${num(n.restless.length)}</b><small>${usual != null ? tt("usually {0}", num(Math.round(usual))) : tt("restless moments")}</small></div>
      <div class="night-middle">${list.map(strip).join("")}</div>`, slMoon(), ' data-part="restlessness"');
 }
 
-const SL_HRV_STATUS = { BALANCED: "Balanced", UNBALANCED: "Unbalanced", LOW: "Low", POOR: "Poor" };
+const SL_HRV_STATUS = { BALANCED: tt("Balanced"), UNBALANCED: tt("Unbalanced"), LOW: tt("Low"), POOR: tt("Poor") };
 function slHrvTile(n) {
   const h = n.hrv;
   if (h.night == null) return "";
@@ -948,10 +946,10 @@ function slHrvTile(n) {
   // the colours of the chart beside: red below the balanced range, blue from it on
   const red = muteDark("#e5737a"), blue = muteDark("#7aa7e8"), below = band && h.night < band[0];
   const track = band ? `linear-gradient(90deg, color-mix(in srgb, ${red} 35%, var(--surface)) 0 ${at(band[0])}%, ${blue} ${at(band[0])}% ${at(band[1])}%, color-mix(in srgb, ${blue} 30%, var(--surface)) ${at(band[1])}% 100%)` : "var(--surface-2)";
-  return slTile("hrv", "HRV", "Average heart rate variability of the night. On the scale: red below your balanced range (Garmin's baseline), full blue the range; the status compares the last 7 nights with it.",
-    `<div class="night-middle"><div class="night-big" style="color:${below ? red : blue}">${num(h.night)}<span> ms</span><small>${SL_HRV_STATUS[h.status] ? `Status: ${SL_HRV_STATUS[h.status]}` : "night average"}</small></div>
+  return slTile("hrv", "HRV", tt("Average heart rate variability of the night. On the scale: red below your balanced range (Garmin's baseline), full blue the range; the status compares the last 7 nights with it."),
+    `<div class="night-middle"><div class="night-big" style="color:${below ? red : blue}">${num(h.night)}<span> ms</span><small>${SL_HRV_STATUS[h.status] ? tt("Status: {0}", SL_HRV_STATUS[h.status]) : tt("night average")}</small></div>
     <div class="night-gauge" style="background:${track}"><u style="left:${at(h.night)}%;border-color:${below ? red : blue}"></u></div><div class="night-ends"><small>${num(min)}</small><small>${num(max)} ms</small></div>
-    <div class="night-note">${band ? `Balanced ${num(band[0])}–${num(band[1])} ms` : ""}${h.week != null ? ` · 7 nights ${num(h.week)} ms` : ""}</div></div>`, metricIcon("hrv", 18));
+    <div class="night-note">${band ? tt("Balanced {0}–{1} ms", num(band[0]), num(band[1])) : ""}${h.week != null ? ` · ${tt("7 nights {0} ms", num(h.week))}` : ""}</div></div>`, metricIcon("hrv", 18));
 }
 
 // Body Battery: a large battery filled up to the wake-up level, what the night charged bright.
@@ -961,9 +959,9 @@ function slBatteryTile(n) {
   if (wake == null) return "";
   const before = gained != null ? Math.max(0, wake - gained) : null;
   const value = (key, label, text) => `<div class="night-charge ${key}" data-bb="${key}"><b>${text}</b><small>${label}</small></div>`;
-  return slTile("battery", "Body Battery", "Body Battery: what was left at bedtime, what the sleep charged and what you woke up with (0–100).",
+  return slTile("battery", tt("Body Battery"), tt("Body Battery: what was left at bedtime, what the sleep charged and what you woke up with (0–100)."),
     `<div class="night-cell"><i class="was" data-bb="before" style="height:${before ?? wake}%"></i>${gained != null ? `<i class="gain" data-bb="gain" style="bottom:${before}%;height:${Math.max(0, wake - before)}%"></i>` : ""}<u data-bb="wake" style="bottom:${wake}%"></u></div>
-    <div class="night-charges">${before != null ? value("before", "at bedtime", num(before)) : ""}${gained != null ? value("gain", "charged", `+${num(gained)}`) : ""}${value("wake", "at wake-up", num(wake))}</div>`, DAY_CONTENT.body_battery[2]());
+    <div class="night-charges">${before != null ? value("before", tt("at bedtime"), num(before)) : ""}${gained != null ? value("gain", tt("charged"), `+${num(gained)}`) : ""}${value("wake", tt("at wake-up"), num(wake))}</div>`, DAY_CONTENT.body_battery[2]());
 }
 
 // The pills of the values a curve passes through, in the order they lie on its y axis: the
@@ -1023,11 +1021,11 @@ function slNightCharts(root, n) {
       found.set(level, r);
     });
     const time = (level) => stages.filter((s) => s[2] === level).reduce((a, s) => a + (s[1] - s[0]), 0);
-    add("stages", staged.map(([t, level]) => [t, level + 1]), { key: "night-stages", label: "Sleep stages", unit: "", dec: 0, color: SL_STAGES[1][2], height: 190, bars: true, barSize: 1,
+    add("stages", staged.map(([t, level]) => [t, level + 1]), { key: "night-stages", label: tt("Sleep stages"), unit: "", dec: 0, color: SL_STAGES[1][2], height: 190, bars: true, barSize: 1,
       yMin: 0, yMax: 4, ySplits: [1, 2, 3, 4], fmt: (v) => names[Math.round(v) - 1] || "", iconHtml: slMoon(18),
       barColors: staged.map(([, level]) => muteDark(SL_STAGES[level][2])),
-      tip: "The sleep stages through the night, one column a minute: deep lowest, then light, REM and awake on top (Garmin Connect, signed in).",
-      stats: [...SL_STAGES].map(([, label, color], level) => [label, slDur(time(level)), { ranges: found.get(level) || [], color }, `${label}: ${slDur(time(level))} of the night. Point at it to see where.`]).reverse() }, (i) => mark(i == null ? null : staged[i][1]));
+      tip: tt("The sleep stages through the night, one column a minute: deep lowest, then light, REM and awake on top (Garmin Connect, signed in)."),
+      stats: [...SL_STAGES].map(([, label, color], level) => [label, slDur(time(level)), { ranges: found.get(level) || [], color }, tt("{0}: {1} of the night. Point at it to see where.", tt(label), slDur(time(level)))]).reverse() }, (i) => mark(i == null ? null : staged[i][1]));
     // the stages card above and this chart, both ways: a stage pointed at in one shows in the other
     const el = root.querySelector("[data-night-stages]"), page = root.closest(".night-page");
     const card = page.querySelector(".night-tile.stages");
@@ -1050,23 +1048,23 @@ function slNightCharts(root, n) {
   }
   if (hr.length) {
     const v = values(hr), avg = n.hr ?? wbAvg(v, (x) => x);
-    add("hr", hr, { key: "night-hr", label: "Heart rate", unit: "bpm", dec: 0, color: "#e5737a", icon: "heart_rate", tip: "Heart rate during the sleep.",
-      stats: slLevels([Math.max(...v), ["Max", `${num(Math.max(...v))} bpm`, "max"]], [avg, ["Avg", `${num(avg)} bpm`, avg, "Average heart rate of the sleep (Garmin's)"]],
-        [n.resting, ["Resting", `${num(n.resting)} bpm`, n.resting, "Resting heart rate Garmin gives for the day (taken mostly from the night)"]], [Math.min(...v), ["Min", `${num(Math.min(...v))} bpm`, "min"]]) });
+    add("hr", hr, { key: "night-hr", label: tt("Heart rate"), unit: "bpm", dec: 0, color: "#e5737a", icon: "heart_rate", tip: tt("Heart rate during the sleep."),
+      stats: slLevels([Math.max(...v), [tt("Max"), `${num(Math.max(...v))} bpm`, "max"]], [avg, [tt("Avg"), `${num(avg)} bpm`, avg, tt("Average heart rate of the sleep (Garmin's)")]],
+        [n.resting, [tt("Resting"), `${num(n.resting)} bpm`, n.resting, tt("Resting heart rate Garmin gives for the day (taken mostly from the night)")]], [Math.min(...v), [tt("Min"), `${num(Math.min(...v))} bpm`, "min"]]) });
   }
   if (resp.length) {
     const v = values(resp), avg = n.resp ?? wbAvg(v, (x) => x);
-    add("resp", resp, { key: "night-resp", label: "Respiration", unit: "brpm", dec: 0, color: SL_RANGES.resp.color, icon: "respiration_rate", tip: "Breathing rate through the night (Garmin Connect, signed in).",
-      stats: slLevels([Math.max(...v), ["Max", `${num(Math.max(...v))} brpm`, "max"]], [avg, ["Avg", `${num(avg)} brpm`, avg, "Average breathing rate of the night"]], [Math.min(...v), ["Min", `${num(Math.min(...v))} brpm`, "min"]]) });
+    add("resp", resp, { key: "night-resp", label: tt("Respiration"), unit: "brpm", dec: 0, color: SL_RANGES.resp.color, icon: "respiration_rate", tip: tt("Breathing rate through the night (Garmin Connect, signed in)."),
+      stats: slLevels([Math.max(...v), [tt("Max"), tt("{0} brpm", num(Math.max(...v))), "max"]], [avg, [tt("Avg"), tt("{0} brpm", num(avg)), avg, tt("Average breathing rate of the night")]], [Math.min(...v), [tt("Min"), tt("{0} brpm", num(Math.min(...v))), "min"]]) });
   }
   if (spo2.length) {
     const v = values(spo2), avg = n.spo2 ?? wbAvg(v, (x) => x);
     // a point a minute; a minute without a reading is a gap
     const read = new Map(spo2.map(([t, x]) => [Math.round(t / 60), x])), minutes = [];
     for (let m = Math.round(spo2[0][0] / 60); m <= Math.round(spo2[spo2.length - 1][0] / 60); m++) minutes.push([m * 60, read.get(m) ?? null]);
-    add("spo2", minutes, { key: "night-spo2", label: "Pulse Ox", unit: "%", dec: 0, color: SL_RANGES.spo2.color, icon: "muscle_oxygen", yMax: 100, breaks: true,
-      tip: "Blood oxygen (SpO2) every minute of the night (Garmin Connect, signed in); gaps: no reading.",
-      stats: slLevels([Math.max(...v), ["Max", `${num(Math.max(...v))} %`, "max"]], [avg, ["Avg", `${num(avg)} %`, avg, "Average blood oxygen of the night (Garmin's)"]], [Math.min(...v), ["Min", `${num(Math.min(...v))} %`, "min"]]) });
+    add("spo2", minutes, { key: "night-spo2", label: tt("Pulse Ox"), unit: "%", dec: 0, color: SL_RANGES.spo2.color, icon: "muscle_oxygen", yMax: 100, breaks: true,
+      tip: tt("Blood oxygen (SpO2) every minute of the night (Garmin Connect, signed in); gaps: no reading."),
+      stats: slLevels([Math.max(...v), [tt("Max"), `${num(Math.max(...v))} %`, "max"]], [avg, [tt("Avg"), `${num(avg)} %`, avg, tt("Average blood oxygen of the night (Garmin's)")]], [Math.min(...v), [tt("Min"), `${num(Math.min(...v))} %`, "min"]]) });
   }
   if (hrv.length) {
     const v = values(hrv), avg = n.hrv.night ?? wbAvg(v, (x) => x);
@@ -1074,27 +1072,27 @@ function slNightCharts(root, n) {
     const low = v.map((x, i) => (below(x) ? [i, i] : null)).filter(Boolean);
     add("hrv", hrv, { key: "night-hrv", label: "HRV", unit: "ms", dec: 0, color: "#7aa7e8", icon: "hrv", bars: true, barSize: 0.85, yMin: 0,
       barColors: v.map((x) => muteDark(below(x) ? "#e5737a" : "#7aa7e8")),
-      tip: `HRV every 5 minutes${n.hrv.from != null ? `; red: below your balanced range (under ${num(n.hrv.from)} ms)` : ""}.`,
-      stats: [...slLevels([Math.max(...v), ["Max", `${num(Math.max(...v))} ms`, "max"]], [avg, ["Avg", `${num(avg)} ms`, avg, "Average HRV of the night"]]),
-        ...(n.hrv.from != null ? [["Below range", `${num((low.length / v.length) * 100)} %`, { ranges: low }, `Share of the readings below your balanced range (under ${num(n.hrv.from)} ms), in red`]] : [])] });
+      tip: tt("HRV every 5 minutes{0}.", n.hrv.from != null ? tt("; red: below your balanced range (under {0} ms)", num(n.hrv.from)) : ""),
+      stats: [...slLevels([Math.max(...v), [tt("Max"), `${num(Math.max(...v))} ms`, "max"]], [avg, [tt("Avg"), `${num(avg)} ms`, avg, tt("Average HRV of the night")]]),
+        ...(n.hrv.from != null ? [[tt("Below range"), `${num((low.length / v.length) * 100)} %`, { ranges: low }, tt("Share of the readings below your balanced range (under {0} ms), in red", num(n.hrv.from))]] : [])] });
   }
   if (stress.length) {
     const v = values(stress), avg = wbAvg(v, (x) => x);
-    add("stress", stress, { key: "night-stress", label: "Stress", unit: "", dec: 0, color: SL_STRESS_COLOR, yMin: 0, yMax: 100, ySplits: [0, 25, 50, 75, 100], iconHtml: DAY_CONTENT.stress[2](),
+    add("stress", stress, { key: "night-stress", label: tt("Stress"), unit: "", dec: 0, color: SL_STRESS_COLOR, yMin: 0, yMax: 100, ySplits: [0, 25, 50, 75, 100], iconHtml: DAY_CONTENT.stress[2](),
       zones: SL_STRESS_ZONES.map(([lo, hi, color], i) => ({ lo: i === 0 ? 0 : lo + 0.5, hi: i === 3 ? 101 : hi + 0.5, label: SL_STRESS_NAMES[i], color })), bands: true,
-      tip: "Stress during the sleep (0–100, lower is calmer), Garmin Connect (signed in). The line takes the colour of Garmin's band: rest, low, medium, high.",
-      stats: slLevels([Math.max(...v), ["Max", num(Math.max(...v)), "max"]], [avg, ["Avg", num(avg), avg, "Average stress of the night"]], [Math.min(...v), ["Min", num(Math.min(...v)), "min"]]) });
+      tip: tt("Stress during the sleep (0–100, lower is calmer), Garmin Connect (signed in). The line takes the colour of Garmin's band: rest, low, medium, high."),
+      stats: slLevels([Math.max(...v), [tt("Max"), num(Math.max(...v)), "max"]], [avg, [tt("Avg"), num(avg), avg, tt("Average stress of the night")]], [Math.min(...v), [tt("Min"), num(Math.min(...v)), "min"]]) });
   }
   if (battery.length) {
     const v = values(battery), { wake, gained } = n.battery;
     const before = wake != null && gained != null ? Math.max(0, wake - gained) : null;
-    add("battery", battery, { key: "night-battery", label: "Body Battery", unit: "", dec: 0, color: BB_COLOR, yMin: 0, iconHtml: DAY_CONTENT.body_battery[2](),
-      tip: "Body Battery during the sleep.",
-      stats: [...slLevels([Math.max(...v), ["Max", num(Math.max(...v)), "max"]], [wake, ["At wake-up", num(wake), wake]], [before, ["At bedtime", num(before), before]]),
-        ...(gained != null ? [["Charged", `+${num(gained)}`, { ranges: [[0, v.length - 1]] }, "What the sleep charged: the curve of the night"]] : [])] });
+    add("battery", battery, { key: "night-battery", label: tt("Body Battery"), unit: "", dec: 0, color: BB_COLOR, yMin: 0, iconHtml: DAY_CONTENT.body_battery[2](),
+      tip: tt("Body Battery during the sleep."),
+      stats: [...slLevels([Math.max(...v), [tt("Max"), num(Math.max(...v)), "max"]], [wake, [tt("At wake-up"), num(wake), wake]], [before, [tt("At bedtime"), num(before), before]]),
+        ...(gained != null ? [[tt("Charged"), `+${num(gained)}`, { ranges: [[0, v.length - 1]] }, tt("What the sleep charged: the curve of the night")]] : [])] });
     // the battery card shows its values on the chart: as pointing at the chart's pill
     const el = root.querySelector("[data-night-battery]");
-    const names = { wake: "At wake-up", before: "At bedtime", gain: "Charged" };
+    const names = { wake: tt("At wake-up"), before: tt("At bedtime"), gain: tt("Charged") };
     root.querySelectorAll(".night-tile.battery [data-bb]").forEach((part) => {
       const send = (type) => [...el.querySelectorAll(".chart-stat")].find((s) => s.querySelector(".chart-stat-label")?.textContent === names[part.dataset.bb])?.dispatchEvent(new MouseEvent(type));
       const light = (on) => part.closest(".night-tile").dataset.on = on ? part.dataset.bb : "";

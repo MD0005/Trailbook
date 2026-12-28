@@ -9,7 +9,7 @@ function mcpAddress(data) {
   const host = location.hostname;
   if (data.addon) {
     const local = /^(localhost|.+\.local|10\..+|192\.168\..+|172\.(1[6-9]|2\d|3[01])\..+)$/i.test(host);
-    return `http://${local ? host : "homeassistant.local"}:${data.port || 8100}/mcp`;
+    return `http://${local ? host : tt("homeassistant.local")}:${data.port || 8100}/mcp`;
   }
   if (host === "localhost" || host.endsWith(".localhost")) return `http://127.0.0.1:${location.port || 80}/mcp`;
   return `${location.protocol}//${location.host}/mcp`;
@@ -18,12 +18,12 @@ function mcpAddress(data) {
 // What a person can share, each on its own (mcp/access.py GROUPS). Health is a pick list: it can
 // also be written (two groups: health = read, health_write = add and change entries).
 const MCP_GROUPS = [
-  ["activities", "Activities", "Activities, records, training, plans, equipment"],
-  ["sleep", "Sleep", "Nights, HRV, skin temperature"],
-  ["travel", "Travel", "Google Maps Timeline: towns, countries, home and work"],
-  ["fitness", "Fitness", "Recovery, stress, resting heart rate, steps, calories, weight"],
+  ["activities", tt("Activities"), tt("Activities, records, training, plans, equipment")],
+  ["sleep", tt("Sleep"), tt("Nights, HRV, skin temperature")],
+  ["travel", tt("Travel"), tt("Google Maps Timeline: towns, countries, home and work")],
+  ["fitness", tt("Fitness"), tt("Recovery, stress, resting heart rate, steps, calories, weight")],
 ];
-const MCP_HEALTH = [["off", "Off"], ["read", "Read"], ["write", "Write"], ["both", "Read + Write"]];
+const MCP_HEALTH = [["off", tt("Off")], ["read", tt("Read")], ["write", tt("Write")], ["both", tt("Read + Write")]];
 const mcpHealthLevel = (shared) => shared.includes("health")
   ? (shared.includes("health_write") ? "both" : "read") : shared.includes("health_write") ? "write" : "off";
 const mcpHealthGroups = (level) => level === "both" ? ["health", "health_write"]
@@ -35,29 +35,29 @@ async function settingsMcp(el) {
   let shown = false; // the token, hidden on every visit
   let changed = false; // something was switched here: the assistant must reload its tools
   const people = realPeople();
-  const toggle = (attr, on) => `<button class="badge ${on ? "on" : ""}" ${attr} aria-pressed="${on}">${on ? "On" : "Off"}</button>`;
+  const toggle = (attr, on) => `<button class="badge ${on ? "on" : ""}" ${attr} aria-pressed="${on}">${on ? tt("On") : tt("Off")}</button>`;
   const fit = (box) => box.replace('class="ha-copy"', 'class="ha-copy fit"');
 
   const paint = () => {
     const url = mcpAddress(data);
     const on = data.enabled;
     // The connection steps: the switch is the first one, the rest appears once MCP is on.
-    const steps = `<div>Instructions:</div>
+    const steps = `<div>${tt("Instructions:")}</div>
         <ol class="plain steps">
-          <li>Switch MCP on.
+          <li>${tt("Switch MCP on.")}
             <div class="badges mcp-below">${toggle("data-mcp-on", on)}</div></li>
-          ${data.addon ? `<li>Open the port: enter <b>${data.port || 8100}</b> in Home Assistant › Apps › Trailbook › Configuration › Network, save and restart the app.</li>` : ""}
-          ${on ? `<li>Download the extension.
-            <div class="badges mcp-below"><button class="badge" data-mcp-download>Download extension</button></div></li>
-          <li>Claude Desktop › Settings › Extensions › Advanced settings › Install extension: pick the file (not <b>Connectors</b>, they cannot reach a local address).</li>
-          <li>Check the address, paste the token (both are below), switch the extension on.</li>
-          <li>Ask, for example: “Compare my marathon preparations of the last 5 years.”</li>` : ""}
+          ${data.addon ? `<li>${tt("Open the port: enter <b>{0}</b> in Home Assistant › Apps › Trailbook › Configuration › Network, save and restart the app.", data.port || 8100)}</li>` : ""}
+          ${on ? `<li>${tt("Download the extension.")}
+            <div class="badges mcp-below"><button class="badge" data-mcp-download>${tt("Download extension")}</button></div></li>
+          <li>${tt("Claude Desktop › Settings › Extensions › Advanced settings › Install extension: pick the file (not <b>Connectors</b>, they cannot reach a local address).")}</li>
+          <li>${tt("Check the address, paste the token (both are below), switch the extension on.")}</li>
+          <li>${tt("Ask, for example: “Compare my marathon preparations of the last 5 years.”")}</li>` : ""}
         </ol>`;
     const access = `<div class="card gen-card">
-      <h3>MCP</h3>
-      <div class="hint">Read-only access for an AI assistant in your local network. Only Health can also be written, and only after you approve what it adds in the chat.</div>
-      <div class="hint">Trailbook must be running and reachable from the computer with Claude Desktop.</div>
-      ${state("So far your data has stayed private. What the assistant reads leaves your own environment and goes to an AI company, for example Anthropic.", "warn")}
+      <h3>${tt("MCP")}</h3>
+      <div class="hint">${tt("Read-only access for an AI assistant in your local network. Only Health can also be written, and only after you approve what it adds in the chat.")}</div>
+      <div class="hint">${tt("Trailbook must be running and reachable from the computer with Claude Desktop.")}</div>
+      ${state(tt("So far your data has stayed private. What the assistant reads leaves your own environment and goes to an AI company, for example Anthropic."), "warn")}
       <div class="mcp-steps">${steps}</div>
     </div>`;
     if (!on) {
@@ -69,31 +69,31 @@ async function settingsMcp(el) {
       const badge = ([key, label, about]) => `<button class="badge ${shared.includes(key) ? "on" : ""}" title="${esc(about)}"
         data-mcp-person="${esc(p.id)}" data-mcp-group="${key}" aria-pressed="${shared.includes(key)}">${label}</button>`;
       const level = mcpHealthLevel(shared);
-      const health = badgeHtml(`mcp-health-${esc(p.id)}`, "Health", esc(MCP_HEALTH.find(([v]) => v === level)[1]),
+      const health = badgeHtml(`mcp-health-${esc(p.id)}`, tt("Health"), esc(MCP_HEALTH.find(([v]) => v === level)[1]),
         { on: level !== "off", panel: `<div class="opt-panel">${pickList(`mcp-health-${esc(p.id)}`, MCP_HEALTH, level)}</div>` });
       return `<div class="garmin-person mcp-person ${shared.length ? "on" : ""}"><span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span>
         <div class="badges">${MCP_GROUPS.map(badge).join("")}${health}</div></div>`;
     };
     el.innerHTML = `${access}
       <div class="card gen-card">
-        <h3>Shared data</h3>
-        <div class="hint">The assistant sees only what is switched on.</div>
-        ${changed ? state("After every change restart your AI app, so that it fetches the new MCP tools.", "warn") : ""}
+        <h3>${tt("Shared data")}</h3>
+        <div class="hint">${tt("The assistant sees only what is switched on.")}</div>
+        ${changed ? state(tt("After every change restart your AI app, so that it fetches the new MCP tools."), "warn") : ""}
         <div class="garmin-people">${people.map(person).join("")}</div>
-        ${Object.keys(data.persons).length ? "" : state("Switch on at least one kind of data.", "warn")}
+        ${Object.keys(data.persons).length ? "" : state(tt("Switch on at least one kind of data."), "warn")}
       </div>
       <div class="card gen-card">
-        <h3>Connection</h3>
-        <div class="hint">Paste both into the extension.</div>
-        <div class="panel-title">Address</div>
+        <h3>${tt("Connection")}</h3>
+        <div class="hint">${tt("Paste both into the extension.")}</div>
+        <div class="panel-title">${tt("Address")}</div>
         ${fit(haCopyBox(url))}
-        ${url.startsWith("http://") && !url.startsWith("http://127.0.0.1") ? hint("Not encrypted: use it only in a network you trust.") : ""}
-        <div class="panel-title">Token</div>
+        ${url.startsWith("http://") && !url.startsWith("http://127.0.0.1") ? hint(tt("Not encrypted: use it only in a network you trust.")) : ""}
+        <div class="panel-title">${tt("Token")}</div>
         <div class="ha-copy fit"><pre class="ha-yaml" data-mcp-token>${shown ? esc(data.token) : "•".repeat(24)}</pre>
-          <button type="button" class="ha-copy-btn" title="Copy" aria-label="Copy" data-mcp-copy>${ICON_COPY}</button></div>
+          <button type="button" class="ha-copy-btn" title="${tt("Copy")}" aria-label="${tt("Copy")}" data-mcp-copy>${ICON_COPY}</button></div>
         <div class="badges">
-          <button class="badge" data-mcp-show>${shown ? "Hide token" : "Show token"}</button>
-          <button class="badge danger" data-mcp-new>New token</button>
+          <button class="badge" data-mcp-show>${shown ? tt("Hide token") : tt("Show token")}</button>
+          <button class="badge danger" data-mcp-new>${tt("New token")}</button>
         </div>
       </div>`;
     bind();
@@ -127,7 +127,7 @@ async function settingsMcp(el) {
     if (!data.enabled) return;
     q("[data-mcp-show]").onclick = () => { shown = !shown; paint(); };
     q("[data-mcp-new]").onclick = () => {
-      if (confirm("Make a new token? Assistants connected with the old one stop working until you paste the new one.")) {
+      if (confirm(tt("Make a new token? Assistants connected with the old one stop working until you paste the new one."))) {
         save({}, "mcp/token", "POST");
       }
     };

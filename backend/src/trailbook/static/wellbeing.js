@@ -6,24 +6,24 @@
 // columns, a switch in the chart's header.
 
 const WB_TABS = [
-  ["movement", "Movement", () => metricIcon("steps", 16)],
-  ["recovery", "Stress & recovery", () => dayIc(`<rect x="3" y="7" width="16" height="10" rx="2" ${iconLine()}/><path d="M21.5 10.5v3" ${iconLine()}/><path d="m11.5 8.5-2.5 4h3l-2 3" ${iconLine(1.7)}/>`, "--m-breath")],
-  ["body", "Body", () => dayIc(`<circle cx="12" cy="5" r="2.5" ${iconLine()}/><path d="M5 9.5h14M12 9.5V15m0 0-3.5 6.5M12 15l3.5 6.5" ${iconLine()}/>`, "--m-energy")],
+  ["movement", tt("Movement"), () => metricIcon("steps", 16)],
+  ["recovery", tt("Stress & recovery"), () => dayIc(`<rect x="3" y="7" width="16" height="10" rx="2" ${iconLine()}/><path d="M21.5 10.5v3" ${iconLine()}/><path d="m11.5 8.5-2.5 4h3l-2 3" ${iconLine(1.7)}/>`, "--m-breath")],
+  ["body", tt("Body"), () => dayIc(`<circle cx="12" cy="5" r="2.5" ${iconLine()}/><path d="M5 9.5h14M12 9.5V15m0 0-3.5 6.5M12 15l3.5 6.5" ${iconLine()}/>`, "--m-energy")],
 ];
-const WB_X = [["mixed", "Mixed"], ["week", "Weeks"], ["month", "Months"]];
-const WB_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WB_X = [["mixed", tt("Mixed")], ["week", tt("Weeks")], ["month", tt("Months")]];
+const WB_MONTHS = monthNames("short");
 const WB_DEEP = "var(--fg)"; // an extremely good day (far over the goal) turns deeper, never towards a warning colour
 const WB_AVG_W = 46; // the dots' row averages, right of the plot (in the side column)
 // Steps and floors: the colour, the default look; the goal from Options (wbGoals)
 const WB_M = {
-  steps: { key: "steps", title: "Steps", word: "steps", dec: 0, color: "var(--m-cadence)", look: "dots", icon: () => metricIcon("steps", 18) },
-  floors: { key: "floors", title: "Floors", word: "floors", dec: 1, color: "#5fb873", look: "bars", icon: () => DAY_CONTENT.floors[2]() },
+  steps: { key: "steps", title: tt("Steps"), word: tt("steps"), dec: 0, color: "var(--m-cadence)", look: "dots", icon: () => metricIcon("steps", 18) },
+  floors: { key: "floors", title: tt("Floors"), word: tt("floors"), dec: 1, color: "#5fb873", look: "bars", icon: () => DAY_CONTENT.floors[2]() },
 };
 // Options › goals, saved per person (ui_settings `wellbeing-goals`): steps a day (10 000),
 // floors a day (none: no goal on the charts), intensity minutes a week (150); Body: weight (kg)
 // and body fat (%), none by default.
 const WB_GOALS = { steps: 10000, floors: null, intensity: 150, weight: null, fat: null };
-const WB_BODY_X = [["day", "Measurements"], ["week", "Weeks"], ["month", "Months"]];
+const WB_BODY_X = [["day", tt("Measurements")], ["week", tt("Weeks")], ["month", tt("Months")]];
 const wbGoals = () => ({ ...WB_GOALS, ...(UI.data["wellbeing-goals"] || {}) });
 const WB_LOOK_ICON = {
   dots: `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="8" r="2.2"/><circle cx="12" cy="8" r="3"/><circle cx="19" cy="8" r="1.5"/><circle cx="5" cy="16" r="3"/><circle cx="12" cy="16" r="1.5"/><circle cx="19" cy="16" r="2.4"/></svg>`,
@@ -43,19 +43,19 @@ async function renderWellbeing(tab, params) {
   let x = xList.some(([k]) => k === TAB[xKey]) ? TAB[xKey] : xList[0][0];
   TAB.wbLook ??= {};
   const goals = wbGoals();
-  const goalRow = (key, label, hintText, unit, step = 1) => row(`${label}<small class="opt-hint">${hintText}</small>`, `<input type="number" class="wb-goal" min="0" step="${step}" data-wb-goal="${key}" value="${goals[key] ?? ""}" placeholder="none"> ${unit}`);
+  const goalRow = (key, label, hintText, unit, step = 1) => row(`${label}<small class="opt-hint">${hintText}</small>`, `<input type="number" class="wb-goal" min="0" step="${step}" data-wb-goal="${key}" value="${goals[key] ?? ""}" placeholder="${tt("none")}"> ${unit}`);
   const optionsPanel = tab === "body"
-    ? `<div class="opt-panel">${goalRow("weight", "Weight goal", "Empty: no goal on the charts", "kg", 0.1)}
-      ${goalRow("fat", "Body fat goal", "Share of the weight; empty: no goal", "%", 0.1)}</div>`
-    : `<div class="opt-panel">${goalRow("steps", "Step goal", "Steps a day; dots and Goal met follow it", "a day")}
-      ${goalRow("floors", "Floor goal", "Floors a day; empty: no goal", "a day")}
-      ${goalRow("intensity", "Intensity goal", "Intensity minutes a week", "min")}</div>`;
+    ? `<div class="opt-panel">${goalRow("weight", tt("Weight goal"), tt("Empty: no goal on the charts"), "kg", 0.1)}
+      ${goalRow("fat", tt("Body fat goal"), tt("Share of the weight; empty: no goal"), "%", 0.1)}</div>`
+    : `<div class="opt-panel">${goalRow("steps", tt("Step goal"), tt("Steps a day; dots and Goal met follow it"), tt("a day"))}
+      ${goalRow("floors", tt("Floor goal"), tt("Floors a day; empty: no goal"), tt("a day"))}
+      ${goalRow("intensity", tt("Intensity goal"), tt("Intensity minutes a week"), "min")}</div>`;
   // Analysis (Stress & recovery): the text under the HRV chart, as on Fitness
   const analysis = TAB.analysis ?? true;
-  const badges = tab === "movement" || tab === "body" ? badgeHtml("wb-x", "X-axis", xList.find(([k]) => k === x)[1], { panel: `<div class="opt-panel">${pickList("wb-x", xList, x)}</div>` })
-    + badgeHtml("wb-options", "Options", "", { panel: optionsPanel }) : `<button class="badge ${analysis ? "on" : ""}" data-wanalysis>Analysis</button>`;
+  const badges = tab === "movement" || tab === "body" ? badgeHtml("wb-x", tt("X-axis"), xList.find(([k]) => k === x)[1], { panel: `<div class="opt-panel">${pickList("wb-x", xList, x)}</div>` })
+    + badgeHtml("wb-options", tt("Options"), "", { panel: optionsPanel }) : `<button class="badge ${analysis ? "on" : ""}" data-wanalysis>${tt("Analysis")}</button>`;
   const sw = switchHtml("wbtab", WB_TABS.map(([k, l, icon]) => [k, `${icon()}<span>${l}</span>`]), tab);
-  view.innerHTML = `${pageHead("Wellbeing", timeBadge(params) + badges, sw)}<div class="charts" data-wb><div class="page-loader">${loaderHtml()}</div></div>`;
+  view.innerHTML = `${pageHead(tt("Wellbeing"), timeBadge(params) + badges, sw)}<div class="charts" data-wb><div class="page-loader">${loaderHtml()}</div></div>`;
   const head = view.querySelector(".page-head");
   bindBadges(head);
   bindFilterBadges(head, `#/wellbeing/${tab}`, params, { allTime: "all" });
@@ -129,7 +129,7 @@ async function renderWellbeing(tab, params) {
 }
 
 // The Dots | Columns switch in a chart's header (right).
-const wbLookSwitch = (key, look) => `<div class="switch wb-look" role="group">${[["dots", "Dots"], ["bars", "Columns"]].map(([v, l]) =>
+const wbLookSwitch = (key, look) => `<div class="switch wb-look" role="group">${[["dots", tt("Dots")], ["bars", tt("Columns")]].map(([v, l]) =>
   `<button class="${v === look ? "on" : ""}" data-wb-look="${key}" data-value="${v}" title="${l}" aria-label="${l}" aria-pressed="${v === look}">${WB_LOOK_ICON[v]}</button>`).join("")}</div>`;
 
 // ---- periods ------------------------------------------------------------------------------
@@ -145,7 +145,7 @@ function wbWeekNo(day) {
 }
 const wbAvg = (rows, f) => { const v = rows.map(f).filter((x) => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
 const wbShort = (day) => `${+day.slice(8)} ${WB_MONTHS[+day.slice(5, 7) - 1]} ${day.slice(0, 4)}`;
-const wbDayLabel = (day) => `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(wbMs(day)).getUTCDay()]} ${wbShort(day)}`;
+const wbDayLabel = (day) => `${weekdayNames("short", true)[new Date(wbMs(day)).getUTCDay()]} ${wbShort(day)}`;
 
 // The weeks (Statistics' weeks of the year) or months of the days, in date order: { key, year,
 // no, from, to, label (with the dates), name ("Week 12 2026"), days } — one list for the dots,
@@ -157,7 +157,7 @@ function wbPeriods(days, by) {
     const key = `${y}-${no}`;
     if (!out.has(key)) {
       const [from, to] = by === "week" ? weekSpan(y, no) : monthSpan(y, no);
-      const name = by === "week" ? `Week ${no} ${y}` : `${MONTHS[no - 1]} ${y}`;
+      const name = by === "week" ? tt("Week {0} {1}", no, y) : `${MONTHS[no - 1]} ${y}`;
       const label = by === "week" ? `${name} · ${wbShort(from).replace(` ${y}`, "")} – ${wbShort(to)}` : name;
       out.set(key, { key, year: String(y), no, from, to, label, name, days: [] });
     }
@@ -168,22 +168,22 @@ function wbPeriods(days, by) {
 
 // The weekdays with the highest and the lowest average of `key` over the days (none with data
 // on one weekday only): [[label, weekday 0 = Sunday, average]].
-const WB_WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const WB_WEEKDAYS = weekdayNames("long", true);
 const wbDow = (day) => new Date(wbMs(day)).getUTCDay();
 function wbBestDays(days, key) {
   const by = WB_WEEKDAYS.map((_, dow) => [dow, wbAvg(days.filter((d) => wbDow(d.day) === dow), (d) => d[key])])
     .filter(([, v]) => v != null).sort((a, b) => b[1] - a[1]);
-  return by.length < 2 ? [] : [["Best day", ...by[0]], ["Worst day", ...by[by.length - 1]]];
+  return by.length < 2 ? [] : [[tt("Best day"), ...by[0]], [tt("Worst day"), ...by[by.length - 1]]];
 }
 const wbDayText = (dow, avg, dec, unit = "") => `${WB_WEEKDAYS[dow].slice(0, 3)} ${num(avg, dec)}${unit}`;
-const wbDayTip = (label, dow, avg, dec, word) => `${label} of the week on average: ${WB_WEEKDAYS[dow]}, ${num(avg, dec)} ${word}.`;
+const wbDayTip = (label, dow, avg, dec, word) => tt("{0} of the week on average: {1}, {2} {3}.", tt(label), WB_WEEKDAYS[dow], num(avg, dec), tt(word));
 // Each period's average of one weekday (shown in place of the columns of whole periods).
 const wbOfDay = (periods, key, dow) => periods.map((p) => wbAvg(p.days.filter((d) => wbDow(d.day) === dow), (d) => d[key]));
 // Best day / Worst day of a column chart: `markOf(dow, average)` is what hovering one shows,
 // `shows` says it in the tooltip (* = the weekday).
 function wbDayStats(days, key, dec, unit, word, markOf, shows) {
   return wbBestDays(days, key).map(([label, dow, avg]) => [label, wbDayText(dow, avg, dec, unit), markOf(dow, avg),
-    `${wbDayTip(label, dow, avg, dec, word)} Hover: ${shows.replace("*", `${WB_WEEKDAYS[dow]}s`)}.`]);
+    tt("{0} Hover: {1}.", wbDayTip(label, dow, avg, dec, word), shows.replace("*", weekdayEvery(dow)))]);
 }
 
 // A dot's colour: the metric's colour up to 1,5 × the goal, then towards red (full at 2,5 ×).
@@ -203,7 +203,7 @@ function wbMovement(box, data, x, look, setLook) {
   WB_GROUPS = [];
   const days = data.days || [];
   if (!days.some((d) => d.steps != null || d.floors != null || d.intensity != null)) {
-    box.innerHTML = `<div class="card">${hint("No daily data in this period: steps and floors come from the watch's monitoring files or Garmin Connect, intensity minutes and calories from Garmin Connect (Settings › Garmin).")}</div>`;
+    box.innerHTML = `<div class="card">${hint(tt("No daily data in this period: steps and floors come from the watch's monitoring files or Garmin Connect, intensity minutes and calories from Garmin Connect (Settings › Garmin)."))}</div>`;
     return;
   }
   const by = x === "month" ? "month" : "week", gridBy = x === "mixed" ? "day" : by;
@@ -289,15 +289,14 @@ function wbStepStrips(el, q, edges, side) {
   const W = Math.max(200, el.clientWidth - side - 4 - 24), L = edges?.left ?? 62, R = Math.min(W, edges?.right ?? W), pw = R - L, cw = pw / values.length;
   const max = Math.max(...values, 1), top = values.indexOf(max);
   const when = (i) => `${Math.floor((i * 15) / 60)}:${String((i * 15) % 60).padStart(2, "0")}`;
-  const cells = values.map((v, i) => `<rect class="wb-cell" data-i="${i}" x="${(L + i * cw).toFixed(1)}" y="2" width="${Math.max(1, cw - 0.6).toFixed(1)}" height="26" rx="1.5" style="fill:${WB_M.steps.color}" fill-opacity="${(0.08 + 0.92 * (v / max)).toFixed(2)}" data-tip="${esc(`${when(i)} – ${when(i + 1)}
-${num(v)} steps on average`)}"/>`).join("");
+  const cells = values.map((v, i) => `<rect class="wb-cell" data-i="${i}" x="${(L + i * cw).toFixed(1)}" y="2" width="${Math.max(1, cw - 0.6).toFixed(1)}" height="26" rx="1.5" style="fill:${WB_M.steps.color}" fill-opacity="${(0.08 + 0.92 * (v / max)).toFixed(2)}" data-tip="${esc(tt("{0} – {1}\n{2} steps on average", when(i), when(i + 1), num(v)))}"/>`).join("");
   let ticks = "";
   for (let h = 0; h < 24; h += 3) ticks += `<line class="wb-frame" x1="${L + h * 4 * cw}" x2="${L + h * 4 * cw}" y1="28" y2="31"/><text class="wb-tick sl-time" x="${L + h * 4 * cw}" y="43" text-anchor="middle">${h}:00</text>`;
-  const tip = `The steps of an average day by time of day (a cell per quarter of an hour, the watch's local time), over ${num(q.days)} days from Garmin Connect (signed in): when most of them happen.`;
-  el.innerHTML = `<div class="card wb-strip"><div class="card-head"><h3 class="chart-title" data-tip="${esc(tip)}">${metricIcon("steps", 18)}<span>Steps by time of day</span></h3></div>
-    <div class="chart-row" style="--side-w:${side}px"><div class="wb-grid"><svg class="wb-svg" width="${W}" height="48" viewBox="0 0 ${W} 48"><text class="wb-lab" x="${L - 6}" y="15" text-anchor="end" dominant-baseline="central">Avg</text>${cells}<rect class="wb-frame" x="${L}" y="2" width="${pw}" height="26"/>${ticks}</svg></div>
+  const tip = tt("The steps of an average day by time of day (a cell per quarter of an hour, the watch's local time), over {0} days from Garmin Connect (signed in): when most of them happen.", num(q.days));
+  el.innerHTML = `<div class="card wb-strip"><div class="card-head"><h3 class="chart-title" data-tip="${esc(tip)}">${metricIcon("steps", 18)}<span>${tt("Steps by time of day")}</span></h3></div>
+    <div class="chart-row" style="--side-w:${side}px"><div class="wb-grid"><svg class="wb-svg" width="${W}" height="48" viewBox="0 0 ${W} 48"><text class="wb-lab" x="${L - 6}" y="15" text-anchor="end" dominant-baseline="central">${tt("Avg")}</text>${cells}<rect class="wb-frame" x="${L}" y="2" width="${pw}" height="26"/>${ticks}</svg></div>
       <div class="chart-stats">
-        <div class="chart-stat" data-strip-top="${top}" data-tip="${esc(`The busiest quarter of an hour of an average day: ${when(top)} – ${when(top + 1)}`)}"><span class="chart-stat-label">Busiest</span><span class="chart-ribbon" style="--c:${WB_M.steps.color}">${when(top)} · ${num(max)}</span></div>
+        <div class="chart-stat" data-strip-top="${top}" data-tip="${esc(tt("The busiest quarter of an hour of an average day: {0} – {1}", when(top), when(top + 1)))}"><span class="chart-stat-label">${tt("Busiest")}</span><span class="chart-ribbon" style="--c:${WB_M.steps.color}">${when(top)} · ${num(max)}</span></div>
       </div></div></div>`;
   // pointing at Busiest shows its cell, the others fade
   const chip = el.querySelector("[data-strip-top]"), svg = el.querySelector("svg"), cell = svg.querySelector(`.wb-cell[data-i="${top}"]`);
@@ -363,16 +362,16 @@ function wbGrid(el, data, by, periods, M, headHtml, onDot) {
   // Best day / Worst day: hovering marks those days (dots by day), else each dot shows them alone
   const weekdays = wbBestDays(days, M.key);
   const stats = [
-    ["Avg", num(avgDay, M.dec), "avg", `Average ${M.word} a day in the period.`],
-    ...(M.goal ? [["Goal met", `${num((met.length / Math.max(1, cells.length)) * 100)} %`, "met", `Share of the ${unit} at ${num(M.goal)} ${M.word} a day or more (${num(met.length)} of ${num(cells.length)}).`]] : []),
-    ["Best", num(best?.v, dec), "best", best ? `Most ${M.word}${by === "day" ? "" : " a day on average"}: ${best.label}.` : ""],
-    ...(by === "day" && streak.length > 1 ? [["Streak", `${num(streak.length)} days`, "streak", `Longest run of days at the goal: ${wbShort(streak[0].days[0].day)} – ${wbShort(streak[streak.length - 1].days[0].day)}.`]] : []),
+    [tt("Avg"), num(avgDay, M.dec), "avg", tt("Average {0} a day in the period.", tt(M.word))],
+    ...(M.goal ? [[tt("Goal met"), `${num((met.length / Math.max(1, cells.length)) * 100)} %`, "met", tt("Share of the {0} at {1} {2} a day or more ({3} of {4}).", tt(unit), num(M.goal), tt(M.word), num(met.length), num(cells.length))]] : []),
+    [tt("Best"), num(best?.v, dec), "best", best ? tt("Most {0}{1}: {2}.", tt(M.word), by === "day" ? "" : tt(" a day on average"), best.label) : ""],
+    ...(by === "day" && streak.length > 1 ? [[tt("Streak"), tt("{0} days", num(streak.length)), "streak", tt("Longest run of days at the goal: {0} – {1}.", wbShort(streak[0].days[0].day), wbShort(streak[streak.length - 1].days[0].day))]] : []),
     ...weekdays.map(([label, dow, avg]) => [label, wbDayText(dow, avg, M.dec), `dow${dow}`,
-      `${wbDayTip(label, dow, avg, M.dec, `${M.word} a day`)} Hover: ${by === "day" ? `the ${WB_WEEKDAYS[dow]}s marked` : `each dot shows the ${WB_WEEKDAYS[dow]}s of its ${by} alone`}.`]),
+      tt("{0} Hover: {1}.", wbDayTip(label, dow, avg, M.dec, tt("{0} a day", tt(M.word))), by === "day" ? tt("the {0} marked", weekdayEvery(dow)) : tt("each dot shows the {0} of its {1} alone", weekdayEvery(dow), tt(by)))]),
   ];
-  const title = by === "day" ? `${M.title} a day` : `${M.title} a day, by ${by}`;
-  const tip = M.goal ? `Each dot: the ${M.word} (a day, or a day on average in the week or month). Size and colour against the goal of ${num(M.goal)} ${M.word} a day (Options): full colour at the goal, turning red far above it (${num(M.goal * 2.5)} and more), fading towards none.`
-    : `Each dot: the ${M.word} (a day, or a day on average in the week or month); no goal set (Options), so size and colour grow up to the busiest tenth of them.`;
+  const title = by === "day" ? tt("{0} a day", tt(M.title)) : tt("{0} a day, by {1}", tt(M.title), tt(by));
+  const tip = M.goal ? tt("Each dot: the {0} (a day, or a day on average in the week or month). Size and colour against the goal of {1} {2} a day (Options): full colour at the goal, turning red far above it ({3} and more), fading towards none.", tt(M.word), num(M.goal), tt(M.word), num(M.goal * 2.5))
+    : tt("Each dot: the {0} (a day, or a day on average in the week or month); no goal set (Options), so size and colour grow up to the busiest tenth of them.", tt(M.word));
   el.innerHTML = `<div class="card wb-dots">
       <div class="card-head"><h3 class="chart-title" data-tip="${esc(tip)}">${M.icon()}<span>${title}</span></h3><span class="spacer"></span>${headHtml}</div>
       <div class="chart-row">
@@ -447,7 +446,7 @@ function wbGridSvg(width, rows, cells, n, by, M, dec, ref, edges) {
     parts.push(`<line class="wb-row-line" x1="${L}" x2="${L + pw}" y1="${cy(i)}" y2="${cy(i)}"/>`);
     parts.push(`<text class="wb-lab" x="${L - 6}" y="${cy(i)}" text-anchor="end" dominant-baseline="central">${esc(label)}</text>`);
     const avg = wbAvg(cells.filter((c) => c.row === key), (c) => c.v);
-    if (avg != null) parts.push(`<text class="wb-avg" data-row="${key}" x="${ax}" y="${cy(i)}" dominant-baseline="central" data-tip="${esc(`${label}: ${num(avg, M.dec)} ${M.word} a day on average`)}">${num(avg, M.dec)}</text>`);
+    if (avg != null) parts.push(`<text class="wb-avg" data-row="${key}" x="${ax}" y="${cy(i)}" dominant-baseline="central" data-tip="${esc(tt("{0}: {1} {2} a day on average", tt(label), num(avg, M.dec), tt(M.word)))}">${num(avg, M.dec)}</text>`);
   });
   parts.push(`<rect class="wb-frame" x="${L}" y="${T}" width="${pw}" height="${rows.length * rowH}"/>`);
   for (const c of cells) {
@@ -456,16 +455,16 @@ function wbGridSvg(width, rows, cells, n, by, M, dec, ref, edges) {
     const share = c.v / ref;
     const r = Math.max(1.3, rMax * Math.sqrt(Math.min(share, 1.2) / 1.2));
     const a = share >= 1 ? 1 : 0.07 + 0.93 * share ** 2;
-    const tip = `${c.label}\n${num(c.v, dec)} ${M.word}${by === "day" ? "" : " a day"}${M.goal ? ` · ${num(share * 100)} % of the goal` : ""}`;
+    const tip = `${c.label}\n${num(c.v, dec)} ${M.word}${by === "day" ? "" : tt(" a day")}${M.goal ? ` · ${tt("{0} % of the goal", num(share * 100))}` : ""}`;
     parts.push(`<circle data-k="${c.row}|${c.col}" class="${M.goal && share >= 1 ? "met" : ""}" cx="${cx(c.col)}" cy="${cy(i)}" r="${r.toFixed(1)}" style="fill:${wbColor(c.v, M)}" fill-opacity="${a.toFixed(2)}" data-tip="${esc(tip)}"/>`);
   }
   // x axis: days 1, 5, 10 … 31 | weeks every 4 | months
   const ticks = by === "day" ? [1, 5, 10, 15, 20, 25, 31] : by === "week" ? [1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45, 49, 53] : [...Array(12)].map((_, k) => k + 1);
   const yb = T + rows.length * rowH;
-  for (const t of ticks) parts.push(`<text class="wb-tick" x="${cx(t)}" y="${yb + 12}" text-anchor="middle">${by === "month" ? WB_MONTHS[t - 1] : by === "week" ? `W${t}` : t}</text>`);
-  const xTitle = by === "day" ? "Day of the month" : by === "week" ? "Week of the year" : "";
+  for (const t of ticks) parts.push(`<text class="wb-tick" x="${cx(t)}" y="${yb + 12}" text-anchor="middle">${by === "month" ? WB_MONTHS[t - 1] : by === "week" ? `${WEEK_W}${t}` : t}</text>`);
+  const xTitle = by === "day" ? tt("Day of the month") : by === "week" ? tt("Week of the year") : "";
   if (xTitle) parts.push(`<text class="wb-xtitle" x="${L + pw / 2}" y="${yb + 26}" text-anchor="middle">${xTitle}</text>`);
-  parts.push(`<text class="wb-xtitle" x="${ax}" y="${yb + 12}" data-tip="Average ${M.word} a day in the row">Avg</text>`);
+  parts.push(`<text class="wb-xtitle" x="${ax}" y="${yb + 12}" data-tip="${tt("Average {0} a day in the row", tt(M.word))}">${tt("Avg")}</text>`);
   return `<svg class="wb-svg" width="${width}" height="${H}" viewBox="0 0 ${width} ${H}">${parts.join("")}</svg>`;
 }
 
@@ -476,34 +475,34 @@ const wbMetRanges = (values, goal) => values.map((x, i) => (x != null && x >= go
 function wbGoalStats(values, goal, per, word, unit = "") {
   const v = values.filter((x) => x != null);
   if (!goal || !v.length) return [];
-  return [["Goal", `${num(goal)}${unit}`, { goal: true }, `The ${word} goal (Options), the dashed line.`],
-    ["Goal met", `${num((v.filter((x) => x >= goal).length / v.length) * 100)} %`, { ranges: wbMetRanges(values, goal) }, `Share of the ${per} at the goal or above.`]];
+  return [[tt("Goal"), `${num(goal)}${unit}`, { goal: true }, tt("The {0} goal (Options), the dashed line.", tt(word))],
+    [tt("Goal met"), `${num((v.filter((x) => x >= goal).length / v.length) * 100)} %`, { ranges: wbMetRanges(values, goal) }, tt("Share of the {0} at the goal or above.", tt(per))]];
 }
 function wbStepStats(values, per, goal) {
   const v = values.filter((x) => x != null);
   if (!v.length) return [];
   const avg = v.reduce((a, b) => a + b, 0) / v.length;
-  return [["Avg", num(avg), avg, "Average steps a day."], ["Max", num(Math.max(...v)), "max"], ...wbGoalStats(values, goal, per, "step")];
+  return [[tt("Avg"), num(avg), avg, tt("Average steps a day.")], [tt("Max"), num(Math.max(...v)), "max"], ...wbGoalStats(values, goal, per, "step")];
 }
-const WB_STEPS = { key: "steps", label: "Steps", unit: "", dec: 0, bars: true, barSize: 0.88, yMin: 0, icon: "steps" };
+const WB_STEPS = { key: "steps", label: tt("Steps"), unit: "", dec: 0, bars: true, barSize: 0.88, yMin: 0, icon: "steps" };
 const wbAccent = () => cssVar("--m-cadence") || "#0d9488"; // steps: the cadence family
 
 // Mixed: a column per day (its own group, x = the days with steps).
 function wbDailySteps(days, headHtml, goal) {
   const values = days.map((d) => d.steps);
   return { x: { date: days.map((d) => wbMs(d.day) / 1000) }, kind: "date", xExact: (v) => wbDayLabel(isoDay(new Date(v * 1000))),
-    series: [{ ...WB_STEPS, title: "Steps a day", yTitle: "Steps", color: wbAccent(), values, headHtml, goal: goal || null,
-      tip: "Steps of each day; the dashed line: the step goal (Options).",
+    series: [{ ...WB_STEPS, title: tt("Steps a day"), yTitle: tt("Steps"), color: wbAccent(), values, headHtml, goal: goal || null,
+      tip: tt("Steps of each day; the dashed line: the step goal (Options)."),
       stats: [...wbStepStats(values, "days", goal), ...wbDayStats(days, "steps", 0, "", "steps",
-        (dow) => ({ ranges: days.map((d, i) => (wbDow(d.day) === dow ? [i, i] : null)).filter(Boolean) }), "the * marked")] }] };
+        (dow) => ({ ranges: days.map((d, i) => (wbDow(d.day) === dow ? [i, i] : null)).filter(Boolean) }), tt("the * marked"))] }] };
 }
 // Weeks / Months of one year: the average day of each period.
 function wbPeriodSteps(periods, by, headHtml, goal) {
   const values = periods.map((p) => wbAvg(p.days, (d) => d.steps));
-  return { ...WB_STEPS, title: `Steps a day, by ${by}`, yTitle: "Steps a day", color: wbAccent(), values, headHtml, goal: goal || null,
-    tip: `Steps a day, on average over the ${by}.`,
-    stats: [...wbStepStats(values, `${by}s`, goal), ...wbDayStats(periods.flatMap((p) => p.days), "steps", 0, "", "steps a day",
-      (dow) => ({ swap: [wbOfDay(periods, "steps", dow)] }), `each column shows the * of its ${by} alone`)] };
+  return { ...WB_STEPS, title: tt("Steps a day, by {0}", tt(by)), yTitle: tt("Steps a day"), color: wbAccent(), values, headHtml, goal: goal || null,
+    tip: tt("Steps a day, on average over the {0}.", tt(by)),
+    stats: [...wbStepStats(values, `${by}s`, goal), ...wbDayStats(periods.flatMap((p) => p.days), "steps", 0, "", tt("steps a day"),
+      (dow) => ({ swap: [wbOfDay(periods, "steps", dow)] }), tt("each column shows the * of its {0} alone", tt(by)))] };
 }
 
 // Several years (Weeks / Months): a line per year over the weeks or months of the year, its
@@ -521,16 +520,16 @@ function wbYearSteps(periods, by, headHtml, goal) {
   });
   let top = null;
   for (const l of lines) l.values.forEach((v, i) => { if (v != null && (!top || v > top.v)) top = { v, i, l }; });
-  const name = (i) => (by === "month" ? MONTHS[i] : `week ${i + 1}`);
-  const stats = [...(top ? [["Max", num(top.v), { i: top.i, values: top.l.values, color: top.l.color }, `Most steps a day in one ${by}: ${num(top.v)} in ${name(top.i)} ${top.l.label}`]] : []),
-    ...(goal ? [["Goal", num(goal), { goal: true }, "The step goal (Options), the dashed line."]] : []),
-    ...wbDayStats(periods.flatMap((p) => p.days), "steps", 0, "", "steps a day", (dow, avg) => ({
+  const name = (i) => (by === "month" ? MONTHS[i] : tt("week {0}", i + 1));
+  const stats = [...(top ? [[tt("Max"), num(top.v), { i: top.i, values: top.l.values, color: top.l.color }, tt("Most steps a day in one {0}: {1} in {2} {3}", tt(by), num(top.v), name(top.i), top.l.label)]] : []),
+    ...(goal ? [[tt("Goal"), num(goal), { goal: true }, tt("The step goal (Options), the dashed line.")]] : []),
+    ...wbDayStats(periods.flatMap((p) => p.days), "steps", 0, "", tt("steps a day"), (dow, avg) => ({
       swap: [xs.map(() => null), ...years.map((y) => xs.map((no) => { const p = periods.find((q) => q.year === y && q.no === no); return p ? wbOfDay([p], "steps", dow)[0] : null; }))],
       values: [avg], i: 0, // the pill at the height of its average
-    }), "the lines show the * alone")];
-  return { x: { [by]: xs }, kind: by, series: [{ key: "steps-years", label: "Steps", title: `Steps a day, by ${by}`, icon: "steps", yTitle: "Steps a day", unit: "", dec: 0,
+    }), tt("the lines show the * alone"))];
+  return { x: { [by]: xs }, kind: by, series: [{ key: "steps-years", label: tt("Steps"), title: tt("Steps a day, by {0}", tt(by)), icon: "steps", yTitle: tt("Steps a day"), unit: "", dec: 0,
     multi: true, points: true, tagsInside: true, lines, tags, stats, yMin: 0, goal: goal || null, color: lines[0].color, headHtml,
-    tip: `Steps a day on average in each ${by}, one line per year.` }] };
+    tip: tt("Steps a day on average in each {0}, one line per year.", tt(by)) }] };
 }
 
 // ---- floors, intensity minutes, calories: a column per week or month ---------------------
@@ -557,22 +556,22 @@ function wbBars(periods, by, goals, acts = []) {
     const v = vals.filter((x) => x != null);
     if (!v.length) return [];
     const avg = v.reduce((a, b) => a + b, 0) / v.length;
-    return [["Avg", `${num(avg, dec)}${unit}`, avg], ["Max", `${num(Math.max(...v), dec)}${unit}`, "max"]];
+    return [[tt("Avg"), `${num(avg, dec)}${unit}`, avg], [tt("Max"), `${num(Math.max(...v), dec)}${unit}`, "max"]];
   };
   const per = `${by}s`;
   const days = periods.flatMap((p) => p.days);
   const dayStats = (key, dec, unit, word) => wbDayStats(days, key, dec, unit, word,
-    (dow) => ({ swap: [wbOfDay(periods, key, dow)] }), `each column shows the * of its ${by} alone`);
+    (dow) => ({ swap: [wbOfDay(periods, key, dow)] }), tt("each column shows the * of its {0} alone", tt(by)));
   const series = [
-    { key: "floors", label: "Floors", title: `Floors a day, by ${by}`, yTitle: "Floors a day", unit: "", dec: 1, color: "#93cf99", bars: true, barSize: 0.88, yMin: 0, values: floors,
-      iconHtml: DAY_CONTENT.floors[2](), tip: `Floors climbed a day, on average over the ${by} (about 3 m of ascent each).`,
-      goal: goals.floors || null, stats: [...stat(floors, 1, ""), ...wbGoalStats(floors, goals.floors, per, "floor"), ...dayStats("floors", 1, "", "floors a day")] },
-    { key: "intensity", label: "Intensity minutes", title: `Intensity minutes a week${by === "week" ? "" : ", by month"}`, yTitle: "Intensity", unit: "min", dec: 0, color: "#f5b27f", bars: true, barSize: 0.88, yMin: 0, values: intensity,
-      iconHtml: DAY_CONTENT.intensity[2](), tip: "Moderate minutes plus vigorous minutes counted twice, as Garmin counts them: the average day of the period × 7.",
-      marks, marksPerX: true, marksTip, onMarks: marksPopup, goal: igoal || null, stats: [...stat(intensity, 0, " min"), ...wbGoalStats(intensity, igoal, per, "weekly intensity", " min")] },
-    { key: "calories", label: "Active calories", title: `Active calories a day, by ${by}`, yTitle: "Active calories", unit: "kcal", dec: 0, color: "#e99bbf", bars: true, barSize: 0.88, yMin: 0, values: kcal,
-      icon: "active_calories", tip: `Calories burned by moving, without the resting (BMR) part; a day on average over the ${by}.`,
-      stats: [...stat(kcal, 0, " kcal"), ...dayStats("calories_active", 0, " kcal", "kcal a day")] },
+    { key: "floors", label: tt("Floors"), title: tt("Floors a day, by {0}", tt(by)), yTitle: tt("Floors a day"), unit: "", dec: 1, color: "#93cf99", bars: true, barSize: 0.88, yMin: 0, values: floors,
+      iconHtml: DAY_CONTENT.floors[2](), tip: tt("Floors climbed a day, on average over the {0} (about 3 m of ascent each).", tt(by)),
+      goal: goals.floors || null, stats: [...stat(floors, 1, ""), ...wbGoalStats(floors, goals.floors, per, "floor"), ...dayStats("floors", 1, "", tt("floors a day"))] },
+    { key: "intensity", label: tt("Intensity minutes"), title: `${tt("Intensity minutes a week")}${by === "week" ? "" : tt(", by month")}`, yTitle: tt("Intensity"), unit: "min", dec: 0, color: "#f5b27f", bars: true, barSize: 0.88, yMin: 0, values: intensity,
+      iconHtml: DAY_CONTENT.intensity[2](), tip: tt("Moderate minutes plus vigorous minutes counted twice, as Garmin counts them: the average day of the period × 7."),
+      marks, marksPerX: true, marksTip, onMarks: marksPopup, goal: igoal || null, stats: [...stat(intensity, 0, " min"), ...wbGoalStats(intensity, igoal, per, tt("weekly intensity"), " min")] },
+    { key: "calories", label: tt("Active calories"), title: tt("Active calories a day, by {0}", tt(by)), yTitle: tt("Active calories"), unit: "kcal", dec: 0, color: "#e99bbf", bars: true, barSize: 0.88, yMin: 0, values: kcal,
+      icon: "active_calories", tip: tt("Calories burned by moving, without the resting (BMR) part; a day on average over the {0}.", tt(by)),
+      stats: [...stat(kcal, 0, " kcal"), ...dayStats("calories_active", 0, " kcal", tt("kcal a day"))] },
   ].filter((s) => s.values.some((v) => v != null));
   return { x: { date: xs }, kind: "date", series, xExact: (v) => label.get(v) || "" };
 }
@@ -585,15 +584,15 @@ function wbBars(periods, by, goals, acts = []) {
 // weigh-in, or the average of each week or month.
 
 const WB_LAYERS = [ // bottom to top
-  ["fat", "Fat", "#f5b041"],
-  ["muscle", "Muscle", "#26a69a"],
-  ["bone", "Bone", "#9fb3c8"],
-  ["other", "Other", "#4f8ff0"],
+  ["fat", tt("Fat"), "#f5b041"],
+  ["muscle", tt("Muscle"), "#26a69a"],
+  ["bone", tt("Bone"), "#9fb3c8"],
+  ["other", tt("Other"), "#4f8ff0"],
 ];
 // The layers drawn (the silhouette and the chart): "other" (the rest of the weight) is left out
 const WB_CHART_LAYERS = WB_LAYERS.filter(([k]) => k !== "other");
 // Weight › Additional series: [key, label]; on their own y axis on the right
-const WB_EXTRA = [["", "None"], ["load", "Training load"]];
+const WB_EXTRA = [["", tt("None")], ["load", tt("Training load")]];
 const WB_LOAD = "#7c5cd6";
 const WB_WEIGHT = "#8195b5", WB_WEIGHT_AVG = "#8195b5" /* the trend: the same steel, dashed */, WB_GOAL_GREY = "#8d99ae";
 // The weight's trend counts a neighbourhood of the shown span / WB_TREND_PARTS days, at least
@@ -659,7 +658,7 @@ function wbBody(box, data, by, redraw) {
   WB_GROUPS = [];
   const goals = wbGoals();
   if (!data.items.length && !data.last) {
-    box.innerHTML = `<div class="card">${hint("No weigh-ins yet: they come from a scale's FIT files (e.g. Garmin Index) in the import folder.")}</div>`;
+    box.innerHTML = `<div class="card">${hint(tt("No weigh-ins yet: they come from a scale's FIT files (e.g. Garmin Index) in the import folder."))}</div>`;
     return;
   }
   const extra = data.fitness?.length && TAB.wbBodyExtra === "load" ? "load" : "";
@@ -712,35 +711,35 @@ function wbBody(box, data, by, redraw) {
   });
   rest();
   const shared = { tagW: lRow ? Math.ceil(Math.max(0, ...[...lRow.querySelectorAll(".chart-stat")].map((x) => x.getBoundingClientRect().width))) : 0 };
-  if (!wpts.length) box.querySelector("[data-wb-weight]").innerHTML = `<div class="card">${hint("No weigh-in in this period.")}</div>`;
+  if (!wpts.length) box.querySelector("[data-wb-weight]").innerHTML = `<div class="card">${hint(tt("No weigh-in in this period."))}</div>`;
   if (wpts.length) {
     const xs = wpts.map((p) => p.x), values = wpts.map((p) => p.weight);
     const { values: trend, days: trendDays } = wbTrend(xs, values);
-    const lines = [{ label: "Trend", values: trend, color: WB_WEIGHT_AVG, dash: [7, 4] },
-      ...(goals.weight ? [{ label: "Goal", values: xs.map(() => goals.weight), color: WB_GOAL_GREY, dash: [3, 4] }] : []),
-      ...(extra === "load" ? [{ label: "Training load", values: wpts.map((p) => wbLoadOf(data.loads, by === "day" ? { x: p.x - 43200 } : p, by)), color: WB_LOAD, axis: "right",
-        axisTitle: `Load, ${WB_LOAD_DAYS}-day average`, fill: true, fmt: (v) => num(v) }] : [])];
+    const lines = [{ label: tt("Trend"), values: trend, color: WB_WEIGHT_AVG, dash: [7, 4] },
+      ...(goals.weight ? [{ label: tt("Goal"), values: xs.map(() => goals.weight), color: WB_GOAL_GREY, dash: [3, 4] }] : []),
+      ...(extra === "load" ? [{ label: tt("Training load"), values: wpts.map((p) => wbLoadOf(data.loads, by === "day" ? { x: p.x - 43200 } : p, by)), color: WB_LOAD, axis: "right",
+        axisTitle: tt("Load, {0}-day average", WB_LOAD_DAYS), fill: true, fmt: (v) => num(v) }] : [])];
     const last = values.findLastIndex((v) => v != null), first = values.findIndex((v) => v != null);
     const change = Math.round((trend[last] - trend[first]) * 10) / 10 || 0;
     // pills on the right at the height of their value (as Fitness): the latest weight, the
     // trend at its end, the goal
     const label0 = (i) => wpts[i].label;
-    const tags = [{ label: "Weight", value: values[last], i: last, color: WB_WEIGHT, text: `${num(values[last], 1)} kg` },
-      { label: "Trend", value: trend[last], i: last, values: trend, color: WB_WEIGHT_AVG, text: `${num(trend[last], 1)} kg`,
-        tip: `Trend at the last weigh-in: ${num(trend[last], 1)} kg; over the period ${change > 0 ? "+" : ""}${num(change, 1)} kg` },
-      ...(goals.weight ? [{ label: "Goal", value: goals.weight, color: WB_GOAL_GREY, text: `${num(goals.weight, 1)} kg` }] : [])];
+    const tags = [{ label: tt("Weight"), value: values[last], i: last, color: WB_WEIGHT, text: `${num(values[last], 1)} kg` },
+      { label: tt("Trend"), value: trend[last], i: last, values: trend, color: WB_WEIGHT_AVG, text: `${num(trend[last], 1)} kg`,
+        tip: tt("Trend at the last weigh-in: {0} kg; over the period {1}{2} kg", num(trend[last], 1), change > 0 ? "+" : "", num(change, 1)) },
+      ...(goals.weight ? [{ label: tt("Goal"), value: goals.weight, color: WB_GOAL_GREY, text: `${num(goals.weight, 1)} kg` }] : [])];
     // Max and Min: pills at their heights among the others; hovering marks the weigh-in
     let hi = -1, lo = -1;
     values.forEach((v, i) => { if (v != null && (hi < 0 || v > values[hi])) hi = i; if (v != null && (lo < 0 || v < values[lo])) lo = i; });
     const stats = hi < 0 ? [] : [
-      ["Max", `${num(values[hi], 1)} kg`, { i: hi, values, color: WB_WEIGHT }, `Highest weight: ${num(values[hi], 1)} kg, ${label0(hi)}`],
-      ["Min", `${num(values[lo], 1)} kg`, { i: lo, values, color: WB_WEIGHT }, `Lowest weight: ${num(values[lo], 1)} kg, ${label0(lo)}`]];
+      [tt("Max"), `${num(values[hi], 1)} kg`, { i: hi, values, color: WB_WEIGHT }, tt("Highest weight: {0} kg, {1}", num(values[hi], 1), label0(hi))],
+      [tt("Min"), `${num(values[lo], 1)} kg`, { i: lo, values, color: WB_WEIGHT }, tt("Lowest weight: {0} kg, {1}", num(values[lo], 1), label0(lo))]];
     const label = new Map(wpts.map((p) => [p.x, p.label]));
-    const head = badgeHtml("wb-extra", "Additional series", WB_EXTRA.find(([k]) => k === extra)[1], { panel: `<div class="opt-panel">${pickList("wb-extra", WB_EXTRA, extra)}</div>`, right: true });
+    const head = badgeHtml("wb-extra", tt("Additional series"), WB_EXTRA.find(([k]) => k === extra)[1], { panel: `<div class="opt-panel">${pickList("wb-extra", WB_EXTRA, extra)}</div>`, right: true });
     weight = chartGroup(box.querySelector("[data-wb-weight]"), { x: { date: xs }, kind: "date", xExact: (v) => label.get(v) || "", shared,
-      series: [{ key: "weight", label: "Weight", title: "Weight", yTitle: "Weight", unit: "kg", dec: 1, color: WB_WEIGHT, values, points: true, height: 330,
+      series: [{ key: "weight", label: tt("Weight"), title: tt("Weight"), yTitle: tt("Weight"), unit: "kg", dec: 1, color: WB_WEIGHT, values, points: true, height: 330,
         iconHtml: WB_SCALE_ICON, lines, tags, stats, headHtml: `<div class="badges">${head}</div>`,
-        tip: `${by === "day" ? "Every weigh-in" : `Average weight of each ${by}`}. Trend: the general direction without the day-to-day ups and downs (the weigh-ins within about ${num(trendDays)} days count most; a longer period gives a smoother line).${extra ? ` Training load (right axis): the daily load, moving average of the last ${WB_LOAD_DAYS} days.` : ""}` }],
+        tip: `${tt("{0}. Trend: the general direction without the day-to-day ups and downs (the weigh-ins within about {1} days count most; a longer period gives a smoother line).", by === "day" ? tt("Every weigh-in") : tt("Average weight of each {0}", tt(by)), num(trendDays))}${extra ? ` ${tt("Training load (right axis): the daily load, moving average of the last {0} days.", WB_LOAD_DAYS)}` : ""}` }],
       onDraw: () => layers.setAxis(weight?.xAxis), // one x axis: its range, edges and ticks, also zoomed or resized
       onHover: (i) => layers.show(i == null ? null : comp.find((p) => Math.abs(p.x - xs[i]) < 43200)?.x ?? null) });
     WB_GROUPS.push(weight);
@@ -757,7 +756,7 @@ function wbBody(box, data, by, redraw) {
 // The tiles under the silhouette (the activity's tile style), together as high as the
 // composition: the latest value of the period large, a word on it, and a bar from the period's
 // lowest to its highest with the latest value marked. VO2 max: running and cycling side by side.
-const WB_BMI_CLASSES = [[18.5, "Underweight"], [25, "Normal weight"], [30, "Overweight"], [Infinity, "Obese"]];
+const WB_BMI_CLASSES = [[18.5, tt("Underweight")], [25, tt("Normal weight")], [30, tt("Overweight")], [Infinity, tt("Obese")]];
 function wbTiles(el, data) {
   const pick = (list, key, better) => list.reduce((b, x) => (!b || better(x[key], b[key]) ? x : b), null);
   // one value of a tile: { key, list (with `day`, oldest first), fmt, note, color }
@@ -768,7 +767,7 @@ function wbTiles(el, data) {
       <div class="wb-tile-main"><span class="wb-tile-value">${fmt(last[key])}</span><span class="wb-tile-note">${typeof note === "function" ? note(last[key]) : note}</span></div>
       <div class="wb-tile-range">
         <div class="wb-tile-bar"><i style="left:${pos.toFixed(1)}%"></i></div>
-        <div class="wb-tile-ends"><span data-tip="${esc(`Lowest in the period: ${wbShort(lo.day)}`)}"><small>min</small> ${fmt(lo[key])}</span><span data-tip="${esc(`Highest in the period: ${wbShort(hi.day)}`)}"><small>max</small> ${fmt(hi[key])}</span></div>
+        <div class="wb-tile-ends"><span data-tip="${esc(tt("Lowest in the period: {0}", wbShort(lo.day)))}"><small>min</small> ${fmt(lo[key])}</span><span data-tip="${esc(tt("Highest in the period: {0}", wbShort(hi.day)))}"><small>max</small> ${fmt(hi[key])}</span></div>
       </div></div>`;
   };
   const tile = (title, icon, color, tip, parts) => `<div class="card wb-tile" style="--c:${color}">
@@ -778,10 +777,10 @@ function wbTiles(el, data) {
   const bmi = data.items.filter((r) => r.bmi != null);
   if (bmi.length) {
     html += tile("BMI", WB_SCALE_ICON, "#4f8ff0",
-      "Body mass index of the last weigh-in in the period (the scale's): weight ÷ height². The bar runs from the period's lowest to its highest.",
+      tt("Body mass index of the last weigh-in in the period (the scale's): weight ÷ height². The bar runs from the period's lowest to its highest."),
       [{ key: "bmi", list: bmi, fmt: (v) => num(v, 1), note: (v) => WB_BMI_CLASSES.find(([lim]) => v < lim)[1] }]);
   }
-  const sports = [["run", "Running"], ["ride", "Cycling"]].map(([g, label]) => ({ key: "vo2", note: label, color: VO2_COLORS[g], fmt: (v) => num(v),
+  const sports = [["run", tt("Running")], ["ride", tt("Cycling")]].map(([g, label]) => ({ key: "vo2", note: label, color: VO2_COLORS[g], fmt: (v) => num(v),
     list: (data.fitness || []).filter((d) => d.date >= data.from && d.date <= data.to && d[`vo2_${g}`] != null)
       .map((d) => ({ day: d.date, vo2: d[`vo2_${g}`] })) })).filter((s) => s.list.length);
   // Garmin's fitness age takes the tile of VO2 max; without it, VO2 max stays
@@ -789,7 +788,7 @@ function wbTiles(el, data) {
   if (aged.length) html += wbAgeTile(aged, data.age);
   else if (sports.length) {
     html += tile("VO2 max", ICON_VO2.replace("<svg", '<svg class="tb-metric-icon" width="18" height="18" style="color:var(--m-breath)"'), sports[0].color,
-      "VO2 max the watch estimated (ml/kg/min), running and cycling apart: the latest estimate in the period. The bar runs from the period's lowest to its highest.",
+      tt("VO2 max the watch estimated (ml/kg/min), running and cycling apart: the latest estimate in the period. The bar runs from the period's lowest to its highest."),
       sports);
   }
   el.innerHTML = html;
@@ -799,13 +798,13 @@ function wbTiles(el, data) {
 // the fitness age, the age within reach and the real age on it.
 function wbAgeTile(aged, age) {
   const last = aged[aged.length - 1], now = last.fitness_age, goal = last.fitness_age_goal;
-  const marks = [["now", "Fitness age", now], ["goal", "Achievable", goal], ["age", "Your age", age]].filter(([, , v]) => v != null);
+  const marks = [["now", tt("Fitness age"), now], ["goal", tt("Achievable"), goal], ["age", tt("Your age"), age]].filter(([, , v]) => v != null);
   const lo = Math.floor(Math.min(...marks.map((m) => m[2])) - 3), hi = Math.ceil(Math.max(...marks.map((m) => m[2])) + 3);
   const at = (v) => (((v - lo) / (hi - lo)) * 100).toFixed(1);
   const diff = age != null ? age - now : null;
-  const word = diff == null ? "years" : Math.abs(diff) < 0.5 ? "your age" : `${num(Math.abs(diff), 0)} years ${diff > 0 ? "younger" : "older"} than you`;
+  const word = diff == null ? "years" : Math.abs(diff) < 0.5 ? tt("your age") : tt("{0} years {1} than you", num(Math.abs(diff), 0), diff > 0 ? tt("younger") : tt("older"));
   return `<div class="card wb-tile wb-age" style="--c:${AGE_COLOR}">
-    <h3 class="tile-title" data-tip="${esc(`Garmin's fitness age on ${wbShort(last.date)}: the age your body performs like. Lower is younger.`)}">${ICON_AGE.replace("<svg", `<svg class="tb-metric-icon" width="18" height="18" style="color:${AGE_COLOR}"`)}<span>Fitness age</span></h3>
+    <h3 class="tile-title" data-tip="${esc(tt("Garmin's fitness age on {0}: the age your body performs like. Lower is younger.", wbShort(last.date)))}">${ICON_AGE.replace("<svg", `<svg class="tb-metric-icon" width="18" height="18" style="color:${AGE_COLOR}"`)}<span>${tt("Fitness age")}</span></h3>
     <div class="wb-age-main"><b>${num(now, 0)}</b><span>${word}</span></div>
     <div class="wb-age-scale" data-tip="${esc(marks.map(([, label, v]) => `${label}: ${num(v, 1)}`).join("\n"))}">${marks.map(([k, , v]) => `<i class="wb-age-${k}" style="left:${at(v)}%"></i>`).join("")}</div></div>`;
 }
@@ -861,7 +860,7 @@ function wbFigurePath({ half }) {
 // in their share of the weight (fat at the bottom), a soft light across it; the fat goal dashed.
 function wbFigure(el, full, last, fatGoal) {
   const r = full || last;
-  if (!r) { el.innerHTML = hint("No weigh-in yet."); return; }
+  if (!r) { el.innerHTML = hint(tt("No weigh-in yet.")); return; }
   const kg = wbLayersKg(full);
   const fig = WB_FIGURES[person(CURRENT)?.sex === "female" ? "female" : "male"];
   const TOP = 7, FEET = 298, H = FEET - TOP;
@@ -870,11 +869,11 @@ function wbFigure(el, full, last, fatGoal) {
   const layers = kg ? WB_LAYERS.filter(([k]) => k !== "other").map(([k, label, color]) => { // the rest stays empty
     const h = (kg[k] / full.weight) * H;
     y -= h;
-    return `<rect class="wb-fig-layer" data-fig-layer="${k}" x="0" y="${y.toFixed(2)}" width="120" height="${(h + 0.3).toFixed(2)}" fill="${color}" data-tip="${esc(`${label}: ${num(kg[k], 1)} kg · ${num((kg[k] / full.weight) * 100, 1)} % of ${num(full.weight, 1)} kg`)}"/>`
+    return `<rect class="wb-fig-layer" data-fig-layer="${k}" x="0" y="${y.toFixed(2)}" width="120" height="${(h + 0.3).toFixed(2)}" fill="${color}" data-tip="${esc(tt("{0}: {1} kg · {2} % of {3} kg", tt(label), num(kg[k], 1), num((kg[k] / full.weight) * 100, 1), num(full.weight, 1)))}"/>`
       + (y > TOP + 1 ? `<line x1="0" x2="120" y1="${y.toFixed(2)}" y2="${y.toFixed(2)}" class="wb-fig-sep"/>` : "");
-  }).join("") : `<rect x="0" y="0" width="120" height="300" fill="${WB_WEIGHT}"><title>Weight ${num(r.weight, 1)} kg</title></rect>`;
+  }).join("") : `<rect x="0" y="0" width="120" height="300" fill="${WB_WEIGHT}"><title>${tt("Weight {0} kg", num(r.weight, 1))}</title></rect>`;
   const goalY = kg && fatGoal ? FEET - (fatGoal / 100) * H : null;
-  el.innerHTML = `<div class="card-head"><h3 class="chart-title">${WB_SCALE_ICON}<span>Body composition</span></h3><span class="spacer"></span><span class="wb-fig-date">${(r.ts || "").slice(0, 10) ? wbShort(r.ts.slice(0, 10)) : ""}</span></div>
+  el.innerHTML = `<div class="card-head"><h3 class="chart-title">${WB_SCALE_ICON}<span>${tt("Body composition")}</span></h3><span class="spacer"></span><span class="wb-fig-date">${(r.ts || "").slice(0, 10) ? wbShort(r.ts.slice(0, 10)) : ""}</span></div>
     <div class="wb-fig-box"><svg class="wb-fig-svg" viewBox="0 0 120 306" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
       <defs>
         <clipPath id="wb-fig-clip"><path d="${outline}"/></clipPath>
@@ -885,10 +884,10 @@ function wbFigure(el, full, last, fatGoal) {
         <radialGradient id="wb-fig-floor"><stop offset="0" stop-color="#000" stop-opacity=".22"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
       </defs>
       <ellipse cx="60" cy="300" rx="34" ry="4.5" fill="url(#wb-fig-floor)"/>
-      <g clip-path="url(#wb-fig-clip)"><rect x="0" y="0" width="120" height="300" class="wb-fig-rest" data-tip="${esc(kg ? `The rest of the weight (organs, skin, water outside the muscles): ${num(kg.other, 1)} kg` : `Weight ${num(r.weight, 1)} kg; no body composition measured`)}"/>${layers}<rect x="0" y="0" width="120" height="300" fill="url(#wb-fig-light)" pointer-events="none"/></g>
+      <g clip-path="url(#wb-fig-clip)"><rect x="0" y="0" width="120" height="300" class="wb-fig-rest" data-tip="${esc(kg ? tt("The rest of the weight (organs, skin, water outside the muscles): {0} kg", num(kg.other, 1)) : tt("Weight {0} kg; no body composition measured", num(r.weight, 1)))}"/>${layers}<rect x="0" y="0" width="120" height="300" fill="url(#wb-fig-light)" pointer-events="none"/></g>
       <path d="${fig.hair}" class="wb-fig-hair"/>
       <path d="${outline}" class="wb-fig-outline"/><path d="${fig.contours}" class="wb-fig-contours"/>
-      ${goalY != null ? `<line class="wb-fig-goal" x1="8" x2="112" y1="${goalY.toFixed(1)}" y2="${goalY.toFixed(1)}"><title>Body fat goal: ${num(fatGoal, 1)} %</title></line>` : ""}
+      ${goalY != null ? `<line class="wb-fig-goal" x1="8" x2="112" y1="${goalY.toFixed(1)}" y2="${goalY.toFixed(1)}"><title>${tt("Body fat goal: {0} %", num(fatGoal, 1))}</title></line>` : ""}
     </svg></div>`;
 }
 
@@ -899,18 +898,18 @@ function wbFigure(el, full, last, fatGoal) {
 // date stands at the same place on both. Returns { show(x | null), mark(layer | null), setAxis(axis) }.
 function wbLayersChart(el, pts, by, fatGoal, onHover) {
   if (!pts.length) {
-    el.innerHTML = `<div class="card">${hint("No body composition in this period: only scales that measure it (fat, muscle, bone) fill this chart.")}</div>`;
+    el.innerHTML = `<div class="card">${hint(tt("No body composition in this period: only scales that measure it (fat, muscle, bone) fill this chart."))}</div>`;
     return { show() {}, mark() {}, setAxis() {} };
   }
   const only =() => WB_CHART_LAYERS.find(([k]) => k === TAB.wbLayerOnly)?.[0] || null; // the layer shown alone
   const pct = pts.map((p) => { const kg = wbLayersKg(p); return Object.fromEntries(WB_LAYERS.map(([k]) => [k, (kg[k] / p.weight) * 100])); });
   const last = pct[pct.length - 1];
-  const tip = "Each layer's share of the weight: fat (from the scale's fat %), muscle and bone (the scale's kg), stacked with fat at the bottom. Click a pill to see that layer alone.";
+  const tip = tt("Each layer's share of the weight: fat (from the scale's fat %), muscle and bone (the scale's kg), stacked with fat at the bottom. Click a pill to see that layer alone.");
   el.innerHTML = `<div class="card wb-layers">
-      <div class="card-head"><h3 class="chart-title" data-tip="${esc(tip)}">${WB_SCALE_ICON}<span>Composition${by === "day" ? "" : `, by ${by}`}</span></h3></div>
+      <div class="card-head"><h3 class="chart-title" data-tip="${esc(tip)}">${WB_SCALE_ICON}<span>${tt("Composition")}${by === "day" ? "" : tt(", by {0}", tt(by))}</span></h3></div>
       <div class="chart-row">
         <div class="wb-layers-plot" data-wb-lplot><div class="wb-tip" hidden></div></div>
-        <div class="chart-stats wb-lpills">${[...WB_CHART_LAYERS].reverse().map(([k, label, color]) => `<div class="chart-stat wb-layer${only() && only() !== k ? " off" : ""}" data-layer="${k}" data-tip="${esc(`${label}: ${num(last[k], 1)} % of the weight at the last weigh-in · click to show it alone (again: all)`)}"><span class="chart-stat-label">${label}</span><span class="chart-ribbon" style="--c:${color}">${num(last[k], 1)} %</span></div>`).join("")}</div>
+        <div class="chart-stats wb-lpills">${[...WB_CHART_LAYERS].reverse().map(([k, label, color]) => `<div class="chart-stat wb-layer${only() && only() !== k ? " off" : ""}" data-layer="${k}" data-tip="${esc(tt("{0}: {1} % of the weight at the last weigh-in · click to show it alone (again: all)", tt(label), num(last[k], 1)))}"><span class="chart-stat-label">${label}</span><span class="chart-ribbon" style="--c:${color}">${num(last[k], 1)} %</span></div>`).join("")}</div>
       </div></div>`;
   const plot = el.querySelector("[data-wb-lplot]"), tipEl = plot.querySelector(".wb-tip");
   let hoverX = null, axis = null, marked = null, Hh = 380; // its height: the grip changes it
@@ -974,7 +973,7 @@ function wbLayersChart(el, pts, by, fatGoal, onHover) {
     if (one) {
       const color = vis[0][2], vals = pct.map((p) => p[one]);
       const iMax = vals.indexOf(Math.max(...vals)), iMin = vals.indexOf(Math.min(...vals));
-      for (const [label, i] of [["Max", iMax], ["Min", iMin]]) {
+      for (const [label, i] of [[tt("Max"), iMax], [tt("Min"), iMin]]) {
         pills.insertAdjacentHTML("beforeend", `<div class="chart-stat wb-lext" data-tip="${esc(`${label}: ${num(vals[i], 1)} %, ${pts[i].label}`)}"><span class="chart-stat-label">${label}</span><span class="chart-ribbon" style="--c:${color}">${num(vals[i], 1)} %</span></div>`);
         want.push({ pill: pills.lastElementChild, y: at(vals[i]) });
         parts.push(`<circle cx="${X(pts[i].x).toFixed(1)}" cy="${Y(vals[i]).toFixed(1)}" r="5" fill="${color}" stroke="var(--surface)" stroke-width="2"/>`);
@@ -986,7 +985,7 @@ function wbLayersChart(el, pts, by, fatGoal, onHover) {
     if (over > 0) placed.forEach((w) => { w.y -= over; });
     placed.forEach((w) => { w.pill.style.top = `${Math.max(0, w.y)}px`; });
     rest.forEach((pill, k) => { pill.style.top = `${Hh - 36 - (rest.length - 1 - k) * 34}px`; });
-    if (showGoal) parts.push(`<line class="wb-goal-line" x1="${L}" x2="${L + pw}" y1="${Y(fatGoal)}" y2="${Y(fatGoal)}"/><text class="wb-goal-text" x="${L + pw - 4}" y="${Y(fatGoal) - 4}" text-anchor="end">Fat goal ${num(fatGoal, 1)} %</text>`);
+    if (showGoal) parts.push(`<line class="wb-goal-line" x1="${L}" x2="${L + pw}" y1="${Y(fatGoal)}" y2="${Y(fatGoal)}"/><text class="wb-goal-text" x="${L + pw - 4}" y="${Y(fatGoal) - 4}" text-anchor="end">${tt("Fat goal {0} %", num(fatGoal, 1))}</text>`);
     parts.push(`<rect class="wb-frame" x="${L}" y="${T}" width="${pw}" height="${ph}"/>`);
     // x axis: the weight chart's own ticks
     for (const [t, label] of axis.ticks) {
@@ -1003,7 +1002,7 @@ function wbLayersChart(el, pts, by, fatGoal, onHover) {
         for (const [k, , color] of vis) { acc = one ? pct[i][k] : acc + pct[i][k]; parts.push(`<circle cx="${px}" cy="${Y(acc)}" r="3.5" fill="${color}" stroke="var(--surface)" stroke-width="1.5"/>`); }
       }
     }
-    const svg = `<svg class="wb-svg" width="${W}" height="${Hh}" viewBox="0 0 ${W} ${Hh}"><text class="wb-xtitle" transform="translate(11 ${T + ph / 2}) rotate(-90)" text-anchor="middle">Share of the weight (%)</text>${parts.join("")}<rect class="wb-hit" x="${L}" y="${T}" width="${pw}" height="${ph}"/></svg>`;
+    const svg = `<svg class="wb-svg" width="${W}" height="${Hh}" viewBox="0 0 ${W} ${Hh}"><text class="wb-xtitle" transform="translate(11 ${T + ph / 2}) rotate(-90)" text-anchor="middle">${tt("Share of the weight (%)")}</text>${parts.join("")}<rect class="wb-hit" x="${L}" y="${T}" width="${pw}" height="${ph}"/></svg>`;
     plot.querySelector("svg")?.remove();
     plot.insertAdjacentHTML("afterbegin", svg);
   };

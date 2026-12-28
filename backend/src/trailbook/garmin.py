@@ -44,6 +44,12 @@ BASE_URL = "https://personal.connectapi.garmin.com"
 TOKEN_PATH = "/personalapitoken-service/personal-api/personal-api-key/token"
 SEARCH_PATH = "/activitylist-service/activities/search/activities"
 DETAILS_PATH = "/activity-service/activity/{id}/details"
+# Garmin answers 404 to every request of details at times (since December 2026): then a few are
+# tried once a day, and an activity is given up only when it is older than this.
+DETAILS_MISSES = 3
+DETAILS_PAUSE = timedelta(days=1)
+DETAILS_GIVE_UP_DAYS = 30
+DETAILS_PAUSED_SETTING = "garmin_details_paused:"  # + person id: asked in vain at
 DOWNLOAD_PATH = "/download-service/files/activity/{id}"
 PROFILE_PATH = "/userprofile-service/userprofile/settings"
 DAYS_PATH = "/usersummary-service/v2/dailysummaries"
@@ -726,7 +732,9 @@ def sync_person(
 
 def _fetch_details(conn: sqlite3.Connection, client: Client, pid: str, budget: int) -> int:
     """Activity details (body battery, grade adjusted speed, Garmin's elevation) for linked
-    activities that do not have them yet, newest first, one request each."""
+    activities that do not have them yet, newest first, one request each. While Garmin has none
+    (404) they stay to be asked for: DETAILS_MISSES a day; for a person with the Garmin Connect
+    sign-in its next run fetches them (`garminweb._fetch_details`)."""
     # downloads get their local id once imported (same file)
     conn.execute(
         """UPDATE garmin_activities SET trailbook_id = (
@@ -736,20 +744,36 @@ def _fetch_details(conn: sqlite3.Connection, client: Client, pid: str, budget: i
            WHERE person_id = ? AND trailbook_id IS NULL AND file_rel IS NOT NULL""",
         (pid,),
     )
+    now = datetime.now(UTC)
+    paused = db.get_setting(conn, DETAILS_PAUSED_SETTING + pid)
+    if paused and paused > _iso(now - DETAILS_PAUSE):
+        return 0
+    old = (now - timedelta(days=DETAILS_GIVE_UP_DAYS)).strftime("%Y-%m-%d")
     todo = conn.execute(
-        """SELECT activity_id, trailbook_id FROM garmin_activities
+        """SELECT activity_id, trailbook_id, start_gmt FROM garmin_activities
            WHERE person_id = ? AND trailbook_id IS NOT NULL AND details_at IS NULL
            ORDER BY start_gmt DESC LIMIT ?""",
         (pid, max(0, budget)),
     ).fetchall()
-    n = 0
-    for gid, local in todo:
+    if conn.execute(
+        "SELECT 1 FROM garmin_web WHERE person_id = ? AND status IN ('new', 'ok', 'error')", (pid,)
+    ).fetchone():
+        old = ""  # left to the sign-in, whatever its age
+    n = misses = found = 0
+    for gid, local, start in todo:
+        if misses >= DETAILS_MISSES:
+            break
         try:
             body = client.get(DETAILS_PATH.format(id=gid), {"maxChartSize": 4000})
+            found += 1
             store_details(conn, local, json.loads(body or b"{}"))
         except GarminError as exc:
             if exc.stop_run:
                 raise
+            if exc.status == 404 and (start or "") >= old:
+                misses += 1
+                n += 1
+                continue
             log.warning("Garmin details of activity %s not available: %s", gid, exc)
         except Exception:  # unexpected details: skip this activity, never stop the run
             log.exception("Garmin details of activity %s could not be stored", gid)
@@ -758,6 +782,16 @@ def _fetch_details(conn: sqlite3.Connection, client: Client, pid: str, budget: i
             (importer.now_iso(), pid, gid),
         )
         n += 1
+    if found:
+        if paused:
+            db.set_setting(conn, DETAILS_PAUSED_SETTING + pid, None)
+    elif misses:
+        if not paused:
+            log.info(
+                "Garmin has no activity details (Body Battery, grade adjusted speed) for %s now, "
+                "asking again once a day", pid,
+            )  # fmt: skip
+        db.set_setting(conn, DETAILS_PAUSED_SETTING + pid, _iso(now))
     return n
 
 

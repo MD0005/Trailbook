@@ -11,18 +11,18 @@ const RC_YEAR_DAYS = 371; // up to this many days (52 weeks and a few days): wee
 const RC_PAD = 8, RC_AXIS = 64; // plot right margin; with the right axis of an additional series
 const RC_HRV = { ok: "#7aa7e8", off: "#f0a43a", low: "#e5737a" };
 const RC_BAND = "#7aa7e8"; // the baseline band and its badge
-const RC_HRV_WORD = { ok: "balanced", off: "unbalanced", low: "low" };
+const RC_HRV_WORD = { ok: tt("balanced"), off: tt("unbalanced"), low: tt("low") };
 const RC_HEART = "#e5737a";
 // the four levels of stress in Garmin's bands (the same colours as the stress gauge of a night)
-const RC_STRESS = [["rest", "Rest", SL_STRESS_ZONES[0][2]], ["low", "Low", SL_STRESS_ZONES[1][2]],
-  ["medium", "Medium", SL_STRESS_ZONES[2][2]], ["high", "High", SL_STRESS_ZONES[3][2]]]; // bottom to top
+const RC_STRESS = [["rest", tt("Rest"), SL_STRESS_ZONES[0][2]], ["low", tt("Low"), SL_STRESS_ZONES[1][2]],
+  ["medium", tt("Medium"), SL_STRESS_ZONES[2][2]], ["high", tt("High"), SL_STRESS_ZONES[3][2]]]; // bottom to top
 const RC_KEYS = ["ready", "recovery_h", "hrv", "hrv_week", "hrv_low", "hrv_from", "hrv_to", "resting_hr", "bb_low", "bb_high", "bb_charged",
   "bb_drained", "stress", "stress_max", "rest_s", "low_s", "medium_s", "high_s"];
 // the layers of the day by hour: stress (the optional Garmin sign-in) comes first when there is any
-const RC_LAYERS = [["st", "Stress"], ["bb", "Body Battery"], ["hr", "Heart rate"]];
+const RC_LAYERS = [["st", tt("Stress")], ["bb", tt("Body Battery")], ["hr", tt("Heart rate")]];
 const rcLayers = (data) => RC_LAYERS.filter(([k]) => Object.values(data.hours).some((h) => h[k]));
 const RC_READY = [ // Garmin's levels of training readiness: from, name, colour
-  [95, "Prime", "#4ca8a0"], [75, "High", "#7cc08a"], [50, "Moderate", "#f2cf6b"], [25, "Low", "#f0a43a"], [0, "Poor", "#e5575f"],
+  [95, tt("Prime"), "#4ca8a0"], [75, tt("High"), "#7cc08a"], [50, tt("Moderate"), "#f2cf6b"], [25, tt("Low"), "#f0a43a"], [0, tt("Poor"), "#e5575f"],
 ];
 const rcReady = (v) => RC_READY.find(([from]) => v >= from) || RC_READY[RC_READY.length - 1];
 
@@ -53,7 +53,7 @@ function rcColumns(data, slow = 1, within = null) {
     const col = {
       ...b, rows, days: slDayIdx(b.to, b.from) + 1, nights: data.nights.filter((n) => n.day >= b.from && n.day <= b.to),
       label: step === 1 ? wbDayLabel(b.from) : step === 30 ? `${MONTHS[+b.from.slice(5, 7) - 1]} ${b.from.slice(0, 4)}`
-        : `Week ${wbWeekNo(b.from)} ${b.from.slice(0, 4)} · ${slShort(b.from)} – ${slShort(b.to)}`,
+        : tt("Week {0} {1} · {2} – {3}", wbWeekNo(b.from), b.from.slice(0, 4), slShort(b.from), slShort(b.to)),
       ...Object.fromEntries(RC_KEYS.map((k) => [k, wbAvg(rows, (r) => r[k])])),
     };
     col.state = step === 1 && rows[0] ? rcStatusOf(rows[0]) : rcState(col.hrv, col.hrv_low, col.hrv_from, col.hrv_to);
@@ -70,7 +70,7 @@ function rcColumns(data, slow = 1, within = null) {
 
 // ---- helpers shared by the charts ------------------------------------------------------
 
-const rcTip = (c, lines) => [c.label, ...(c.days > 1 && c.rows.length ? [`${num(c.rows.length)} ${c.rows.length === 1 ? "day" : "days"}, on average`] : []), ...lines.filter(Boolean)].join("\n");
+const rcTip = (c, lines) => [c.label, ...(c.days > 1 && c.rows.length ? [tt("{0}, on average", ttn(c.rows.length, "{0} day", "{0} days", num(c.rows.length)))] : []), ...lines.filter(Boolean)].join("\n");
 const rcMid = (ctx, c) => ctx.geo.x(c.from) + ((c.days - 1) * ctx.geo.dayW) / 2;
 const rcDay = (r) => ({ from: r.day, to: r.day });
 // a dot's radius: by the width of a column, 2,5 px at least
@@ -105,7 +105,7 @@ function rcLoad(ctx, T, ph) {
     const x = ctx.geo.x(c.from) - ctx.geo.dayW / 2, w = c.days * ctx.geo.dayW, bw = Math.max(2, Math.min(40, w * 0.7));
     return `<rect class="rc-load" x="${(x + (w - bw) / 2).toFixed(1)}" y="${Y(c.load).toFixed(1)}" width="${bw.toFixed(1)}" height="${(T + ph - Y(c.load)).toFixed(1)}"/>`;
   }).join("");
-  let axis = `<text class="wb-xtitle" style="fill:${WB_LOAD}" transform="translate(${ctx.geo.width - 8} ${T + ph / 2}) rotate(90)" text-anchor="middle">Training load a day</text>`;
+  let axis = `<text class="wb-xtitle" style="fill:${WB_LOAD}" transform="translate(${ctx.geo.width - 8} ${T + ph / 2}) rotate(90)" text-anchor="middle">${tt("Training load a day")}</text>`;
   for (let v = 0; v <= top + 1e-9; v += step) axis += `<text class="wb-tick" style="fill:${WB_LOAD}" x="${SL_L + ctx.geo.pw + 5}" y="${Y(v)}" dominant-baseline="central">${num(v)}</text>`;
   return { bars, axis };
 }
@@ -136,7 +136,7 @@ function rcPills(card, pills, ctx) {
 
 const rcTitle = (card, icon, title, tip) => slTitle(card, icon, title, tip);
 const rcBy = (ctx) => (ctx.page.title ? `, ${ctx.page.title}` : "");
-const rcExtraBadge = (key, extra) => `<div class="badges">${badgeHtml(`rc-${key}-extra`, "Additional series", WB_EXTRA.find(([k]) => k === (extra ? "load" : ""))[1],
+const rcExtraBadge = (key, extra) => `<div class="badges">${badgeHtml(`rc-${key}-extra`, tt("Additional series"), WB_EXTRA.find(([k]) => k === (extra ? "load" : ""))[1],
   { panel: `<div class="opt-panel">${pickList(`rc-${key}-extra`, WB_EXTRA, extra ? "load" : "")}</div>`, right: true })}</div>`;
 const rcHigh = (rows, key) => rows.reduce((b, r) => (r[key] != null && (!b || r[key] > b[key]) ? r : b), null);
 const rcLow = (rows, key) => rows.reduce((b, r) => (r[key] != null && (!b || r[key] < b[key]) ? r : b), null);
@@ -146,7 +146,7 @@ const rcLow = (rows, key) => rows.reduce((b, r) => (r[key] != null && (!b || r[k
 const RC_FLIGHT_KM = 3000;
 function rcFlightMarks(data) {
   return Object.entries(data.hrv_facts?.flights || {}).filter(([day, dist]) => dist >= RC_FLIGHT_KM && day >= data.from && day <= data.to).map(([day, dist]) => ({
-    day, href: trDayHref(day), type: "flight", title: `${num(dist)} km`, tip: `Flights: ${num(dist)} km\n${day}`,
+    day, href: trDayHref(day), type: "flight", title: `${num(dist)} km`, tip: tt("Flights: {0} km\n{1}", num(dist), day),
     icon: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="${PLANE}" fill="${muteDark(trColor("flight"))}"/></svg>`,
   }));
 }
@@ -154,7 +154,7 @@ function rcFlightMarks(data) {
 // Illnesses and procedures of Health and long flights under the x axis of a chart: an icon with a
 // link at the day (those within ~20 px share one, with a count; a click lists them). `y`: the top
 // of the strip.
-const RC_MARK_NAME = { illness: "Illness", procedure: "Procedure", flight: "Flights" };
+const RC_MARK_NAME = { illness: tt("Illness"), procedure: tt("Procedure"), flight: tt("Flights") };
 function rcHealthStrip(ctx, marks, y) {
   const groups = [];
   for (const m of marks) {
@@ -186,8 +186,8 @@ function rcHrvChart(card, ctx) {
     const band = c.hrv_from != null && c.hrv_to != null ? `<rect class="rc-band" data-part="band" x="${(geo.x(c.from) - geo.dayW / 2).toFixed(1)}" y="${s.Y(c.hrv_to).toFixed(1)}" width="${(c.days * geo.dayW + 0.5).toFixed(1)}" height="${(s.Y(c.hrv_from) - s.Y(c.hrv_to)).toFixed(1)}"/>` : "";
     body.push(band);
   }
-  const tip = (c) => rcTip(c, [c.hrv != null && `Night ${num(c.hrv)} ms${c.state ? ` · ${RC_HRV_WORD[c.state]}` : ""}`, c.hrv_week != null && `7-day average ${num(c.hrv_week)} ms`,
-    c.hrv_from != null && c.hrv_to != null && `Balanced ${num(c.hrv_from)}–${num(c.hrv_to)} ms`, ctx.extra.hrv && c.load != null && `Training load ${num(c.load)} a day`]);
+  const tip = (c) => rcTip(c, [c.hrv != null && `${tt("Night {0} ms", num(c.hrv))}${c.state ? ` · ${RC_HRV_WORD[c.state]}` : ""}`, c.hrv_week != null && tt("7-day average {0} ms", num(c.hrv_week)),
+    c.hrv_from != null && c.hrv_to != null && tt("Balanced {0}–{1} ms", num(c.hrv_from), num(c.hrv_to)), ctx.extra.hrv && c.load != null && tt("Training load {0} a day", num(c.load))]);
   for (const c of cols) {
     body.push(rcCol(ctx, c, T, ph, c.rows.length || c.load ? tip(c) : "", (mid) => (c.hrv == null ? ""
       : `<circle cx="${mid.toFixed(1)}" cy="${s.Y(c.hrv).toFixed(1)}" r="${r.toFixed(1)}" fill="${muteDark(RC_HRV[c.state || "ok"])}" data-tip="${esc(tip(c))}"/>`)));
@@ -204,17 +204,17 @@ function rcHrvChart(card, ctx) {
     rcPick(items.map((m) => ({ href: m.href, icon: m.icon, name: `${RC_MARK_NAME[m.type]}: ${m.title}`, sub: wbDayLabel(m.day), side: "" })), a, days.map(wbDayLabel).join(" – "));
   }));
   rcTitle(card, metricIcon("hrv", 18), `HRV${by}`,
-    "Heart rate variability of the night (ms), a dot a night: blue in Garmin's balanced range, amber outside it, red when low. The line: Garmin's 7-day average; the band: your balanced range (baseline). Higher is better recovered. Weeks and months: the average of their nights.");
+    tt("Heart rate variability of the night (ms), a dot a night: blue in Garmin's balanced range, amber outside it, red when low. The line: Garmin's 7-day average; the band: your balanced range (baseline). Higher is better recovered. Weeks and months: the average of their nights."));
   const rows = data.days.filter((d) => d.hrv != null), hi = rcHigh(rows, "hrv"), lo = rcLow(rows, "hrv"), avg = wbAvg(rows, (d) => d.hrv);
   const last = rows.findLast((d) => d.hrv_week != null), based = rows.findLast((d) => d.hrv_from != null && d.hrv_to != null);
   const off = rows.filter((d) => rcStatusOf(d) !== "ok" && rcStatusOf(d) != null);
   rcPills(card, [
-    { key: "max", n: hi.hrv, label: "Highest", value: `${num(hi.hrv)} ms`, color: RC_HRV.ok, tip: `Highest night: ${num(hi.hrv)} ms, ${wbDayLabel(hi.day)}`, on: () => ctx.mark([rcDay(hi)]) },
-    ...(last ? [{ key: "week", n: last.hrv_week, label: "7-day avg", value: `${num(last.hrv_week)} ms`, color: RC_HRV.ok, tip: `Garmin's 7-day average at the last night (${wbDayLabel(last.day)}). Point at it to see the line.`, on: (svg) => slOnlyPart(svg, "week") }] : []),
-    { key: "avg", n: avg, label: "Avg", value: `${num(avg)} ms`, color: RC_HRV.ok, tip: `Average night of ${num(rows.length)} nights`, on: (svg) => slLine(svg, s.Y(avg)) },
-    { key: "min", n: lo.hrv, label: "Lowest", value: `${num(lo.hrv)} ms`, color: RC_HRV.low, tip: `Lowest night: ${num(lo.hrv)} ms, ${wbDayLabel(lo.day)}`, on: () => ctx.mark([rcDay(lo)]) },
-    { key: "off", label: "Out of balance", value: `${num(off.length)} of ${num(rows.length)}`, color: RC_HRV.off, tip: "Nights outside Garmin's balanced range (unbalanced or low). Point at it to mark them.", on: () => ctx.mark(off.map(rcDay)) },
-    ...(based ? [{ key: "band", label: "Baseline", value: `${num(based.hrv_from)}–${num(based.hrv_to)}`, color: RC_BAND, tint: true, tip: `Garmin's balanced range at the last night with one (${wbDayLabel(based.day)}), the band.`, on: (svg) => slOnlyPart(svg, "band") }] : []),
+    { key: "max", n: hi.hrv, label: tt("Highest"), value: `${num(hi.hrv)} ms`, color: RC_HRV.ok, tip: tt("Highest night: {0} ms, {1}", num(hi.hrv), wbDayLabel(hi.day)), on: () => ctx.mark([rcDay(hi)]) },
+    ...(last ? [{ key: "week", n: last.hrv_week, label: tt("7-day avg"), value: `${num(last.hrv_week)} ms`, color: RC_HRV.ok, tip: tt("Garmin's 7-day average at the last night ({0}). Point at it to see the line.", wbDayLabel(last.day)), on: (svg) => slOnlyPart(svg, "week") }] : []),
+    { key: "avg", n: avg, label: tt("Avg"), value: `${num(avg)} ms`, color: RC_HRV.ok, tip: tt("Average night of {0} nights", num(rows.length)), on: (svg) => slLine(svg, s.Y(avg)) },
+    { key: "min", n: lo.hrv, label: tt("Lowest"), value: `${num(lo.hrv)} ms`, color: RC_HRV.low, tip: tt("Lowest night: {0} ms, {1}", num(lo.hrv), wbDayLabel(lo.day)), on: () => ctx.mark([rcDay(lo)]) },
+    { key: "off", label: tt("Out of balance"), value: tt("{0} of {1}", num(off.length), num(rows.length)), color: RC_HRV.off, tip: tt("Nights outside Garmin's balanced range (unbalanced or low). Point at it to mark them."), on: () => ctx.mark(off.map(rcDay)) },
+    ...(based ? [{ key: "band", label: tt("Baseline"), value: `${num(based.hrv_from)}–${num(based.hrv_to)}`, color: RC_BAND, tint: true, tip: tt("Garmin's balanced range at the last night with one ({0}), the band.", wbDayLabel(based.day)), on: (svg) => slOnlyPart(svg, "band") }] : []),
   ], ctx);
 }
 
@@ -228,22 +228,22 @@ function rcRestingChart(card, ctx) {
   const load = ctx.extra.rhr ? rcLoad(ctx, T, ph) : null;
   if (load) body.push(load.bars, load.axis);
   const color = muteDark(RC_HEART), r = rcDotR(ctx, 5);
-  const tip = (c) => rcTip(c, [c.resting_hr != null && `Resting heart rate ${num(c.resting_hr)} bpm`, ctx.extra.rhr && c.load != null && `Training load ${num(c.load)} a day`]);
+  const tip = (c) => rcTip(c, [c.resting_hr != null && tt("Resting heart rate {0} bpm", num(c.resting_hr)), ctx.extra.rhr && c.load != null && tt("Training load {0} a day", num(c.load))]);
   for (const c of cols) {
     body.push(rcCol(ctx, c, T, ph, c.rows.length || c.load ? tip(c) : "", (mid) => (c.resting_hr == null ? ""
       : `<circle cx="${mid.toFixed(1)}" cy="${s.Y(c.resting_hr).toFixed(1)}" r="${r.toFixed(1)}" fill="${color}" data-tip="${esc(tip(c))}"/>`)));
   }
   if (trend) body.push(`<polyline class="rc-line" data-part="trend" style="stroke:${color}" points="${cols.map((c, i) => (trend[i] == null ? null : `${rcMid(ctx, c).toFixed(1)},${s.Y(trend[i]).toFixed(1)}`)).filter(Boolean).join(" ")}"/>`);
-  card.querySelector(".sl-plot").innerHTML = rcSvg(ctx, H, T, ph, "Resting heart rate (bpm)", body);
-  rcTitle(card, metricIcon("heart_rate", 18), `Resting heart rate${rcBy(ctx)}`,
-    "Garmin's resting heart rate of the day (bpm), a dot a day; the line: its trend, strongly smoothed. A rise over several days often means tiredness, illness or stress. Weeks and months: the average.");
+  card.querySelector(".sl-plot").innerHTML = rcSvg(ctx, H, T, ph, tt("Resting heart rate (bpm)"), body);
+  rcTitle(card, metricIcon("heart_rate", 18), tt("Resting heart rate{0}", rcBy(ctx)),
+    tt("Garmin's resting heart rate of the day (bpm), a dot a day; the line: its trend, strongly smoothed. A rise over several days often means tiredness, illness or stress. Weeks and months: the average."));
   const rows = data.days.filter((d) => d.resting_hr != null), hi = rcHigh(rows, "resting_hr"), lo = rcLow(rows, "resting_hr"), avg = wbAvg(rows, (d) => d.resting_hr);
   const change = trend ? Math.round((trend.findLast((v) => v != null) - trend.find((v) => v != null)) * 10) / 10 : null;
   rcPills(card, [
-    { key: "max", n: hi.resting_hr, label: "Highest", value: `${num(hi.resting_hr)} bpm`, color, tip: `Highest: ${num(hi.resting_hr)} bpm, ${wbDayLabel(hi.day)}`, on: () => ctx.mark([rcDay(hi)]) },
-    { key: "avg", n: avg, label: "Avg", value: `${num(avg, 1)} bpm`, color, tip: `Average resting heart rate of ${num(rows.length)} days`, on: (svg) => slLine(svg, s.Y(avg)) },
-    { key: "min", n: lo.resting_hr, label: "Lowest", value: `${num(lo.resting_hr)} bpm`, color, tip: `Lowest: ${num(lo.resting_hr)} bpm, ${wbDayLabel(lo.day)}`, on: () => ctx.mark([rcDay(lo)]) },
-    ...(change != null ? [{ key: "trend", label: "Trend", value: `${change > 0 ? "+" : ""}${num(change, 1)} bpm`, color, tip: "How far the trend line moved over the period. Point at it to see the line.", on: (svg) => slOnlyPart(svg, "trend") }] : []),
+    { key: "max", n: hi.resting_hr, label: tt("Highest"), value: `${num(hi.resting_hr)} bpm`, color, tip: tt("Highest: {0} bpm, {1}", num(hi.resting_hr), wbDayLabel(hi.day)), on: () => ctx.mark([rcDay(hi)]) },
+    { key: "avg", n: avg, label: tt("Avg"), value: `${num(avg, 1)} bpm`, color, tip: tt("Average resting heart rate of {0} days", num(rows.length)), on: (svg) => slLine(svg, s.Y(avg)) },
+    { key: "min", n: lo.resting_hr, label: tt("Lowest"), value: `${num(lo.resting_hr)} bpm`, color, tip: tt("Lowest: {0} bpm, {1}", num(lo.resting_hr), wbDayLabel(lo.day)), on: () => ctx.mark([rcDay(lo)]) },
+    ...(change != null ? [{ key: "trend", label: tt("Trend"), value: `${change > 0 ? "+" : ""}${num(change, 1)} bpm`, color, tip: tt("How far the trend line moved over the period. Point at it to see the line."), on: (svg) => slOnlyPart(svg, "trend") }] : []),
   ], ctx);
 }
 
@@ -260,8 +260,8 @@ function rcBatteryChart(card, ctx) {
   const nightsOf = new Map(data.nights.map((x) => [x.day, [x]]));
   const daily = data.days.filter((d) => d.day >= page.from && d.day <= page.to).map((d) => ({ ...d, from: d.day, to: d.day, days: 1, rows: [d], nights: nightsOf.get(d.day) || [], label: wbDayLabel(d.day) }));
   body.push(`<linearGradient id="rc-bb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}"/><stop offset="1" stop-color="${color}" stop-opacity=".22"/></linearGradient>`);
-  const tip = (c) => rcTip(c, [c.bb_high != null && c.bb_low != null && `Highest ${num(c.bb_high)} · lowest ${num(c.bb_low)}`,
-    c.bb_charged != null && `Charged +${num(c.bb_charged)} · drained −${num(c.bb_drained)}`]);
+  const tip = (c) => rcTip(c, [c.bb_high != null && c.bb_low != null && tt("Highest {0} · lowest {1}", num(c.bb_high), num(c.bb_low)),
+    c.bb_charged != null && tt("Charged +{0} · drained −{1}", num(c.bb_charged), num(c.bb_drained))]);
   for (const c of daily) {
     body.push(rcCol(ctx, c, T, ph, tip(c), (mid) => {
       if (c.bb_high == null || c.bb_low == null) return "";
@@ -270,19 +270,19 @@ function rcBatteryChart(card, ctx) {
         + (r ? `<circle cx="${x}" cy="${top.toFixed(1)}" r="${r.toFixed(1)}" fill="${color}" ${t}/><circle cx="${x}" cy="${bottom.toFixed(1)}" r="${(r * 0.8).toFixed(1)}" fill="var(--surface)" stroke="${color}" stroke-width="1.6" ${t}/>` : "");
     }));
   }
-  card.querySelector(".sl-plot").innerHTML = rcSvg(ctx, H, T, ph, "Body Battery", body);
-  rcTitle(card, DAY_CONTENT.body_battery[2](), "Body Battery",
-    "Garmin's energy reserve (0–100). Each line runs from the highest level of the day (the filled dot, mostly the level you woke up with) down to the lowest (the ring): the longer it is, the more the day drained. What it charged and drained is in the tooltip. Every day is drawn, also when the charts above average them.");
+  card.querySelector(".sl-plot").innerHTML = rcSvg(ctx, H, T, ph, tt("Body Battery"), body);
+  rcTitle(card, DAY_CONTENT.body_battery[2](), tt("Body Battery"),
+    tt("Garmin's energy reserve (0–100). Each line runs from the highest level of the day (the filled dot, mostly the level you woke up with) down to the lowest (the ring): the longer it is, the more the day drained. What it charged and drained is in the tooltip. Every day is drawn, also when the charts above average them."));
   const rows = data.days.filter((d) => d.bb_high != null && d.bb_low != null), hi = rcHigh(rows, "bb_high"), lo = rcLow(rows, "bb_low");
   const avgHigh = wbAvg(rows, (d) => d.bb_high), avgLow = wbAvg(rows, (d) => d.bb_low);
   const charged = wbAvg(data.days, (d) => d.bb_charged), drained = wbAvg(data.days, (d) => d.bb_drained);
   rcPills(card, [
-    { key: "max", n: hi.bb_high, label: "Max", value: num(hi.bb_high), color: BB_COLOR, tip: `Highest level: ${num(hi.bb_high)}, ${wbDayLabel(hi.day)}`, on: () => ctx.mark([rcDay(hi)]) },
-    { key: "avgh", n: avgHigh, label: "Avg high", value: num(avgHigh), color: BB_COLOR, tip: "Average of the daily highest level", on: (svg) => slLine(svg, s.Y(avgHigh)) },
-    { key: "avgl", n: avgLow, label: "Avg low", value: num(avgLow), color: BB_COLOR, tip: "Average of the daily lowest level", on: (svg) => slLine(svg, s.Y(avgLow)) },
-    { key: "min", n: lo.bb_low, label: "Min", value: num(lo.bb_low), color: BB_COLOR, tip: `Lowest level: ${num(lo.bb_low)}, ${wbDayLabel(lo.day)}`, on: () => ctx.mark([rcDay(lo)]) },
-    ...(charged != null ? [{ key: "charged", label: "Charged avg", value: `+${num(charged)}`, color: BB_COLOR, tip: "Points the battery charged on an average day (Garmin's value)" }] : []),
-    ...(drained != null ? [{ key: "drained", label: "Drained avg", value: `−${num(drained)}`, color: BB_COLOR, tip: "Points the battery drained on an average day (Garmin's value)" }] : []),
+    { key: "max", n: hi.bb_high, label: tt("Max"), value: num(hi.bb_high), color: BB_COLOR, tip: tt("Highest level: {0}, {1}", num(hi.bb_high), wbDayLabel(hi.day)), on: () => ctx.mark([rcDay(hi)]) },
+    { key: "avgh", n: avgHigh, label: tt("Avg high"), value: num(avgHigh), color: BB_COLOR, tip: tt("Average of the daily highest level"), on: (svg) => slLine(svg, s.Y(avgHigh)) },
+    { key: "avgl", n: avgLow, label: tt("Avg low"), value: num(avgLow), color: BB_COLOR, tip: tt("Average of the daily lowest level"), on: (svg) => slLine(svg, s.Y(avgLow)) },
+    { key: "min", n: lo.bb_low, label: tt("Min"), value: num(lo.bb_low), color: BB_COLOR, tip: tt("Lowest level: {0}, {1}", num(lo.bb_low), wbDayLabel(lo.day)), on: () => ctx.mark([rcDay(lo)]) },
+    ...(charged != null ? [{ key: "charged", label: tt("Charged avg"), value: `+${num(charged)}`, color: BB_COLOR, tip: tt("Points the battery charged on an average day (Garmin's value)") }] : []),
+    ...(drained != null ? [{ key: "drained", label: tt("Drained avg"), value: `−${num(drained)}`, color: BB_COLOR, tip: tt("Points the battery drained on an average day (Garmin's value)") }] : []),
   ], ctx);
 }
 
@@ -308,8 +308,8 @@ function rcStressChart(card, ctx) {
     };
     const body = [rcGrid(ctx, { Y, ticks }, (v) => num(v / 3600))];
     for (const c0 of cols) {
-      const c = own(c0), days = dow == null ? "" : `${WB_WEEKDAYS[dow]}s only`;
-      const tip = rcTip(c, [days, ...RC_STRESS.map(([k, label]) => c[`${k}_s`] != null && `${label} ${slDur(c[`${k}_s`])}`), c.stress != null && `Average level ${num(c.stress)}`]);
+      const c = own(c0), days = dow == null ? "" : tt("{0} only", weekdayEvery(dow));
+      const tip = rcTip(c, [days, ...RC_STRESS.map(([k, label]) => c[`${k}_s`] != null && `${label} ${slDur(c[`${k}_s`])}`), c.stress != null && tt("Average level {0}", num(c.stress))]);
       body.push(rcCol(ctx, c0, T, ph, c.stress != null || total(c) ? tip : "", (mid, w) => {
         const bw = Math.max(2, Math.min(46, w * 0.74));
         let sum = 0;
@@ -322,25 +322,25 @@ function rcStressChart(card, ctx) {
         }).join("");
       }));
     }
-    card.querySelector(".sl-plot").innerHTML = rcSvg(ctx, H, T, ph, "Time (h)", body);
+    card.querySelector(".sl-plot").innerHTML = rcSvg(ctx, H, T, ph, tt("Time (h)"), body);
   };
   draw();
   ctx.resets.push(() => { if (card.dataset.dow) { delete card.dataset.dow; draw(); } });
-  rcTitle(card, DAY_CONTENT.stress[2](), `Stress${rcBy(ctx)}`,
-    "The time of a day in rest and in low, medium and high stress (Garmin's levels of the stress the watch measures all day: 0–25, 26–50, 51–75, 76–100). The time it could not tell (activity, off the wrist) is not drawn. Weeks and months: an average day.");
+  rcTitle(card, DAY_CONTENT.stress[2](), tt("Stress") + rcBy(ctx),
+    tt("The time of a day in rest and in low, medium and high stress (Garmin's levels of the stress the watch measures all day: 0–25, 26–50, 51–75, 76–100). The time it could not tell (activity, off the wrist) is not drawn. Weeks and months: an average day."));
   const rows = data.days.filter((d) => d.stress != null), calm = rcLow(rows, "stress"), hard = rcHigh(rows, "stress"), avg = wbAvg(rows, (d) => d.stress);
   const zone = (v) => slStressZone(v)[2];
   const byDow = WB_WEEKDAYS.map((_, dow) => [dow, wbAvg(rows.filter((r) => wbDow(r.day) === dow), (r) => r.stress)]).filter(([, v]) => v != null).sort((a, b) => b[1] - a[1]);
   const weekday = (label, [dow, v], key) => ({ key, label, value: `${WB_WEEKDAYS[dow].slice(0, 3)} ${num(v)}`, color: zone(v),
-    tip: `${label}: ${WB_WEEKDAYS[dow]}s have an average stress level of ${num(v)}. Point at it to see that weekday alone.`,
+    tip: tt("{0}: {1} have an average stress level of {2}. Point at it to see that weekday alone.", tt(label), weekdayEvery(dow), num(v)),
     on: () => { card.dataset.dow = dow; draw(dow); } });
-  const levels = RC_STRESS.map(([k, label, color], i) => ({ key: k, n: i, secs: wbAvg(data.days, (d) => d[`${k}_s`]), label: `${label} avg`, color, part: k })).filter((p) => p.secs != null); // n: the place in the stack, the top one first
+  const levels = RC_STRESS.map(([k, label, color], i) => ({ key: k, n: i, secs: wbAvg(data.days, (d) => d[`${k}_s`]), label: tt("{0} avg", tt(label)), name: label, color, part: k })).filter((p) => p.secs != null); // n: the place in the stack, the top one first
   rcPills(card, [
-    ...levels.map((p) => ({ ...p, value: slDur(p.secs), tip: `${p.label.replace(" avg", "")}: the time of an average day. Point at it to see it alone.`, on: (svg) => slOnlyPart(svg, p.part) })),
-    ...(avg != null ? [{ key: "avg", label: "Avg stress", value: num(avg), color: zone(avg), tip: `Average stress level (0–100, lower is calmer) of ${num(rows.length)} days` }] : []),
-    ...(hard ? [{ key: "hard", label: "Most stressful day", value: `${num(hard.stress)} · ${slShort(hard.day)}`, color: zone(hard.stress), tip: `Highest average stress level: ${num(hard.stress)}, ${wbDayLabel(hard.day)}`, on: () => ctx.mark([rcDay(hard)]) }] : []),
-    ...(calm && calm !== hard ? [{ key: "calm", label: "Calmest day", value: `${num(calm.stress)} · ${slShort(calm.day)}`, color: zone(calm.stress), tip: `Lowest average stress level: ${num(calm.stress)}, ${wbDayLabel(calm.day)}`, on: () => ctx.mark([rcDay(calm)]) }] : []),
-    ...(byDow.length > 1 ? [weekday("Stressful weekday", byDow[0], "dow-hard"), weekday("Calmest weekday", byDow[byDow.length - 1], "dow-calm")] : []),
+    ...levels.map((p) => ({ ...p, value: slDur(p.secs), tip: tt("{0}: the time of an average day. Point at it to see it alone.", p.name), on: (svg) => slOnlyPart(svg, p.part) })),
+    ...(avg != null ? [{ key: "avg", label: tt("Avg stress"), value: num(avg), color: zone(avg), tip: tt("Average stress level (0–100, lower is calmer) of {0} days", num(rows.length)) }] : []),
+    ...(hard ? [{ key: "hard", label: tt("Most stressful day"), value: `${num(hard.stress)} · ${slShort(hard.day)}`, color: zone(hard.stress), tip: tt("Highest average stress level: {0}, {1}", num(hard.stress), wbDayLabel(hard.day)), on: () => ctx.mark([rcDay(hard)]) }] : []),
+    ...(calm && calm !== hard ? [{ key: "calm", label: tt("Calmest day"), value: `${num(calm.stress)} · ${slShort(calm.day)}`, color: zone(calm.stress), tip: tt("Lowest average stress level: {0}, {1}", num(calm.stress), wbDayLabel(calm.day)), on: () => ctx.mark([rcDay(calm)]) }] : []),
+    ...(byDow.length > 1 ? [weekday(tt("Stressful weekday"), byDow[0], "dow-hard"), weekday(tt("Calmest weekday"), byDow[byDow.length - 1], "dow-calm")] : []),
   ], ctx);
 }
 
@@ -410,7 +410,7 @@ function rcHeatmapChart(card, ctx) {
     const lo = h * 3600, hi = lo + 3600, out = [];
     for (const e of events[r]) {
       if (e.kind === "sleep" && e.a < hi && e.b > lo) {
-        for (const x of e.night ? [e.night] : e.nights) out.push({ href: slHref(x.day), icon: slMoon(16), name: `Sleep · ${wbDayLabel(x.day)}`, sub: `${slDur(x.sleep)} · ${slClock(x.start)} – ${slClock(x.end)}`, side: x.score != null ? num(x.score) : "–", note: `Sleep ${rcClock(x.start)} – ${rcClock(x.end)}${x.score != null ? ` · score ${num(x.score)}` : ""}`, key: `s${x.day}` });
+        for (const x of e.night ? [e.night] : e.nights) out.push({ href: slHref(x.day), icon: slMoon(16), name: tt("Sleep · {0}", wbDayLabel(x.day)), sub: `${slDur(x.sleep)} · ${slClock(x.start)} – ${slClock(x.end)}`, side: x.score != null ? num(x.score) : "–", note: `${tt("Sleep {0} – {1}", rcClock(x.start), rcClock(x.end))}${x.score != null ? ` · ${tt("score {0}", num(x.score))}` : ""}`, key: `s${x.day}` });
       } else if (e.kind === "act" && e.a < hi && e.b > lo) out.push(rcActItem(e.act));
     }
     startsIn(cols[r], h).forEach((x) => out.push(rcActItem(x)));
@@ -420,14 +420,14 @@ function rcHeatmapChart(card, ctx) {
   const all = cell.flat().filter((v) => v != null).sort((a, b) => a - b);
   const lo = layer === "bb" ? 0 : all[Math.floor(all.length * 0.03)] ?? 0, hi = layer === "bb" ? 100 : all[Math.ceil(all.length * 0.97) - 1] ?? 1;
   const shade = (v) => (0.1 + 0.9 * Math.max(0, Math.min(1, (v - lo) / Math.max(1, hi - lo)))).toFixed(2);
-  const body = [], label = (c) => (page.step === 1 ? slShort(c.from) : page.step === 7 ? `W${wbWeekNo(c.from)}` : `${WB_MONTHS[+c.from.slice(5, 7) - 1]} ${c.from.slice(2, 4)}`);
+  const body = [], label = (c) => (page.step === 1 ? slShort(c.from) : page.step === 7 ? `${WEEK_W}${wbWeekNo(c.from)}` : `${WB_MONTHS[+c.from.slice(5, 7) - 1]} ${c.from.slice(2, 4)}`);
   const every = Math.max(1, Math.ceil(11 / rowH));
   cols.forEach((c, r) => {
     const y = T + r * rowH, rect = [];
     for (let h = 0; h < 24; h++) {
       const v = cell[r][h], its = items(r, h);
       if (v == null && !its.length) continue;
-      const notes = its.map((i) => i.note), lines = [`${c.label}, ${rcHour(h)} – ${rcHour(h + 1)}`, v != null && `${word} ${num(v)}${unit}${page.step > 1 ? " on average" : ""}`, ...notes, its.length && `Click to ${its.length > 1 ? "choose" : "open"}`];
+      const notes = its.map((i) => i.note), lines = [`${c.label}, ${rcHour(h)} – ${rcHour(h + 1)}`, v != null && ttn(page.step, "{0} {1}{2}", "{0} {1}{2} on average", tt(word), num(v), tt(unit)), ...notes, its.length && ttn(its.length, "Click to open", "Click to choose")];
       rect.push(`<rect class="rc-cell${its.length ? " go" : ""}" data-r="${r}" data-h="${h}" x="${(SL_L + h * cw).toFixed(1)}" y="${y.toFixed(1)}" width="${(cw - 0.6).toFixed(1)}" height="${Math.max(1, rowH - 0.6).toFixed(1)}" rx="1.5" fill="${v == null ? "transparent" : muteDark(color)}" fill-opacity="${v == null ? 1 : shade(v)}" data-tip="${esc(lines.filter(Boolean).join("\n"))}"/>`);
     }
     // the sleep and the activities sit on the bottom edge of the row
@@ -448,14 +448,14 @@ function rcHeatmapChart(card, ctx) {
   });
   avgs.forEach((a, h) => {
     if (!a) return;
-    body.push(`<rect class="rc-avg" x="${(SL_L + h * cw).toFixed(1)}" y="${sy}" width="${(cw - 0.6).toFixed(1)}" height="${sh}" rx="1.5" fill="${muteDark(color)}" fill-opacity="${shade(a.v)}" data-tip="${esc(`${rcHour(h)} – ${rcHour(h + 1)}\nAverage ${word} ${num(a.v)}${unit} of ${num(a.n)} ${page.step === 1 ? "days" : page.step === 7 ? "weeks" : "months"}`)}"/>`);
+    body.push(`<rect class="rc-avg" x="${(SL_L + h * cw).toFixed(1)}" y="${sy}" width="${(cw - 0.6).toFixed(1)}" height="${sh}" rx="1.5" fill="${muteDark(color)}" fill-opacity="${shade(a.v)}" data-tip="${esc(tt("{0} – {1}\nAverage {2} {3}{4} of {5} {6}", rcHour(h), rcHour(h + 1), tt(word), num(a.v), tt(unit), num(a.n), page.step === 1 ? tt("days") : page.step === 7 ? tt("weeks") : tt("months")))}"/>`);
   });
-  body.push(`<text class="wb-lab" x="${SL_L - 6}" y="${sy + sh / 2}" text-anchor="end" dominant-baseline="central">Avg</text><rect class="wb-frame" x="${SL_L}" y="${sy}" width="${geo.pw}" height="${sh}"/>`);
+  body.push(`<text class="wb-lab" x="${SL_L - 6}" y="${sy + sh / 2}" text-anchor="end" dominant-baseline="central">${tt("Avg")}</text><rect class="wb-frame" x="${SL_L}" y="${sy}" width="${geo.pw}" height="${sh}"/>`);
   for (let h = 0; h < 24; h += 3) body.push(`<line class="wb-frame" x1="${SL_L + h * cw}" x2="${SL_L + h * cw}" y1="${H - B}" y2="${H - B + 3}"/><text class="wb-tick sl-time" x="${SL_L + h * cw}" y="${H - B + 14}" text-anchor="middle">${rcHour(h)}</text>`);
-  body.push(`<text class="wb-xtitle" x="${SL_L + geo.pw / 2}" y="${H - 4}" text-anchor="middle">Time of day</text>`);
+  body.push(`<text class="wb-xtitle" x="${SL_L + geo.pw / 2}" y="${H - 4}" text-anchor="middle">${tt("Time of day")}</text>`);
   card.querySelector(".sl-plot").innerHTML = `<svg class="wb-svg sl-svg rc-hm" width="${geo.width}" height="${H}" viewBox="0 0 ${geo.width} ${H}">${body.join("")}</svg>`;
   card.querySelector("[data-rc-legend]").innerHTML = `<span>${layer === "bb" ? "0" : num(lo)}</span><i style="background:linear-gradient(90deg,color-mix(in srgb,${color} 10%,transparent),${color})"></i><span>${layer === "bb" ? "100" : `${num(hi)}${unit}`}</span>
-    ${page.step > 1 ? `<span class="rc-hint">Rows are averages, a dot: an activity started.</span>` : ""}`;
+    ${page.step > 1 ? `<span class="rc-hint">${tt("Rows are averages, a dot: an activity started.")}</span>` : ""}`;
   const svg = card.querySelector(".rc-hm");
   // cells marked, the others faded: a whole hour, or single cells (a row's hour)
   const markCells = (test) => {
@@ -479,7 +479,7 @@ function rcHeatmapChart(card, ctx) {
   const A = Array.from({ length: 24 }, (_, h) => mean(cell.map((row) => row[h]).filter((v) => v != null)));
   const W = Array.from({ length: 24 }, (_, h) => mean(cell.filter((_, r) => !sleeping(r, h)).map((row) => row[h]).filter((v) => v != null)));
   const best = (list, f) => list.reduce((b, v, h) => (v != null && (b < 0 || f(v, list[b])) ? h : b), -1);
-  const pill = (key, label, h, value, tip, n) => ({ key, label, n, value: `${rcHour(h)} · ${value}`, color, tip: `${tip}: ${rcHour(h)} – ${rcHour(h + 1)}. Point at it to mark the hour.`, on: () => markHour(h) });
+  const pill = (key, label, h, value, tip, n) => ({ key, label, n, value: `${rcHour(h)} · ${value}`, color, tip: tt("{0}: {1} – {2}. Point at it to mark the hour.", tt(tip), rcHour(h), rcHour(h + 1)), on: () => markHour(h) });
   const pills = [];
   if (layer === "bb") {
     const top = best(A, (v, b) => v > b), low = best(A, (v, b) => v < b);
@@ -491,10 +491,10 @@ function rcHeatmapChart(card, ctx) {
     falls.sort((a, b) => a - b);
     const limit = falls.length >= 8 ? falls[Math.floor(falls.length * 0.75)] : null;
     const heavy = (r, h) => h > 0 && cell[r][h] != null && cell[r][h - 1] != null && !sleeping(r, h) && cell[r][h - 1] - cell[r][h] >= limit;
-    if (top >= 0) pills.push(pill("top", "Fullest hour", top, num(A[top]), `The hour with the most Body Battery on average (${num(A[top])})`, A[top]));
-    if (low >= 0) pills.push(pill("low", "Emptiest hour", low, num(A[low]), `The hour with the least Body Battery on average (${num(A[low])})`, A[low]));
-    if (drain >= 0) pills.push({ ...pill("drain", "Biggest drain", drain, `−${num(drop)}`, `The hour in which the battery fell most while awake, against the hour before (−${num(drop, 1)})`), n: null });
-    if (limit != null) pills.push({ key: "heavy", label: "Heaviest hours", value: `−${num(limit)} or more`, color, tip: `The most draining hours: the top quarter of all falls of Body Battery from the hour before while awake (${num(limit, 1)} points or more). Point at it to mark those cells.`, on: () => markCells(heavy) });
+    if (top >= 0) pills.push(pill("top", tt("Fullest hour"), top, num(A[top]), tt("The hour with the most Body Battery on average ({0})", num(A[top])), A[top]));
+    if (low >= 0) pills.push(pill("low", tt("Emptiest hour"), low, num(A[low]), tt("The hour with the least Body Battery on average ({0})", num(A[low])), A[low]));
+    if (drain >= 0) pills.push({ ...pill("drain", tt("Biggest drain"), drain, `−${num(drop)}`, tt("The hour in which the battery fell most while awake, against the hour before (−{0})", num(drop, 1))), n: null });
+    if (limit != null) pills.push({ key: "heavy", label: tt("Heaviest hours"), value: tt("−{0} or more", num(limit)), color, tip: tt("The most draining hours: the top quarter of all falls of Body Battery from the hour before while awake ({0} points or more). Point at it to mark those cells.", num(limit, 1)), on: () => markCells(heavy) });
   } else if (layer === "st") {
     const peak = best(W, (v, b) => v > b), calm = best(W, (v, b) => v < b);
     // the heaviest cells: awake hours of a row whose stress is in the top quarter of all of them
@@ -503,21 +503,21 @@ function rcHeatmapChart(card, ctx) {
     awakeCells.sort((a, b) => a - b);
     const limit = awakeCells.length >= 8 ? awakeCells[Math.floor(awakeCells.length * 0.75)] : null;
     const heavy = (r, h) => cell[r][h] != null && !sleeping(r, h) && cell[r][h] >= limit;
-    if (peak >= 0) pills.push(pill("peak", "Most stressful hour", peak, num(W[peak]), `The awake hour with the highest stress on average (${num(W[peak])})`, W[peak]));
-    if (calm >= 0 && calm !== peak) pills.push(pill("calm", "Calmest hour", calm, num(W[calm]), `The awake hour with the lowest stress on average (${num(W[calm])})`, W[calm]));
-    if (limit != null) pills.push({ key: "heavy", label: "Heaviest hours", value: `${num(limit)} or more`, color, tip: `The most stressful hours: the top quarter of all awake hours of the rows (a stress level of ${num(limit, 1)} or more). Point at it to mark those cells.`, on: () => markCells(heavy) });
+    if (peak >= 0) pills.push(pill("peak", tt("Most stressful hour"), peak, num(W[peak]), tt("The awake hour with the highest stress on average ({0})", num(W[peak])), W[peak]));
+    if (calm >= 0 && calm !== peak) pills.push(pill("calm", tt("Calmest hour"), calm, num(W[calm]), tt("The awake hour with the lowest stress on average ({0})", num(W[calm])), W[calm]));
+    if (limit != null) pills.push({ key: "heavy", label: tt("Heaviest hours"), value: tt("{0} or more", num(limit)), color, tip: tt("The most stressful hours: the top quarter of all awake hours of the rows (a stress level of {0} or more). Point at it to mark those cells.", num(limit, 1)), on: () => markCells(heavy) });
   } else {
     const peak = best(W, (v, b) => v > b), calm = best(W, (v, b) => v < b);
-    if (peak >= 0) pills.push(pill("peak", "Peak hour", peak, num(W[peak]), `The awake hour with the highest heart rate on average (${num(W[peak])} bpm)`, W[peak]));
-    if (calm >= 0 && calm !== peak) pills.push(pill("calm", "Calmest hour", calm, num(W[calm]), `The awake hour with the lowest heart rate on average (${num(W[calm])} bpm)`, W[calm]));
+    if (peak >= 0) pills.push(pill("peak", tt("Peak hour"), peak, num(W[peak]), tt("The awake hour with the highest heart rate on average ({0} bpm)", num(W[peak])), W[peak]));
+    if (calm >= 0 && calm !== peak) pills.push(pill("calm", tt("Calmest hour"), calm, num(W[calm]), tt("The awake hour with the lowest heart rate on average ({0} bpm)", num(W[calm])), W[calm]));
   }
   // sleep and activities have chips, not a legend
   const slept = data.nights.filter((x) => x.day >= page.from && x.day <= page.to), done = data.activities.filter((x) => x.day >= page.from && x.day <= page.to);
-  if (slept.length) pills.push({ key: "sleep", label: "Sleep", value: slDur(wbAvg(slept, (x) => x.sleep)), color: cssVar("--m-sleep") || "#ca8a04", tip: `The gold bars: Garmin's sleep window of each night (on weeks and months the average), the average sleep of ${num(slept.length)} nights is on the chip. Point at it to see them alone; click a cell under one to open the night.`, on: () => markLane("sleep") });
-  if (done.length) pills.push({ key: "act", label: "Activities", value: num(done.length), ink: true, color: "var(--fg)", tip: `The dark bars: the ${num(done.length)} activities of the period (on weeks and months a dot where one started). Point at it to see them alone; click a cell under one to open it.`, on: () => markLane("act") });
+  if (slept.length) pills.push({ key: "sleep", label: tt("Sleep"), value: slDur(wbAvg(slept, (x) => x.sleep)), color: cssVar("--m-sleep") || "#ca8a04", tip: tt("The gold bars: Garmin's sleep window of each night (on weeks and months the average), the average sleep of {0} nights is on the chip. Point at it to see them alone; click a cell under one to open the night.", num(slept.length)), on: () => markLane("sleep") });
+  if (done.length) pills.push({ key: "act", label: tt("Activities"), value: num(done.length), ink: true, color: "var(--fg)", tip: tt("The dark bars: the {0} activities of the period (on weeks and months a dot where one started). Point at it to see them alone; click a cell under one to open it.", num(done.length)), on: () => markLane("act") });
   rcPills(card, pills, ctx);
-  rcTitle(card, { st: DAY_CONTENT.stress[2](), bb: DAY_CONTENT.body_battery[2](), hr: metricIcon("heart_rate", 18) }[layer], `${word} by hour${rcBy(ctx)}`,
-    `${{ st: "Garmin's stress level (0–100, lower is calmer; only what the watch measured)", bb: "Garmin's Body Battery (0–100)", hr: "Heart rate" }[layer]}, the average of each hour of the day; the deeper the colour, the higher. Frames: the sleep and the activities; click one to open it. Blank: no reading (Garmin keeps these curves for the last months only).`);
+  rcTitle(card, { st: DAY_CONTENT.stress[2](), bb: DAY_CONTENT.body_battery[2](), hr: metricIcon("heart_rate", 18) }[layer], tt("{0} by hour{1}", tt(word), rcBy(ctx)),
+    tt("{0}, the average of each hour of the day; the deeper the colour, the higher. Frames: the sleep and the activities; click one to open it. Blank: no reading (Garmin keeps these curves for the last months only).", { st: tt("Garmin's stress level (0–100, lower is calmer; only what the watch measured)"), bb: tt("Garmin's Body Battery (0–100)"), hr: tt("Heart rate") }[layer]));
 }
 
 function rcActItem(a) {
@@ -531,7 +531,7 @@ function rcActItem(a) {
 // Garmin's score (0–100) of each day, a dot in the colour of its level on the level bands; what
 // it is made of is in the tooltip. Weeks and months: the average. Needs the optional sign-in.
 
-const RC_READY_PARTS = [["sleep", "Sleep"], ["hrv", "HRV"], ["stress", "Stress"], ["load", "Load"], ["recovery", "Recovery time"], ["history", "Sleep history"]];
+const RC_READY_PARTS = [["sleep", tt("Sleep")], ["hrv", "HRV"], ["stress", tt("Stress")], ["load", tt("Load")], ["recovery", tt("Recovery time")], ["history", tt("Sleep history")]];
 
 function rcReadinessChart(card, ctx) {
   const { page, geo, data } = ctx, H = ctx.heights.ready, T = 8, B = 34, ph = H - T - B, cols = page.cols;
@@ -545,7 +545,7 @@ function rcReadinessChart(card, ctx) {
   const r = rcDotR(ctx, 5);
   const tip = (c) => {
     const day = c.days === 1 && c.rows[0], parts = day?.ready_parts;
-    return rcTip(c, [c.ready != null && `Readiness ${num(c.ready)} · ${rcReady(c.ready)[1]}`, c.recovery_h != null && `Recovery time ${num(c.recovery_h, 1)} h`,
+    return rcTip(c, [c.ready != null && tt("Readiness {0} · {1}", num(c.ready), rcReady(c.ready)[1]), c.recovery_h != null && tt("Recovery time {0} h", num(c.recovery_h, 1)),
       parts && RC_READY_PARTS.filter(([k]) => parts[k] != null).map(([k, label]) => `${label} ${num(parts[k])} %`).join(" · ")]);
   };
   for (const c of cols) {
@@ -554,17 +554,17 @@ function rcReadinessChart(card, ctx) {
   }
   const line = cols.filter((c) => c.ready != null).map((c) => `${rcMid(ctx, c).toFixed(1)},${s.Y(c.ready).toFixed(1)}`);
   if (line.length > 1) body.push(`<polyline class="rc-line" style="opacity:.35" points="${line.join(" ")}"/>`);
-  card.querySelector(".sl-plot").innerHTML = rcSvg(ctx, H, T, ph, "Training readiness", body);
-  rcTitle(card, WB_TABS.find(([k]) => k === "recovery")[2](), `Training readiness${rcBy(ctx)}`,
-    "Garmin's score (0–100) of how ready you are to train, taken in the morning: Prime from 95, High from 75, Moderate from 50, Low from 25, below it Poor. It weighs your sleep, HRV, stress, load and recovery time (the tooltip). Weeks and months: the average. Needs the Garmin Connect sign-in (Settings › Data sources).");
+  card.querySelector(".sl-plot").innerHTML = rcSvg(ctx, H, T, ph, tt("Training readiness"), body);
+  rcTitle(card, WB_TABS.find(([k]) => k === "recovery")[2](), tt("Training readiness{0}", rcBy(ctx)),
+    tt("Garmin's score (0–100) of how ready you are to train, taken in the morning: Prime from 95, High from 75, Moderate from 50, Low from 25, below it Poor. It weighs your sleep, HRV, stress, load and recovery time (the tooltip). Weeks and months: the average. Needs the Garmin Connect sign-in (Settings › Data sources)."));
   const rows = data.days.filter((d) => d.ready != null), hi = rcHigh(rows, "ready"), lo = rcLow(rows, "ready"), avg = wbAvg(rows, (d) => d.ready);
   const low = rows.filter((d) => d.ready < 50), last = rows.findLast((d) => d.recovery_h != null);
   rcPills(card, [
-    { key: "max", n: hi.ready, label: "Highest", value: num(hi.ready), color: rcReady(hi.ready)[2], tip: `Highest: ${num(hi.ready)}, ${wbDayLabel(hi.day)}`, on: () => ctx.mark([rcDay(hi)]) },
-    { key: "avg", n: avg, label: "Avg", value: num(avg), color: rcReady(avg)[2], tip: `Average readiness of ${num(rows.length)} days`, on: (svg) => slLine(svg, s.Y(avg)) },
-    { key: "min", n: lo.ready, label: "Lowest", value: num(lo.ready), color: rcReady(lo.ready)[2], tip: `Lowest: ${num(lo.ready)}, ${wbDayLabel(lo.day)}`, on: () => ctx.mark([rcDay(lo)]) },
-    ...(low.length ? [{ key: "low", label: "Low days", value: `${num(low.length)} of ${num(rows.length)}`, color: RC_READY[3][2], tip: "Days with a readiness under 50 (Low or Poor). Point at it to mark them.", on: () => ctx.mark(low.map(rcDay)) }] : []),
-    ...(last ? [{ key: "recovery", label: "Recovery time", value: `${num(last.recovery_h, 1)} h`, color: RC_READY[2][2], tip: `Garmin's recovery time at the end of ${wbDayLabel(last.day)} (assumed minutes in its answer, shown in hours)`, on: () => ctx.mark([rcDay(last)]) }] : []),
+    { key: "max", n: hi.ready, label: tt("Highest"), value: num(hi.ready), color: rcReady(hi.ready)[2], tip: tt("Highest: {0}, {1}", num(hi.ready), wbDayLabel(hi.day)), on: () => ctx.mark([rcDay(hi)]) },
+    { key: "avg", n: avg, label: tt("Avg"), value: num(avg), color: rcReady(avg)[2], tip: tt("Average readiness of {0} days", num(rows.length)), on: (svg) => slLine(svg, s.Y(avg)) },
+    { key: "min", n: lo.ready, label: tt("Lowest"), value: num(lo.ready), color: rcReady(lo.ready)[2], tip: tt("Lowest: {0}, {1}", num(lo.ready), wbDayLabel(lo.day)), on: () => ctx.mark([rcDay(lo)]) },
+    ...(low.length ? [{ key: "low", label: tt("Low days"), value: tt("{0} of {1}", num(low.length), num(rows.length)), color: RC_READY[3][2], tip: tt("Days with a readiness under 50 (Low or Poor). Point at it to mark them."), on: () => ctx.mark(low.map(rcDay)) }] : []),
+    ...(last ? [{ key: "recovery", label: tt("Recovery time"), value: `${num(last.recovery_h, 1)} h`, color: RC_READY[2][2], tip: tt("Garmin's recovery time at the end of {0} (assumed minutes in its answer, shown in hours)", wbDayLabel(last.day)), on: () => ctx.mark([rcDay(last)]) }] : []),
   ], ctx);
 }
 
@@ -600,7 +600,7 @@ function recoveryPage(box, data, redraw) {
   // every visit opens on Stress, or on Body Battery without it; a choice lasts while on the page
   const layers = rcLayers(data), layer = layers.some(([k]) => k === TAB.rcLayer) ? TAB.rcLayer : layers[0]?.[0];
   if (!order.length) {
-    box.innerHTML = `<div class="card">${hint(data.first ? "No stress or recovery data in this period." : "No stress or recovery data yet: it comes from Garmin Connect (Settings › Data sources).")}</div>`;
+    box.innerHTML = `<div class="card">${hint(data.first ? tt("No stress or recovery data in this period.") : tt("No stress or recovery data yet: it comes from Garmin Connect (Settings › Data sources)."))}</div>`;
     return;
   }
   TAB.rcExtra ??= { hrv: "", rhr: "" };
@@ -608,7 +608,7 @@ function recoveryPage(box, data, redraw) {
   const R = extra.hrv || extra.rhr ? RC_AXIS : RC_PAD;
   const heights = { hrv: 260, rhr: 220, bb: 240, stress: 340, ready: 260, ...TAB.rcHeights };
   const head = { hrv: data.fitness?.length ? rcExtraBadge("hrv", extra.hrv) : "", rhr: data.fitness?.length ? rcExtraBadge("rhr", extra.rhr) : "",
-    hm: layers.length ? `<div class="badges">${badgeHtml("rc-layer", "Show", RC_LAYERS.find(([k]) => k === layer)[1], { panel: `<div class="opt-panel">${pickList("rc-layer", layers, layer)}</div>`, right: true })}</div>` : "" };
+    hm: layers.length ? `<div class="badges">${badgeHtml("rc-layer", tt("Show"), RC_LAYERS.find(([k]) => k === layer)[1], { panel: `<div class="opt-panel">${pickList("rc-layer", layers, layer)}</div>`, right: true })}</div>` : "" };
   box.innerHTML = order.map((k) => `<div class="card sl-card" data-rc="${k}">
     <div class="card-head"><h3 class="chart-title" data-sl-title></h3><span class="spacer"></span>${head[k] || ""}</div>
     <div class="chart-row" style="--side-w:${SL_SIDE}px"><div class="sl-plot"></div><div class="chart-stats"></div></div>

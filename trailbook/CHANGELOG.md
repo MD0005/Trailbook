@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.5
+
+### Added
+- Languages: Danish, Dutch, French, German, Italian, Polish, Portuguese (Brazil) and Spanish. The
+  interface starts in your browser's language; change it for everyone in Settings › General ›
+  Appearance. The translations are made by AI; the Manual and the written analyses are still in
+  English.
+- Goals: distance, time, elevation gain, activities or calories a week, month or year. Add them
+  in Settings › People; the Goals card shows on Home.
+- Home Assistant sensors of equipment: Notes and service from Gear in the attribute
+  notes_and_service.
+
+### Changed
+- Home Assistant › Sensors: the sensors of a person are sorted by name.
+
+### Fixed
+- Importing no longer stops at an activity with heart rate recorded before its start.
+- Activity charts: when Garmin refuses Body Battery, grade adjusted speed or its corrected
+  altitude to the API key, they come with the next scheduled download of the Garmin Connect
+  sign-in, if you use it.
+- Home Assistant: a request is tried once more when Home Assistant is busy.
+
 ## 0.3.4
 
 ### Added

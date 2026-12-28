@@ -2,7 +2,7 @@
 // Loaded after preview.js (uses its helpers: api, esc, num, state, hint, browserTime, timer).
 "use strict";
 
-const BACKUP_PHASES = { start: "Starting", database: "Database", files: "Files", scan: "Checking files" };
+const BACKUP_PHASES = { start: tt("Starting"), database: tt("Database"), files: tt("Files"), scan: tt("Checking files") };
 
 const fmtSize = (bytes) => bytes >= 1073741824 ? `${num(bytes / 1073741824, 2)} GB`
   : bytes >= 1048576 ? `${num(bytes / 1048576, 1)} MB` : `${num(Math.ceil(bytes / 1024))} kB`;
@@ -11,15 +11,15 @@ function backupJobState(p, kind, isRunning) {
   if (isRunning || p.state === "running") {
     const step = BACKUP_PHASES[p.phase] || p.phase || "";
     const count = p.total ? ` ${num(p.done ?? 0)} / ${num(p.total)} files` : "";
-    const size = p.total_bytes ? ` · ${fmtSize(p.bytes || 0)} of ${fmtSize(p.total_bytes)}` : "";
-    return state(`Running: ${esc(step)}${count}${size}`, "warn");
+    const size = p.total_bytes ? ` · ${tt("{0} of {1}", fmtSize(p.bytes || 0), fmtSize(p.total_bytes))}` : "";
+    return state(tt("Running: {0}{1}{2}", esc(step), count, size), "warn");
   }
-  if (p.state === "running?") return state("Interrupted — the process stopped before finishing", "bad");
-  if (p.state === "failed") return state(`Failed: ${esc(p.error)}`, "bad");
+  if (p.state === "running?") return state(tt("Interrupted — the process stopped before finishing"), "bad");
+  if (p.state === "failed") return state(tt("Failed: {0}", esc(ttError(p.error))), "bad");
   if (p.state === "finished") {
     return kind === "export"
-      ? state(`Last export ${browserTime(p.finished_at)} · ${p.files ? `${num(p.files)} files (${fmtSize(p.bytes || 0)})` : "database only"}`, "ok")
-      : state(`Restored ${browserTime(p.finished_at)} · ${num(p.activities)} activities, ${num(p.files)} files`, "ok");
+      ? state(tt("Last export {0} · {1}", browserTime(p.finished_at), p.files ? tt("{0} files ({1})", num(p.files), fmtSize(p.bytes || 0)) : tt("database only")), "ok")
+      : state(tt("Restored {0} · {1} activities, {2} files", browserTime(p.finished_at), num(p.activities), num(p.files)), "ok");
   }
   return "";
 }
@@ -28,10 +28,10 @@ function exportContents(m) {
   if (!m) return "";
   const c = m.counts || {};
   return [
-    `${num(c.activities ?? 0)} activities`,
-    m.include_files ? `${num(c.archived_files ?? 0)} files` : "database only",
-    m.include_secrets ? "with keys and password" : "",
-    `${num((m.persons || []).length)} people`,
+    tt("{0} activities", num(c.activities ?? 0)),
+    m.include_files ? tt("{0} files", num(c.archived_files ?? 0)) : tt("database only"),
+    m.include_secrets ? tt("with keys and password") : "",
+    tt("{0} people", num((m.persons || []).length)),
   ].filter(Boolean).join(" · ");
 }
 
@@ -42,41 +42,41 @@ async function settingsBackup(el) {
       <td><code>${esc(x.name)}</code></td>
       <td>${x.manifest ? browserTime(x.manifest.created_at) : ""}</td>
       <td class="num">${fmtSize(x.bytes)}</td>
-      <td>${x.error ? state(esc(x.error), "bad") : esc(exportContents(x.manifest))}</td>
+      <td>${x.error ? state(esc(ttError(x.error)), "bad") : esc(exportContents(x.manifest))}</td>
       <td class="actions">
-        <a class="btn small" href="api/export/${encodeURIComponent(x.name)}" download>Download</a>
-        ${x.error ? "" : `<button class="small" data-restore-name="${esc(x.name)}" ${busy ? "disabled" : ""}>Restore</button>`}
-        <button class="small danger" data-delete-export="${esc(x.name)}" ${busy ? "disabled" : ""}>Delete</button>
+        <a class="btn small" href="api/export/${encodeURIComponent(x.name)}" download>${tt("Download</a>")}
+        ${x.error ? "" : `<button class="small" data-restore-name="${esc(x.name)}" ${busy ? "disabled" : ""}>${tt("Restore")}</button>`}
+        <button class="small danger" data-delete-export="${esc(x.name)}" ${busy ? "disabled" : ""}>${tt("Delete")}</button>
       </td></tr>`).join("");
 
   el.innerHTML = `
     <div class="card gen-card">
-      <h3>Export</h3>
-      <div class="hint">To move Trailbook to another device.</div>
+      <h3>${tt("Export")}</h3>
+      <div class="hint">${tt("To move Trailbook to another device.")}</div>
       <div class="check-list">
-        <label><input type="checkbox" name="exp-files" checked> Include activity and Timeline files</label>
-        <label><input type="checkbox" name="exp-secrets"> Include API keys and the Garmin password <span class="hint">— keep such a ZIP private</span></label>
+        <label><input type="checkbox" name="exp-files" checked> ${tt("Include activity and Timeline files")}</label>
+        <label><input type="checkbox" name="exp-secrets"> ${tt("Include API keys and the Garmin password")} <span class="hint">${tt("— keep such a ZIP private")}</span></label>
       </div>
       <div class="card-row" style="margin-top:12px">
-        <button class="primary" data-export ${busy ? "disabled" : ""}>Create export</button>
+        <button class="primary" data-export ${busy ? "disabled" : ""}>${tt("Create export")}</button>
         <span data-export-state>${backupJobState(s.export, "export", s.running === "export")}</span>
       </div>
     </div>
 
     <div class="card gen-card">
-      <h3>Exports</h3>
-      <div class="hint">Kept in ${esc(s.exports_dir)}</div>
-      ${rows ? `<div class="scroll"><table class="data exports"><thead><tr><th>File</th><th>Created</th><th class="num">Size</th><th>Contents</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
-        : hint("No exports yet.")}
+      <h3>${tt("Exports")}</h3>
+      <div class="hint">${tt("Kept in {0}", esc(s.exports_dir))}</div>
+      ${rows ? `<div class="scroll"><table class="data exports"><thead><tr><th>${tt("File")}</th><th>${tt("Created")}</th><th class="num">${tt("Size")}</th><th>${tt("Contents")}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+        : hint(tt("No exports yet."))}
     </div>
 
     <div class="card gen-card">
-      <h3>Restore from an export</h3>
-      <div class="hint">Load the ZIP made by Create export.</div>
+      <h3>${tt("Restore from an export")}</h3>
+      <div class="hint">${tt("Load the ZIP made by Create export.")}</div>
       <div class="upload-row">${filePicker("restore-file", ".zip")}</div>
-      ${s.empty ? "" : `<div class="check-list"><label><input type="checkbox" name="restore-confirm"> Replace all data in this install <span class="hint">— cannot be undone</span></label></div>`}
+      ${s.empty ? "" : `<div class="check-list"><label><input type="checkbox" name="restore-confirm"> ${tt("Replace all data in this install")} <span class="hint">${tt("— cannot be undone")}</span></label></div>`}
       <div class="card-row" style="margin-top:12px">
-        <button class="primary" data-restore ${busy ? "disabled" : ""}>Restore</button>
+        <button class="primary" data-restore ${busy ? "disabled" : ""}>${tt("Restore")}</button>
         <span data-restore-state>${backupJobState(s.restore, "restore", s.running === "restore")}</span>
       </div>
     </div>`;
@@ -98,7 +98,7 @@ async function settingsBackup(el) {
   const startRestore = async (query, body) => {
     const q = new URLSearchParams(query);
     if (!s.empty) q.set("confirm", "1");
-    out("[data-restore-state]", state(body ? `Uploading ${fmtSize(body.size)}…` : "Starting…", "warn"));
+    out("[data-restore-state]", state(body ? tt("Uploading {0}…", fmtSize(body.size)) : tt("Starting…"), "warn"));
     try {
       await api("restore?" + q, { method: "POST", ...(body ? { body, headers: {} } : {}) });
       await reload();
@@ -107,20 +107,20 @@ async function settingsBackup(el) {
 
   el.querySelector("[data-restore]").onclick = () => {
     const file = el.querySelector("[name=restore-file]").files[0];
-    if (!file) return out("[data-restore-state]", state("Choose an export file", "warn"));
-    if (!confirmed()) return out("[data-restore-state]", state("Tick “Replace all data in this install” first", "warn"));
+    if (!file) return out("[data-restore-state]", state(tt("Choose an export file"), "warn"));
+    if (!confirmed()) return out("[data-restore-state]", state(tt("Tick “Replace all data in this install” first"), "warn"));
     startRestore({}, file);
   };
   el.querySelectorAll("[data-restore-name]").forEach((b) => b.onclick = () => {
     if (!confirmed()) {
-      out("[data-restore-state]", state("Tick “Replace all data in this install” first", "warn"));
+      out("[data-restore-state]", state(tt("Tick “Replace all data in this install” first"), "warn"));
       el.querySelector("[name=restore-confirm]").closest("label").scrollIntoView({ block: "center" });
       return;
     }
     startRestore({ name: b.dataset.restoreName });
   });
   el.querySelectorAll("[data-delete-export]").forEach((b) => b.onclick = async () => {
-    if (!confirm(`Delete ${b.dataset.deleteExport}? The file is removed from the exports folder.`)) return;
+    if (!confirm(tt("Delete {0}? The file is removed from the exports folder.", b.dataset.deleteExport))) return;
     try { await api("export/" + encodeURIComponent(b.dataset.deleteExport), { method: "DELETE" }); await reload(); }
     catch (e) { alert(e.message); }
   });

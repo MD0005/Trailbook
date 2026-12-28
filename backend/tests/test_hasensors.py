@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 import pytest
 from starlette.testclient import TestClient
 
-from trailbook import db, garminweb, geo, hacards, hasensors, homeassistant
+from trailbook import db, garminweb, gearnotes, geo, hacards, hasensors, homeassistant
 from trailbook.api import create_app
 
 TODAY = date(2026, 3, 1)
@@ -679,6 +679,20 @@ def test_equipment_added_published_and_renamed(tmp_path, ha):
     days = dict(item["history"])  # its runs: 10, 5 and the last day 8,26 km
     assert min(days) == date(2025, 12, 30)
     assert (days[date(2026, 2, 28)], days[TODAY]) == (111.7, 120)
+    # its notes and service: the newest first, always there
+    assert attributes["notes_and_service"] == []
+    for day, note in (("2026-01-01", "New laces"), ("2026-02-28", "Washed")):
+        gearnotes.add(c, "ann", "equipment", "gear:a", day, note)
+    hasensors.publish(c, TODAY)
+    last, first = ha.states[entity][1]["notes_and_service"]
+    assert last == {"date": "2026-02-28", "distance_then": 111.7, "distance_since": 8.3,
+                    "note": "Washed"}  # fmt: skip
+    assert first["distance_then"] + first["distance_since"] == pytest.approx(120)
+    for _ in range(20):  # too long for the recorder: the oldest are left out
+        gearnotes.add(c, "ann", "equipment", "gear:a", "2026-03-01", "ż" * 1900)
+    hasensors.publish(c, TODAY)
+    kept = ha.states[entity][1]["notes_and_service"]
+    assert len(kept) == 3 and "Washed" not in [x["note"] for x in kept]
     track("Red")  # renamed: the same entity
     hasensors.publish(c, TODAY)
     assert ha.states[entity][1]["friendly_name"] == "Trailbook Ann Red"

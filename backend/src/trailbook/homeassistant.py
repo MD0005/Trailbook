@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 import urllib.error
 import urllib.request
 
@@ -17,6 +18,7 @@ log = logging.getLogger("trailbook.homeassistant")
 
 API_URL = "http://supervisor/core/api"
 TIMEOUT_S = 10.0
+RETRY_AFTER_S = 15.0  # a busy Home Assistant is asked once more after this
 
 
 def available() -> bool:
@@ -25,7 +27,7 @@ def available() -> bool:
 
 def _request(path: str, data: dict | None = None, method: str | None = None) -> int | None:
     """HTTP status of a call to Home Assistant's REST API (`method`, else POST with `data`,
-    else GET); None without a token or when it did not answer."""
+    else GET); None without a token or when it did not answer, also not when asked again."""
     token = os.environ.get("SUPERVISOR_TOKEN")
     if not token:
         return None
@@ -35,14 +37,18 @@ def _request(path: str, data: dict | None = None, method: str | None = None) -> 
         method=method or ("GET" if data is None else "POST"),
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
     )
-    try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:  # noqa: S310 (fixed host)
-            return resp.status
-    except urllib.error.HTTPError as exc:
-        return exc.code
-    except (urllib.error.URLError, OSError) as exc:
-        log.warning("Home Assistant %s failed: %s", path, exc)
-        return None
+    for again in (True, False):
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:  # noqa: S310 (fixed host)
+                return resp.status
+        except urllib.error.HTTPError as exc:
+            return exc.code
+        except (urllib.error.URLError, OSError) as exc:
+            if not again:
+                log.warning("Home Assistant %s failed: %s", path, exc)
+        if again:
+            time.sleep(RETRY_AFTER_S)
+    return None
 
 
 def _call(service: str, data: dict) -> bool:

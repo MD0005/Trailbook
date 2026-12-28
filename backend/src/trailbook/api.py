@@ -55,6 +55,7 @@ from . import (
     garminweb,
     gear,
     gearnotes,
+    goals,
     hacards,
     hasensors,
     health,
@@ -65,6 +66,7 @@ from . import (
     importer,
     ingress,
     jobs,
+    languages,
     nights,
     planner,
     records,
@@ -723,7 +725,8 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         with closing(conn()) as c:
             rows = c.execute(
                 """SELECT p.*, COUNT(a.id) activities,
-                          EXISTS (SELECT 1 FROM travel_segments t WHERE t.person_id = p.id) travel
+                          EXISTS (SELECT 1 FROM travel_segments t WHERE t.person_id = p.id) travel,
+                          (SELECT COUNT(*) FROM goals g WHERE g.person_id = p.id) goals
                    FROM persons p
                    LEFT JOIN activities a ON a.person_id = p.id
                    GROUP BY p.id ORDER BY p.sort_order, p.label"""
@@ -748,6 +751,54 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             )
             row = c.execute("SELECT * FROM persons WHERE id = ?", (pid,)).fetchone()
         return JSONResponse(dict(row), status_code=201)
+
+    # ---- goals (goals.py) ------------------------------------------------------------
+
+    def _known_person(c: sqlite3.Connection, pid: str) -> str:
+        if not c.execute(
+            "SELECT 1 FROM persons WHERE id = ? AND id != '_unassigned'", (pid,)
+        ).fetchone():
+            raise HTTPException(404, "person not found")
+        return pid
+
+    def _today(request: Request) -> date:
+        """The browser's day, else the server's."""
+        try:
+            return date.fromisoformat(request.query_params.get("today") or "")
+        except ValueError:
+            return date.today()
+
+    async def goals_get(request: Request):
+        with closing(conn()) as c:
+            pid = _known_person(c, request.path_params["person"])
+            return JSONResponse({"goals": goals.progress(c, pid, _today(request)),
+                                 "options": goals.options(c, pid)})  # fmt: skip
+
+    async def goal_save(request: Request):
+        goal_id = request.path_params.get("id")
+        body = await request.json()
+        with closing(conn()) as c:
+            pid = _known_person(c, request.path_params["person"])
+            if (
+                goal_id is not None
+                and not c.execute(
+                    "SELECT 1 FROM goals WHERE id = ? AND person_id = ?", (goal_id, pid)
+                ).fetchone()
+            ):
+                raise HTTPException(404, "goal not found")
+            try:
+                saved = goals.save(c, pid, body if isinstance(body, dict) else {}, goal_id)
+            except goals.GoalError as exc:
+                raise HTTPException(400, str(exc)) from exc
+        return JSONResponse({"id": saved}, status_code=201 if goal_id is None else 200)
+
+    async def goal_delete(request: Request):
+        with closing(conn()) as c:
+            c.execute(
+                "DELETE FROM goals WHERE id = ? AND person_id = ?",
+                (request.path_params["id"], request.path_params["person"]),
+            )
+        return Response(status_code=204)
 
     # ---- devices (watches) -----------------------------------------------------------
 
@@ -789,7 +840,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
 
     # ---- settings --------------------------------------------------------------------
 
-    def _settings(c: sqlite3.Connection) -> dict:
+    def _settings(c: sqlite3.Connection, accept: str | None) -> dict:
         due = scheduler.next_scan_at(c)
         return {
             "root": db.get_setting(c, "root"),
@@ -803,11 +854,25 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             # road surface: "open" (when an activity is opened) or "background" (all, slowly)
             "surface_mode": db.get_setting(c, "surface_mode") or "background",
             "surface_progress": surface.progress(c),
+            "language": languages.current(c, accept),
+            "languages": languages.available(),
         }
 
     async def settings_get(request: Request):
         with closing(conn()) as c:
-            return JSONResponse(_settings(c))
+            return JSONResponse(_settings(c, request.headers.get("accept-language")))
+
+    async def lang_js(request: Request):
+        """The interface's texts in the chosen language (else the browser's), a script
+        index.html loads first."""
+        with closing(conn()) as c:
+            body, etag = languages.script(
+                languages.current(c, request.headers.get("accept-language"))
+            )
+        headers = {"ETag": etag, "Cache-Control": "no-cache", "Vary": "Accept-Language"}
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        return Response(body, media_type="text/javascript", headers=headers)
 
     # ---- UI settings per person (JSON values the browser keeps for a person) ----------
 
@@ -862,6 +927,10 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                     raise HTTPException(400, "surface_mode must be open or background")
                 db.set_setting(c, "surface_mode", body["surface_mode"])
                 surface_wake.set()
+            if "language" in body:
+                if body["language"] not in dict(languages.available()):
+                    raise HTTPException(400, "unknown language")
+                db.set_setting(c, "language", body["language"])
             if "scan_interval_min" in body:
                 try:
                     minutes = int(body["scan_interval_min"])
@@ -870,7 +939,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                 if minutes < 0:
                     raise HTTPException(400, "invalid scan interval")
                 db.set_setting(c, "scan_interval_min", str(minutes))
-            result = _settings(c)
+            result = _settings(c, request.headers.get("accept-language"))
         sched.settings_changed()
         return JSONResponse(result)
 
@@ -2729,13 +2798,13 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
                 )  # fmt: skip
             except gearnotes.NoteError as exc:
                 raise HTTPException(400, str(exc)) from None
-        return JSONResponse({"id": note_id})
+        return JSONResponse({"id": note_id}, background=BackgroundTask(_publish_sensors))
 
     async def gear_notes_delete(request: Request):
         with closing(conn()) as c:
             if not gearnotes.remove(c, _single_person(c, request), request.path_params["id"]):
                 raise HTTPException(404, "no such note")
-        return JSONResponse({"deleted": True})
+        return JSONResponse({"deleted": True}, background=BackgroundTask(_publish_sensors))
 
     async def activity_equipment(request: Request):
         aid = request.path_params["id"]
@@ -3991,6 +4060,10 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         Route("/api/time-range", time_range),
         Route("/api/persons", persons),
         Route("/api/persons", person_create, methods=["POST"]),
+        Route("/api/goals/{person}", goals_get),
+        Route("/api/goals/{person}", goal_save, methods=["POST"]),
+        Route("/api/goals/{person}/{id:int}", goal_save, methods=["PUT"]),
+        Route("/api/goals/{person}/{id:int}", goal_delete, methods=["DELETE"]),
         Route("/api/persons/order", persons_order, methods=["PUT"]),
         Route("/api/compare", compare),
         Route("/api/together", together_activities),
@@ -4110,6 +4183,7 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         Route("/api/thumbs/settings", thumbs_settings, methods=["PUT"]),
         Route("/api/thumbs/{theme}/{id:int}", thumb_put, methods=["PUT"]),
         Route("/api/thumbs/{theme}/{id:int}/{key}.jpg", thumb_get),
+        Route("/api/lang.js", lang_js),
         Route("/api/backup", backup_status),
         Route("/api/export", export_start, methods=["POST"]),
         Route("/api/export/{name}", export_download),

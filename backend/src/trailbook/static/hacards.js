@@ -3,19 +3,19 @@
 // it in a frame, and Cards shows the same page as its preview.
 
 const HA_TABS = [
-  ["cards", "Cards", svg(`<rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="17" width="8" height="3" rx="1.5"/>`)],
-  ["sensors", "Sensors", svg(`<circle cx="12" cy="12" r="2.2"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`)],
-  ["automation", "Record automation", svg(`<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3a3 3 0 0 1-3 4M7 5H4a3 3 0 0 0 3 4"/>`)],
+  ["cards", tt("Cards"), svg(`<rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="17" width="8" height="3" rx="1.5"/>`)],
+  ["sensors", tt("Sensors"), svg(`<circle cx="12" cy="12" r="2.2"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`)],
+  ["automation", tt("Record automation"), svg(`<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3a3 3 0 0 1-3 4M7 5H4a3 3 0 0 0 3 4"/>`)],
 ];
-const HA_KINDS = [["map", "Map"], ["activity", "Activity"], ["detail", "Activity detailed"], ["records", "Records"], ["calendar", "Calendar"]];
-const HA_PERIODS = () => [["", "All time"], ...LAST_PERIODS.map(([k, , l]) => [k, l])];
-const HA_WHICH = [[0, "Latest"], [1, "2nd latest"], [2, "3rd latest"]];
+const HA_KINDS = [["map", tt("Map")], ["activity", tt("Activity")], ["detail", tt("Activity detailed")], ["records", tt("Records")], ["calendar", tt("Calendar")]];
+const HA_PERIODS = () => [["", tt("All time")], ...LAST_PERIODS.map(([k, , l]) => [k, l])];
+const HA_WHICH = [[0, tt("Latest")], [1, tt("2nd latest")], [2, tt("3rd latest")]];
 const HA_HEIGHTS = [250, 300, 400, 500, 600, 800].map((h) => [h, `${h} px`]);
-const HA_ON = [[true, "On"], [false, "Off"]];
+const HA_ON = [[true, tt("On")], [false, tt("Off")]];
 const HA_COLUMNS = [[1, "1"], [2, "2"], [3, "3"]];
 // What a map card shows: the heatmap, explorer tiles, squares (the bigger tiles) or only the
 // cluster with the biggest square.
-const HA_LAYERS = [["heatmap", "Heatmap"], ["tiles", "Explorer tiles"], ["squares", "Squares"], ["cluster", "Cluster"]];
+const HA_LAYERS = [["heatmap", tt("Heatmap")], ["tiles", tt("Explorer tiles")], ["squares", tt("Squares")], ["cluster", tt("Cluster")]];
 const haLayerOf = (s) => (s.layer !== "tiles" ? "heatmap" : s.tiles.clusterOnly ? "cluster" : s.tiles.zoom === 13 ? "squares" : "tiles");
 function haSetLayer(s, v) {
   s.layer = v === "heatmap" ? "heatmap" : "tiles";
@@ -23,46 +23,46 @@ function haSetLayer(s, v) {
   s.tiles = { ...s.tiles, zoom: v === "squares" ? 13 : 14, clusterOnly: v === "cluster" };
   if (v === "cluster") s.tiles.cluster = s.tiles.square = true;
 }
-const HA_MAP_VIEWS = [["all", "All routes"], ["main", "Home area"], ["last", "Last activity"], ["fixed", "Fixed place"]];
+const HA_MAP_VIEWS = [["all", tt("All routes")], ["main", tt("Home area")], ["last", tt("Last activity")], ["fixed", tt("Fixed place")]];
 // Zoom: fitted to the view's routes, or a zoom level (a fixed place set from the preview may
 // have one between the steps).
-const haZooms = (z) => [["auto", "Fit"], ...[3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16].map((n) => [n, String(n)]),
+const haZooms = (z) => [["auto", tt("Fit")], ...[3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16].map((n) => [n, String(n)]),
   ...(Number.isFinite(z) && ![3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16].includes(z) ? [[z, num(z, 1)]] : [])];
 // The record tables of a card, in the order picked (cards made before: one `group`).
 const haRecordGroups = (c) => (Array.isArray(c.groups) ? c.groups : [c.group || "run"]).filter((g) => HA_RECORDS.some(([k]) => k === g));
-const HA_RECORDS = [["run", "Running"], ["power", "Cycling power"], ["ride", "Cycling"], ["virtual", "Cycling virtual"],
-  ["walk", "Walking & hiking"], ["segments", "Segments"]];
+const HA_RECORDS = [["run", tt("Running")], ["power", tt("Cycling power")], ["ride", tt("Cycling")], ["virtual", tt("Cycling virtual")],
+  ["walk", tt("Walking & hiking")], ["segments", tt("Segments")]];
 // The values an Activity card can show, in the order they are picked.
 const HA_VALUES = [
-  ["distance", "Distance", (a) => (a.distance_m >= 50 ? km(a.distance_m) : null)],
-  ["time", "Time", (a) => (a.time_s ? dur(a.time_s) : null)],
-  ["elapsed", "Elapsed time", (a) => (a.elapsed_s ? dur(a.elapsed_s) : null)],
-  ["pace", "Pace / speed", (a) => {
+  ["distance", tt("Distance"), (a) => (a.distance_m >= 50 ? km(a.distance_m) : null)],
+  ["time", tt("Time"), (a) => (a.time_s ? dur(a.time_s) : null)],
+  ["elapsed", tt("Elapsed time"), (a) => (a.elapsed_s ? dur(a.elapsed_s) : null)],
+  ["pace", tt("Pace / speed"), (a) => {
     const sp = a.distance_m && a.time_s ? a.distance_m / a.time_s : a.avg_speed;
     return sp && a.distance_m >= 50 ? (ON_FOOT.has(a.category) ? pace(sp) : kmh(sp)) : null;
   }],
-  ["max_speed", "Max speed", (a) => (a.max_speed ? kmh(a.max_speed) : null)],
-  ["avg_hr", "Avg HR", (a) => (a.avg_hr ? bpm(a.avg_hr) : null)],
-  ["max_hr", "Max HR", (a) => (a.max_hr ? bpm(a.max_hr) : null)],
-  ["ascent", "Ascent", (a) => (a.ascent_m ? meters(a.ascent_m) : null)],
-  ["power", "Avg power", (a) => (a.avg_power ? watts(a.avg_power) : null)],
-  ["np", "Normalized power", (a) => (a.np_power ? watts(a.np_power) : null)],
-  ["cadence", "Cadence", (a) => (a.avg_cadence ? cadence(a.avg_cadence, a.category) : null)],
-  ["calories", "Calories", (a) => (a.calories ? kcal(a.calories) : null)],
-  ["load", "Load", (a) => (a.load ? num(a.load) : null)],
-  ["workout", "Training type", (a) => (workoutOf(a) ? workoutLabel(workoutOf(a)) : null)],
+  ["max_speed", tt("Max speed"), (a) => (a.max_speed ? kmh(a.max_speed) : null)],
+  ["avg_hr", tt("Avg HR"), (a) => (a.avg_hr ? bpm(a.avg_hr) : null)],
+  ["max_hr", tt("Max HR"), (a) => (a.max_hr ? bpm(a.max_hr) : null)],
+  ["ascent", tt("Ascent"), (a) => (a.ascent_m ? meters(a.ascent_m) : null)],
+  ["power", tt("Avg power"), (a) => (a.avg_power ? watts(a.avg_power) : null)],
+  ["np", tt("Normalized power"), (a) => (a.np_power ? watts(a.np_power) : null)],
+  ["cadence", tt("Cadence"), (a) => (a.avg_cadence ? cadence(a.avg_cadence, a.category) : null)],
+  ["calories", tt("Calories"), (a) => (a.calories ? kcal(a.calories) : null)],
+  ["load", tt("Load"), (a) => (a.load ? num(a.load) : null)],
+  ["workout", tt("Training type"), (a) => (workoutOf(a) ? workoutLabel(workoutOf(a)) : null)],
 ];
 
 const haLabel = (options, v) => (options.find(([k]) => String(k) === String(v)) || options[0])[1];
-const haSports = () => [["", "All sports"], ...(TYPES?.groups || []).filter((g) => (TYPES.types || []).some((t) => t.group === g.key && t.activities))
+const haSports = () => [["", tt("All sports")], ...(TYPES?.groups || []).filter((g) => (TYPES.types || []).some((t) => t.group === g.key && t.activities))
   .map((g) => [g.key, g.en])];
-const haPersonOptions = (everyone = true) => [...realPeople().map((p) => [p.id, p.label]), ...(everyone ? [["", "Everyone"]] : [])];
+const haPersonOptions = (everyone = true) => [...realPeople().map((p) => [p.id, p.label]), ...(everyone ? [["", tt("Everyone")]] : [])];
 
 // A card's own theme (light / dark), whatever theme Trailbook or Home Assistant shows.
-const HA_THEMES = [["light", "Light"], ["dark", "Dark"]];
+const HA_THEMES = [["light", tt("Light##theme")], ["dark", tt("Dark")]];
 const haTheme = (c) => (c?.theme === "dark" ? "dark" : "light");
 // A card's background: the theme's, clear, or a colour of its own (config.background "#rrggbb").
-const HA_BACKGROUNDS = [["", "Theme"], ["transparent", "Transparent"], ["custom", "Custom colour"]];
+const HA_BACKGROUNDS = [["", tt("Theme")], ["transparent", tt("Transparent")], ["custom", tt("Custom colour")]];
 const HA_COLOURS = { light: ["#ffffff", "#f3f4f6", "#f5f0e6", "#e8f1f8", "#e9f3ea", "#f7eaea"], dark: ["#1c1c1c", "#0b0c0e", "#1a2330", "#18261f", "#2a221b", "#2a1c22"] }; // calm ones: the texts stay readable
 const haColour = (c) => (/^#[0-9a-f]{6}$/i.test(c?.background || "") ? c.background : null);
 const haBackground = (c) => (haColour(c) ? "custom" : c?.background === "transparent" ? "transparent" : "");
@@ -90,7 +90,7 @@ function haKindDefaults(kind, prev) {
 
 async function renderHa(tab, params) {
   tab = HA_TABS.some(([k]) => k === tab) ? tab : "cards";
-  const newBtn = tab === "cards" ? `<div class="badge-wrap"><button class="badge" data-ha-new>New card</button></div>` : "";
+  const newBtn = tab === "cards" ? `<div class="badge-wrap"><button class="badge" data-ha-new>${tt("New card")}</button></div>` : "";
   view.innerHTML = `${pageHead("Home Assistant", newBtn, switchHtml("hatab", HA_TABS.map(([k, l, icon]) => [k, `${icon}<span>${l}</span>`]), tab))}<div id="tab" class="settings-body"></div>`;
   view.querySelectorAll("[data-switch=hatab]").forEach((b) => b.onclick = () => { location.hash = "#/ha/" + b.dataset.value; });
   const el = document.getElementById("tab");
@@ -122,7 +122,7 @@ mode: queued`;
 const ICON_COPY = svg(`<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/>`);
 const ICON_COPIED = svg(`<path d="m5 12.5 4.5 4.5L19 7.5"/>`);
 function haCopyBox(text) {
-  return `<div class="ha-copy"><pre class="ha-yaml">${esc(text)}</pre><button type="button" class="ha-copy-btn" title="Copy" aria-label="Copy" data-copy>${ICON_COPY}</button></div>`;
+  return `<div class="ha-copy"><pre class="ha-yaml">${esc(text)}</pre><button type="button" class="ha-copy-btn" title="${tt("Copy")}" aria-label="${tt("Copy")}" data-copy>${ICON_COPY}</button></div>`;
 }
 // The Clipboard API exists only on https (Home Assistant is often opened over http), so the
 // older copy command stands in for it.
@@ -143,24 +143,24 @@ function bindCopy(root) {
     const source = b.parentElement.querySelector("pre");
     const done = await copyText(source.textContent);
     if (!done) getSelection().selectAllChildren(source); // left selected for Ctrl+C
-    b.innerHTML = done ? ICON_COPIED : "Press Ctrl+C";
-    b.title = done ? "Copied" : "Press Ctrl+C";
-    setTimeout(() => { b.innerHTML = ICON_COPY; b.title = "Copy"; }, 1500);
+    b.innerHTML = done ? ICON_COPIED : tt("Press Ctrl+C");
+    b.title = done ? tt("Copied") : tt("Press Ctrl+C");
+    setTimeout(() => { b.innerHTML = ICON_COPY; b.title = tt("Copy"); }, 1500);
   });
 }
 
 async function haAutomationTab(el) {
   const [setup, last] = await Promise.all([api("ha/setup"), api("ha/records").catch(() => null)]);
   el.innerHTML = `<div class="card">
-      <h3>Record notification <span class="title-note">(sensor.trailbook_records, after each import${setup.addon ? "" : "; only in the Home Assistant app"})</span></h3>
+      <h3>${tt("Record notification")} <span class="title-note">${tt("(sensor.trailbook_records, after each import{0})", setup.addon ? "" : tt("; only in the Home Assistant app"))}</span></h3>
       <ol class="plain steps">
-        <li>Home Assistant › Settings › Automations &amp; scenes › Create automation › Create new automation.</li>
-        <li>⋮ › Edit in YAML, paste the text below, Save: a notification for every new record.</li>
+        <li>${tt("Home Assistant › Settings › Automations &amp; scenes › Create automation › Create new automation.")}</li>
+        <li>${tt("⋮ › Edit in YAML, paste the text below, Save: a notification for every new record.")}</li>
       </ol>
       ${haCopyBox(HA_AUTOMATION)}
     </div>
     ${last?.title ? `<div class="card">
-      <h3>Latest record sent <span class="title-note">(${esc(last.title)})</span></h3>
+      <h3>${tt("Latest record sent")} <span class="title-note">(${esc(last.title)})</span></h3>
       <div class="ha-msg">${esc(last.message || "")}</div>
     </div>` : ""}`;
   bindCopy(el);
@@ -171,29 +171,29 @@ async function haAutomationTab(el) {
 // The state: a number with its unit, or a text (an activity's name, the HRV status).
 const haSensorValue = (s) => (s.value == null ? "–" : typeof s.value === "string" ? esc(s.value) : `${num(s.value, s.decimals)}${s.unit && !s.unit.startsWith("mL") ? ` ${s.unit}` : ""}`);
 
-// A card per person: each sensor with its entity id, value now and an On / Off badge; the ones
+// A card per person: each sensor (by name) with its entity id, value now and an On / Off badge; the ones
 // the person added have Remove too. Under them the buttons that add one, a kind each.
 async function haSensorsTab(el) {
   const { addon, sensors, options } = await api("ha/sensors");
   const people = [...new Map(sensors.map((s) => [s.person, s.person_label]))];
   const line = (s) => `<tr data-tip="${esc(s.tip)}">
       <td><b>${esc(s.name)}</b></td><td><code>${esc(s.entity_id)}</code></td><td class="num"${s.activity != null && s.value ? ` data-tip="${esc(s.value)}"` : ""}>${haSensorValue(s)}</td>
-      <td class="actions">${s.custom ? `<button class="badge" data-sensor-del="${esc(s.entity_id)}">Remove</button>` : ""}<button class="badge ${s.enabled ? "on" : ""}" data-sensor="${esc(s.entity_id)}" aria-pressed="${s.enabled}">${s.enabled ? "On" : "Off"}</button></td></tr>`;
+      <td class="actions">${s.custom ? `<button class="badge" data-sensor-del="${esc(s.entity_id)}">${tt("Remove")}</button>` : ""}<button class="badge ${s.enabled ? "on" : ""}" data-sensor="${esc(s.entity_id)}" aria-pressed="${s.enabled}">${s.enabled ? tt("On") : tt("Off")}</button></td></tr>`;
   el.innerHTML = `${people.map(([pid, label]) => `<div class="card"><h3>${esc(label)}</h3><div class="table-wrap"><table class="ha-sensors">
-      <tbody>${sensors.filter((s) => s.person === pid).map(line).join("")}</tbody></table></div>
-      <div class="card-row"><button class="badge" data-sensor-add="${esc(pid)}">Add summary sensor</button><button class="badge" data-sensor-act="${esc(pid)}">Add activity sensor</button><button class="badge" data-sensor-metric="${esc(pid)}">Add metric sensor</button></div></div>`).join("")
-      || `<div class="card">${hint("No sensors yet: they appear with the first activities.")}</div>`}`;
+      <tbody>${sensors.filter((s) => s.person === pid).sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true })).map(line).join("")}</tbody></table></div>
+      <div class="card-row"><button class="badge" data-sensor-add="${esc(pid)}">${tt("Add summary sensor")}</button><button class="badge" data-sensor-act="${esc(pid)}">${tt("Add activity sensor")}</button><button class="badge" data-sensor-metric="${esc(pid)}">${tt("Add metric sensor")}</button></div></div>`).join("")
+      || `<div class="card">${hint(tt("No sensors yet: they appear with the first activities."))}</div>`}`;
   el.querySelectorAll("[data-sensor]").forEach((b) => b.onclick = async () => {
     const s = sensors.find((x) => x.entity_id === b.dataset.sensor);
     await api("ha/sensors", { method: "PUT", body: JSON.stringify({ person: s.person, key: s.key, enabled: !s.enabled }) });
     s.enabled = !s.enabled;
     b.classList.toggle("on", s.enabled);
     b.setAttribute("aria-pressed", s.enabled);
-    b.textContent = s.enabled ? "On" : "Off";
+    b.textContent = s.enabled ? tt("On") : tt("Off");
   });
   el.querySelectorAll("[data-sensor-del]").forEach((b) => b.onclick = async () => {
     const s = sensors.find((x) => x.entity_id === b.dataset.sensorDel);
-    if (!confirm(`Remove the sensor "${s.name}"?${s.activity != null || typeof s.value === "string" ? "" : " Its statistics stay in Home Assistant."}`)) return;
+    if (!confirm(`${tt("Remove the sensor \"{0}\"?", s.name)}${s.activity != null || typeof s.value === "string" ? "" : tt(" Its statistics stay in Home Assistant.")}`)) return;
     await api(`ha/sensors?${new URLSearchParams({ person: s.person, key: s.key })}`, { method: "DELETE" });
     haSensorsTab(el);
   });
@@ -227,21 +227,21 @@ function haSensorDialog(el, personId, options, addon, kind) {
   const activity = kind === "activity", summary = kind === "summary";
   const [pick, lists, labels] = {
     summary: () => [{ sport: "", measure: "distance", period: "month" },
-      { sport: options.sports[personId], measure: options.measures, period: options.periods }, [["sport", "Sport"], ["measure", "Measure"], ["period", "Period"]]],
+      { sport: options.sports[personId], measure: options.measures, period: options.periods }, [["sport", tt("Sport")], ["measure", tt("Measure")], ["period", tt("Period")]]],
     activity: () => [{ sport: "", activity: 0, map: true },
-      { sport: options.sports[personId], activity: options.activities, map: HA_ON }, [["sport", "Sport"], ["activity", "Activity"], ["map", "Map"]]],
-    metric: () => [{ metric: options.metrics[0][0] }, { metric: options.metrics }, [["metric", "Metric"]]],
+      { sport: options.sports[personId], activity: options.activities, map: HA_ON }, [["sport", tt("Sport")], ["activity", tt("Activity")], ["map", tt("Map")]]],
+    metric: () => [{ metric: options.metrics[0][0] }, { metric: options.metrics }, [["metric", tt("Metric")]]],
   }[kind]();
   const dlg = document.createElement("dialog");
   dlg.className = "wo-dialog ha-dialog ha-sensor-dialog";
-  dlg.innerHTML = `<div class="wo-head"><h3>New ${kind} sensor <span class="title-note">(${esc(personLabel(personId))})</span></h3></div>
+  dlg.innerHTML = `<div class="wo-head"><h3>${{ summary: tt("New summary sensor"), activity: tt("New activity sensor"), metric: tt("New metric sensor") }[kind]} <span class="title-note">(${esc(personLabel(personId))})</span></h3></div>
     <div class="badges" data-opts></div>
     <div class="ha-sensor-new" data-new></div>
-    ${activity ? hint("Distance, time, heart rate and the other values are its attributes; Map adds the route.") : ""}
-    ${addon ? hint("Shows up in Home Assistant within seconds; after a restart of Home Assistant, within 5 minutes.") : ""}
+    ${activity ? hint(tt("Distance, time, heart rate and the other values are its attributes; Map adds the route.")) : ""}
+    ${addon ? hint(tt("Shows up in Home Assistant within seconds; after a restart of Home Assistant, within 5 minutes.")) : ""}
     <div class="wo-foot"><span class="spacer"></span>
-      <button type="button" class="badge" data-cancel>Cancel</button>
-      <button type="button" class="badge on" data-add disabled>Add sensor</button></div>`;
+      <button type="button" class="badge" data-cancel>${tt("Cancel")}</button>
+      <button type="button" class="badge on" data-add disabled>${tt("Add sensor")}</button></div>`;
   document.body.append(dlg);
   dlg.addEventListener("close", () => dlg.remove());
   const add = dlg.querySelector("[data-add]"), box = dlg.querySelector("[data-new]"), bar = dlg.querySelector("[data-opts]");
@@ -264,7 +264,7 @@ function haSensorDialog(el, personId, options, addon, kind) {
     add.disabled = true;
     const s = await api(`ha/sensors/preview?${new URLSearchParams({ person: personId, ...pick })}`);
     if (n !== asked) return;
-    box.innerHTML = `<div><b>${esc(s.name)}</b><b class="num">${haSensorValue(s)}</b></div><code>${esc(s.entity_id)}</code>${s.exists ? hint("This sensor is already on the list.") : ""}`;
+    box.innerHTML = `<div><b>${esc(s.name)}</b><b class="num">${haSensorValue(s)}</b></div><code>${esc(s.entity_id)}</code>${s.exists ? hint(tt("This sensor is already on the list.")) : ""}`;
     add.disabled = s.exists;
   };
   dlg.querySelector("[data-cancel]").onclick = () => dlg.close();
@@ -301,7 +301,7 @@ function haDrawList() {
   const { el, cards } = HA;
   el.innerHTML = `${haSetupHtml()}
     ${cards.length ? `<div class="cards ha-list">${cards.map(haCardFrame).join("")}</div>`
-      : `<div class="card">${hint("No cards yet. New card (top) makes one for a Home Assistant dashboard.")}</div>`}`;
+      : `<div class="card">${hint(tt("No cards yet. New card (top) makes one for a Home Assistant dashboard."))}</div>`}`;
   bindCopy(el);
   bindCardButtons(el);
 }
@@ -310,7 +310,7 @@ function haDrawList() {
 // until Create card / Save.
 function haOpen(card) {
   HA.dlg?.close();
-  HA.card = card ? haCopy(card) : { name: "Map", kind: "map", config: haDefaults("map") };
+  HA.card = card ? haCopy(card) : { name: tt("Map"), kind: "map", config: haDefaults("map") };
   HA.draft = !card;
   history.replaceState(null, "", "#/ha/cards" + (card ? "?" + new URLSearchParams({ card: card.id }) : ""));
   const dlg = document.createElement("dialog");
@@ -331,14 +331,14 @@ function haSetupHtml() {
   const { addon, install, url } = HA.setup;
   if (!addon) return "";
   const steps = [];
-  if (!install || install.file === "no_access") steps.push("Update the Trailbook app in Home Assistant, then restart it: it needs access to Home Assistant's config folder.");
+  if (!install || install.file === "no_access") steps.push(tt("Update the Trailbook app in Home Assistant, then restart it: it needs access to Home Assistant's config folder."));
   else {
-    if (install.www_created) steps.push("Restart Home Assistant once: it serves the new <code>www</code> folder only after a restart.");
+    if (install.www_created) steps.push(tt("Restart Home Assistant once: it serves the new <code>www</code> folder only after a restart."));
     if (install.resource === "failed" || install.resource == null) {
-      steps.push(`Settings › Dashboards › ⋮ › Resources › Add resource: URL <code>${esc(url)}</code>, JavaScript module.`);
+      steps.push(tt("Settings › Dashboards › ⋮ › Resources › Add resource: URL <code>{0}</code>, JavaScript module.", esc(url)));
     }
   }
-  return steps.length ? `<div class="card"><h3>Card in Home Assistant <span class="title-note">(once)</span></h3>
+  return steps.length ? `<div class="card"><h3>${tt("Card in Home Assistant")} <span class="title-note">${tt("(once)")}</span></h3>
     <ol class="plain steps">${steps.map((l) => `<li>${l}</li>`).join("")}</ol></div>` : "";
 }
 
@@ -346,13 +346,13 @@ function haSetupHtml() {
 function haDraw() {
   const { dlg, card, draft } = HA;
   dlg.innerHTML = `
-    <div class="wo-head"><h3>${draft ? "New card" : `Edit card: ${esc(card.name)} <span class="title-note">(${esc(card.id)})</span>`}</h3></div>
+    <div class="wo-head"><h3>${draft ? tt("New card") : `${tt("Edit card: {0}", esc(card.name))} <span class="title-note">(${esc(card.id)})</span>`}</h3></div>
     <div class="badges ha-bar" data-ha-opts></div>
-    ${card.kind === "detail" ? `<div class="ha-split">` : ""}<div class="ha-frame ha-frame-${card.kind}"${card.kind === "records" ? ` style="max-width:${560 * (card.config.columns || 1)}px"` : ""}><iframe title="Card preview" data-ha-frame src="${haFrameSrc()}"></iframe></div>${card.kind === "detail" ? `<div class="ha-parts" data-ha-parts></div></div>` : ""}
-    <div class="wo-foot">${draft ? "" : `<button type="button" class="badge danger" data-ha-del>Delete card</button>`}
+    ${card.kind === "detail" ? `<div class="ha-split">` : ""}<div class="ha-frame ha-frame-${card.kind}"${card.kind === "records" ? ` style="max-width:${560 * (card.config.columns || 1)}px"` : ""}><iframe title="${tt("Card preview")}" data-ha-frame src="${haFrameSrc()}"></iframe></div>${card.kind === "detail" ? `<div class="ha-parts" data-ha-parts></div></div>` : ""}
+    <div class="wo-foot">${draft ? "" : `<button type="button" class="badge danger" data-ha-del>${tt("Delete card")}</button>`}
       <span class="spacer"></span>
-      <button type="button" class="badge" data-ha-cancel>Cancel</button>
-      <button type="button" class="badge on" data-ha-save>${draft ? "Create card" : "Save"}</button></div>`;
+      <button type="button" class="badge" data-ha-cancel>${tt("Cancel")}</button>
+      <button type="button" class="badge on" data-ha-save>${draft ? tt("Create card") : tt("Save")}</button></div>`;
   bindBadges(dlg);
   dlg.querySelector("[data-ha-cancel]").onclick = () => dlg.close();
   dlg.querySelector("[data-ha-save]").onclick = async () => {
@@ -367,7 +367,7 @@ function haDraw() {
     haDrawList();
   };
   dlg.querySelector("[data-ha-del]")?.addEventListener("click", async () => {
-    if (!confirm(`Delete the card "${card.name}"? A dashboard that shows it gets an empty card.`)) return;
+    if (!confirm(tt("Delete the card \"{0}\"? A dashboard that shows it gets an empty card.", card.name))) return;
     await api(`ha/cards/${encodeURIComponent(card.id)}`, { method: "DELETE" });
     HA.cards = HA.cards.filter((c) => c.id !== card.id);
     dlg.close();
@@ -391,7 +391,7 @@ function bindCardButtons(root) {
   root.querySelectorAll("[data-ha-dup]").forEach((b) => b.onclick = async () => {
     const { name, kind, config } = find(b.dataset.haDup);
     b.disabled = true; // one copy a click
-    HA.cards.push(await api("ha/cards", { method: "POST", body: JSON.stringify({ name: `${name.slice(0, 55).trim()} copy`, kind, config }) }));
+    HA.cards.push(await api("ha/cards", { method: "POST", body: JSON.stringify({ name: tt("{0} copy", name.slice(0, 55).trim()), kind, config }) }));
     haDrawList();
   });
 }
@@ -403,7 +403,7 @@ function haCardFrame(c) {
     <div class="card-head"><h3>${esc(c.name)} <span class="title-note">(${esc(haLabel(HA_KINDS, c.kind))})</span></h3></div>
     <div class="ha-mini"><iframe title="${esc(c.name)}" tabindex="-1" loading="lazy" style="color-scheme:${haTheme(c.config)}" src="${haMiniSrc(c)}"></iframe></div>
     ${haCopyBox(haYaml(c))}
-    <div class="card-row"><button class="badge" data-ha-edit="${esc(c.id)}">Edit</button><button class="badge" data-ha-dup="${esc(c.id)}">Duplicate</button></div>
+    <div class="card-row"><button class="badge" data-ha-edit="${esc(c.id)}">${tt("Edit")}</button><button class="badge" data-ha-dup="${esc(c.id)}">${tt("Duplicate")}</button></div>
   </div>`;
 }
 
@@ -420,52 +420,52 @@ function haDrawOptions() {
   const one = (key, label, options, value, extra = {}) => badgeHtml(`ha-${key}`, label, esc(haLabel(options, value)), { panel: pickList(`ha.${key}`, options, value), ...extra });
   const checks = (key, label, options, chosen, value) => badgeHtml(`ha-${key}`, label, esc(value), {
     panel: `<div class="pick-list ha-checks">${options.map(([v, l]) => optCheck(`hax.${key}.${v}`, chosen.includes(v), esc(l))).join("")}</div>` });
-  const peopleValue = (ids) => (ids.length ? ids.map((id) => personLabel(id)).join(", ") : "Everyone");
-  const groupsValue = (keys) => (!keys.length ? "none" : keys.length === 1 ? haLabel(HA_RECORDS, keys[0]) : `${keys.length} tables`);
-  const parts = [one("kind", "Type", HA_KINDS, k), one("theme", "Theme", HA_THEMES, haTheme(c)),
-    ...(k === "map" ? [] : [one("background", "Background", HA_BACKGROUNDS, haBackground(c))]), // a map covers its card
-    ...(k !== "map" && haColour(c) ? [badgeHtml("ha-colour", "Colour", `<i class="ha-colour" style="background:${haColour(c)}"></i>`, { panel: `<div class="opt-panel"><div class="swatch-row small">${HA_COLOURS[haTheme(c)].map((x) => `<button type="button" class="swatch ha-swatch ${x === haColour(c).toLowerCase() ? "active" : ""}" style="background:${x}" data-color="ha-colour" data-value="${x}" aria-label="${x}"></button>`).join("")}
-      <label class="swatch custom" title="Any colour"><input type="color" name="ha-colour" value="${esc(haColour(c))}"></label></div></div>` })] : [])];
+  const peopleValue = (ids) => (ids.length ? ids.map((id) => personLabel(id)).join(", ") : tt("Everyone"));
+  const groupsValue = (keys) => (!keys.length ? "none" : keys.length === 1 ? haLabel(HA_RECORDS, keys[0]) : tt("{0} tables", keys.length));
+  const parts = [one("kind", tt("Type"), HA_KINDS, k), one("theme", tt("Theme"), HA_THEMES, haTheme(c)),
+    ...(k === "map" ? [] : [one("background", tt("Background"), HA_BACKGROUNDS, haBackground(c))]), // a map covers its card
+    ...(k !== "map" && haColour(c) ? [badgeHtml("ha-colour", tt("Colour"), `<i class="ha-colour" style="background:${haColour(c)}"></i>`, { panel: `<div class="opt-panel"><div class="swatch-row small">${HA_COLOURS[haTheme(c)].map((x) => `<button type="button" class="swatch ha-swatch ${x === haColour(c).toLowerCase() ? "active" : ""}" style="background:${x}" data-color="ha-colour" data-value="${x}" aria-label="${x}"></button>`).join("")}
+      <label class="swatch custom" title="${tt("Any colour")}"><input type="color" name="ha-colour" value="${esc(haColour(c))}"></label></div></div>` })] : [])];
   if (k === "map") {
-    parts.push(checks("people", "People", haPersonOptions(false), c.people || [], peopleValue(c.people || [])),
-      one("period", "Period", HA_PERIODS(), c.period || ""), one("sport", "Sport", haSports(), c.sport || ""),
-      one("layer", "Layer", HA_LAYERS, c.layer || "heatmap"),
-      one("view", "View", HA_MAP_VIEWS, c.view || "all"),
-      ...(c.view === "fixed" ? [`<div class="badge-wrap"><button class="badge" data-ha-here>${c.center ? "Set to the preview's view" : "Set the place: the preview's view"}</button></div>`] : []),
-      one("zoom", "Zoom", haZooms(c.zoom), Number.isFinite(c.zoom) ? c.zoom : "auto"),
-      one("tone", "Colours", haTones(), c.map?.[haToneKey(c)] || MAP_TONE[haTheme(c)]),
-      one("interactive", "Move and zoom", HA_ON, c.interactive !== false),
-      one("menu", "Map buttons", HA_ON, c.menu !== false),
-      ...(c.menu !== false ? [one("who", "People button", HA_ON, !!c.who)] : []),
-      one("height", "Height", HA_HEIGHTS, c.height || 400),
-      badgeHtml("ha-options", "Options", "", { panel: "<div data-settings></div>" }));
+    parts.push(checks("people", tt("People"), haPersonOptions(false), c.people || [], peopleValue(c.people || [])),
+      one("period", tt("Period"), HA_PERIODS(), c.period || ""), one("sport", tt("Sport"), haSports(), c.sport || ""),
+      one("layer", tt("Layer"), HA_LAYERS, c.layer || "heatmap"),
+      one("view", tt("View"), HA_MAP_VIEWS, c.view || "all"),
+      ...(c.view === "fixed" ? [`<div class="badge-wrap"><button class="badge" data-ha-here>${c.center ? tt("Set to the preview's view") : tt("Set the place: the preview's view")}</button></div>`] : []),
+      one("zoom", tt("Zoom"), haZooms(c.zoom), Number.isFinite(c.zoom) ? c.zoom : "auto"),
+      one("tone", tt("Colours"), haTones(), c.map?.[haToneKey(c)] || MAP_TONE[haTheme(c)]),
+      one("interactive", tt("Move and zoom"), HA_ON, c.interactive !== false),
+      one("menu", tt("Map buttons"), HA_ON, c.menu !== false),
+      ...(c.menu !== false ? [one("who", tt("People button"), HA_ON, !!c.who)] : []),
+      one("height", tt("Height"), HA_HEIGHTS, c.height || 400),
+      badgeHtml("ha-options", tt("Options"), "", { panel: "<div data-settings></div>" }));
   } else if (k === "activity") {
     const values = (c.values || []).filter((v) => HA_VALUES.some(([key]) => key === v));
-    parts.push(one("person", "Person", haPersonOptions(), c.people?.[0] || ""), one("which", "Activity", HA_WHICH, c.which || 0),
-      one("sport", "Sport", haSports(), c.sport || ""),
-      checks("values", "Values", HA_VALUES.map(([key, l]) => [key, l]), values, values.length ? `${values.length} shown` : "none"),
-      one("map", "Map", HA_ON, c.map !== false),
-      ...(c.map !== false ? [one("base", "Base map", haBases(), c.base || loadMapSettings().map.source),
-        one("tone", "Colours", haTones(), validTone(c.tone) ? c.tone : ROUTE_TONE[haTheme(c)]),
-        one("relief", "Shading", HA_RELIEF, c.relief || loadMapSettings().map.relief || "on")] : []),
-      one("chart", "Chart", HA_ON, !!c.chart));
+    parts.push(one("person", tt("Person"), haPersonOptions(), c.people?.[0] || ""), one("which", tt("Activity"), HA_WHICH, c.which || 0),
+      one("sport", tt("Sport"), haSports(), c.sport || ""),
+      checks("values", tt("Values"), HA_VALUES.map(([key, l]) => [key, l]), values, values.length ? tt("{0} shown", values.length) : "none"),
+      one("map", tt("Map"), HA_ON, c.map !== false),
+      ...(c.map !== false ? [one("base", tt("Base map"), haBases(), c.base || loadMapSettings().map.source),
+        one("tone", tt("Colours"), haTones(), validTone(c.tone) ? c.tone : ROUTE_TONE[haTheme(c)]),
+        one("relief", tt("Shading"), HA_RELIEF, c.relief || loadMapSettings().map.relief || "on")] : []),
+      one("chart", tt("Chart"), HA_ON, !!c.chart));
   } else if (k === "detail") {
-    parts.push(one("person", "Person", haPersonOptions(), c.people?.[0] || ""), one("which", "Activity", HA_WHICH, c.which || 0),
-      one("sport", "Sport", haSports(), c.sport || ""),
-      one("base", "Base map", haBases(), c.base || loadMapSettings().map.source),
-      one("tone", "Colours", haTones(), validTone(c.tone) ? c.tone : ROUTE_TONE[haTheme(c)]),
-      one("relief", "Shading", HA_RELIEF, c.relief || loadMapSettings().map.relief || "on"),
-      one("route", "Route colour", HA_ROUTE_COLOURS, c.route || "plain"));
+    parts.push(one("person", tt("Person"), haPersonOptions(), c.people?.[0] || ""), one("which", tt("Activity"), HA_WHICH, c.which || 0),
+      one("sport", tt("Sport"), haSports(), c.sport || ""),
+      one("base", tt("Base map"), haBases(), c.base || loadMapSettings().map.source),
+      one("tone", tt("Colours"), haTones(), validTone(c.tone) ? c.tone : ROUTE_TONE[haTheme(c)]),
+      one("relief", tt("Shading"), HA_RELIEF, c.relief || loadMapSettings().map.relief || "on"),
+      one("route", tt("Route colour"), HA_ROUTE_COLOURS, c.route || "plain"));
   } else if (k === "records") {
-    parts.push(one("person", "Person", haPersonOptions(false), c.people?.[0] || realPeople()[0]?.id),
-      checks("groups", "Records", HA_RECORDS, haRecordGroups(c), groupsValue(haRecordGroups(c))),
-      one("columns", "Columns", HA_COLUMNS, c.columns || 1), one("period", "Period", HA_PERIODS(), c.period || ""));
+    parts.push(one("person", tt("Person"), haPersonOptions(false), c.people?.[0] || realPeople()[0]?.id),
+      checks("groups", tt("Records"), HA_RECORDS, haRecordGroups(c), groupsValue(haRecordGroups(c))),
+      one("columns", tt("Columns"), HA_COLUMNS, c.columns || 1), one("period", tt("Period"), HA_PERIODS(), c.period || ""));
   } else {
-    parts.push(one("person", "Person", haPersonOptions(), c.people?.[0] || ""),
-      one("weeks", "Weeks", [1, 2, 3, 4, 6].map((n) => [n, String(n)]), c.weeks || 2),
-      one("ahead", "Next week", HA_ON, !!c.ahead), one("summary", "Week summary", HA_ON, c.summary !== false));
+    parts.push(one("person", tt("Person"), haPersonOptions(), c.people?.[0] || ""),
+      one("weeks", tt("Weeks"), [1, 2, 3, 4, 6].map((n) => [n, String(n)]), c.weeks || 2),
+      one(tt("ahead"), tt("Next week"), HA_ON, !!c.ahead), one("summary", tt("Week summary"), HA_ON, c.summary !== false));
   }
-  parts.push(badgeHtml("ha-name", "Name", esc(card.name), { panel: `<div class="opt-panel"><input type="text" class="ha-name" maxlength="60" value="${esc(card.name)}"></div>` }));
+  parts.push(badgeHtml("ha-name", tt("Name"), esc(card.name), { panel: `<div class="opt-panel"><input type="text" class="ha-name" maxlength="60" value="${esc(card.name)}"></div>` }));
   bar.innerHTML = parts.join("");
   bindBadges(bar);
   // one choice: saved, the badges drawn again (the panel closes)
@@ -515,7 +515,7 @@ function haDrawOptions() {
     if (inp.checked) list.push(v); // values: in the order picked
     c[key] = list;
     const shown = bar.querySelector(`[data-badge-value="ha-${key}"]`);
-    if (shown) shown.textContent = key === "people" ? peopleValue(list) : key === "groups" ? groupsValue(list) : list.length ? `${list.length} shown` : "none";
+    if (shown) shown.textContent = key === "people" ? peopleValue(list) : key === "groups" ? groupsValue(list) : list.length ? tt("{0} shown", list.length) : tt("none");
     haSave();
   });
   // Fixed place: where the preview's map is now (move it there first), with its zoom
@@ -554,19 +554,19 @@ function haDrawParts() {
   const size = (p) => {
     if (!p.on || !(p.height > 0) || !(p.here || p.key === "map")) return "";
     const [lo, hi] = p.key === "map" ? DETAIL_MAP_H : DETAIL_CHART_H;
-    return `<div class="ha-part-size"><span>Height</span><input type="range" class="slim" data-size="${esc(p.key)}" min="${lo}" max="${hi}" step="10" value="${p.height}" aria-label="Height: ${esc(p.label)}" style="--p:${slimAt(p.height, lo, hi)}"><b class="num">${num(p.height)} px</b>
-      ${p.values == null ? "" : optCheck(`hav.${p.key}`, p.values, "Values", "The values beside and above the chart")}</div>`;
+    return `<div class="ha-part-size"><span>${tt("Height")}</span><input type="range" class="slim" data-size="${esc(p.key)}" min="${lo}" max="${hi}" step="10" value="${p.height}" aria-label="${tt("Height: {0}", esc(p.label))}" style="--p:${slimAt(p.height, lo, hi)}"><b class="num">${num(p.height)} px</b>
+      ${p.values == null ? "" : optCheck(`hav.${p.key}`, p.values, tt("Values"), tt("The values beside and above the chart"))}</div>`;
   };
   const row = (p) => `<div class="ha-part" data-part="${esc(p.key)}" ${listed(p) ? "" : "hidden"}>
-      <div class="ha-part-row${p.here ? "" : " away"}"><span class="ha-grip" tabindex="0" role="button" aria-label="Move ${esc(p.label)}" title="Drag, or use the arrow keys">${ICON.grip}</span>${optCheck(`hap.${p.key}`, p.on, esc(p.label))}</div>
+      <div class="ha-part-row${p.here ? "" : " away"}"><span class="ha-grip" tabindex="0" role="button" aria-label="${tt("Move {0}", esc(p.label))}" title="${tt("Drag, or use the arrow keys")}">${ICON.grip}</span>${optCheck(`hap.${p.key}`, p.on, esc(p.label))}</div>
       ${size(p)}
       ${p.sub ? `<div class="ha-part-sub">${p.sub.map(row).join("")}</div>` : ""}</div>`;
   const focused = document.activeElement?.closest?.(".ha-part")?.dataset.part;
-  box.innerHTML = `<div class="ha-parts-head"><span class="ha-parts-label">Parts</span><span class="spacer"></span>
-      <button type="button" class="badge" data-parts-all>${all ? "Only this activity's" : "Show all"}</button>
-      <button type="button" class="badge" data-parts-reset ${own ? "" : "hidden"}>Reset</button></div>
+  box.innerHTML = `<div class="ha-parts-head"><span class="ha-parts-label">${tt("Parts")}</span><span class="spacer"></span>
+      <button type="button" class="badge" data-parts-all>${all ? tt("Only this activity's") : tt("Show all")}</button>
+      <button type="button" class="badge" data-parts-reset ${own ? "" : "hidden"}>${tt("Reset")}</button></div>
     <div class="ha-part-list">${list.map(row).join("")}</div>
-    ${list.some((p) => listed(p) && !p.here) ? hint("Grey: this activity has no such part.") : ""}`;
+    ${list.some((p) => listed(p) && !p.here) ? hint(tt("Grey: this activity has no such part.")) : ""}`;
   if (focused) box.querySelector(`[data-part="${CSS.escape(focused)}"] .ha-grip`)?.focus({ preventScroll: true });
   const tell = () => { HA.rev++; win.DETAIL.set(c); };
   const changed = () => { tell(); haDrawParts(); };
@@ -691,7 +691,7 @@ async function renderEmbed(id, params) {
   if (id === "_creator") card = window.parent !== window && window.parent.HA?.card ? JSON.parse(JSON.stringify(window.parent.HA.card)) : null;
   else card = await api(`ha/cards/${encodeURIComponent(id || "")}`).catch(() => null);
   if (!card) {
-    view.innerHTML = `<div class="embed-msg">${hint(`No Trailbook card "${esc(id || "")}". Make it in Trailbook › Home Assistant › Cards.`)}</div>`;
+    view.innerHTML = `<div class="embed-msg">${hint(tt("No Trailbook card \"{0}\". Make it in Trailbook › Home Assistant › Cards.", esc(id || "")))}</div>`;
     return;
   }
   const c = card.config || {};
@@ -793,8 +793,8 @@ function haMapMenu(people) {
   const pool = people ? (many ? people.ids : realPeople().map((p) => p.id)) : [];
   let who = people?.ids.length === 1 ? people.ids[0] : "all";
   haMapButtons(view.querySelector("[data-map-menu]"), () => ({
-    ...(pool.length > 1 ? { who: ["People", [["all", many ? "All of the card's" : "Everyone"], ...pool.map((id) => [id, personLabel(id)])], who] } : {}),
-    layer: ["Map", HA_LAYERS, haLayerOf(s)],
+    ...(pool.length > 1 ? { who: [tt("People"), [["all", many ? tt("All of the card's") : tt("Everyone")], ...pool.map((id) => [id, personLabel(id)])], who] } : {}),
+    layer: [tt("Map"), HA_LAYERS, haLayerOf(s)],
     ...haBaseButtons(s.map, mapTone(s.map)),
   }), async (k, v) => {
     if (k === "who") { who = v; await people.load(v !== "all" ? [v] : many ? people.ids : []); drawHeatLayers(); }
@@ -807,8 +807,8 @@ function haMapMenu(people) {
 // Base map and its colours: the buttons' lists (the base map from the map's settings `m`,
 // `tone`: the colours shown).
 const haBaseButtons = (m, tone) => ({
-  base: ["Base map", haBases(), m.source === "none" ? "none" : baseSource(m.source)?.key],
-  tone: ["Colours", haTones(), tone],
+  base: [tt("Base map"), haBases(), m.source === "none" ? "none" : baseSource(m.source)?.key],
+  tone: [tt("Colours"), haTones(), tone],
 });
 
 // A stack of icon buttons on a map (right, in the middle); each opens its list to the left.
@@ -857,7 +857,7 @@ function haRouteButtons(holder, map, ms) {
 async function embedActivity(c, ids) {
   const q = { limit: 1, offset: c.which || 0, track: "1", chart: "chart", ...(ids.length ? { person: ids[0] } : {}), ...(c.sport ? { types: `g:${c.sport}` } : {}) };
   const first = (await api("activities?" + new URLSearchParams(q))).items[0];
-  if (!first) { view.innerHTML = `<div class="embed-msg">${hint("No activity yet.")}</div>`; return; }
+  if (!first) { view.innerHTML = `<div class="embed-msg">${hint(tt("No activity yet."))}</div>`; return; }
   const a = { ...first, ...(await api(`activities/${first.id}`)) };
   const kind = workoutOf(a) ? workoutLabel(workoutOf(a)) : "";
   const values = (c.values || []).map((k) => HA_VALUES.find(([key]) => key === k)).filter(Boolean)
@@ -901,17 +901,17 @@ async function haRouteMap(el, polyline, c) {
 // it is on the activity page]. This order is only for parts the previewed activity does not have.
 const DETAIL_MAP_H = [120, 800]; // px, at the card's 420 px width
 const DETAIL_CHART_H = [80, 480];
-const DETAIL_PARTS = [["map", "Map", ".route-wrap"], ["title", "Name and date", ".ed-head"], ["tiles", "Small cards", "[data-tiles]"],
-  ["gear", "Gear", ".act-devices"], ["surface", "Surface", ".act-surface"], ["hr_zones", "Heart rate in zones", ".act-hr"],
-  ["power_zones", "Power in zones", ".act-pzones"], ["room", "Indoor conditions", ".act-room"], ["curve", "Power or heart rate curve", ".act-power"],
-  ["efforts", "Best efforts", ".act-efforts"], ["description", "Description", ".act-description"], ["summary", "Summary", "[data-brief]"],
-  ...CHART_DEFS.filter(([k]) => k !== "stamina_potential").map(([k, l]) => [`chart:${k}`, `Chart: ${l[0].toLowerCase() === l[0] || l === "Body Battery" ? l : l[0].toLowerCase() + l.slice(1)}`, `.chart-block[data-key="${k}"]`]),
-  ["segments", "Segments", ".act-seg"], ["laps", "Laps", ".act-laps"]];
+const DETAIL_PARTS = [["map", tt("Map"), ".route-wrap"], ["title", tt("Name and date"), ".ed-head"], ["tiles", tt("Small cards"), "[data-tiles]"],
+  ["gear", tt("Gear"), ".act-devices"], ["surface", tt("Surface"), ".act-surface"], ["hr_zones", tt("Heart rate in zones"), ".act-hr"],
+  ["power_zones", tt("Power in zones"), ".act-pzones"], ["room", tt("Indoor conditions"), ".act-room"], ["curve", tt("Power or heart rate curve"), ".act-power"],
+  ["efforts", tt("Best efforts"), ".act-efforts"], ["description", tt("Description"), ".act-description"], ["summary", tt("Summary"), "[data-brief]"],
+  ...CHART_DEFS.filter(([k]) => k !== "stamina_potential").map(([k, l]) => [`chart:${k}`, tt("Chart: {0}", l === "Body Battery" ? l : ttLow(l, true)), `.chart-block[data-key="${k}"]`]),
+  ["segments", tt("Segments"), ".act-seg"], ["laps", tt("Laps"), ".act-laps"]];
 // The small cards by their titles on the activity page (stat() in preview.js), row by row.
-const DETAIL_TILES = [["distance", "Distance"], ["type", "Training type"], ["time", "Time"], ["effect", "Effect"], ["calories", "Calories"],
-  ["effort", "Effort"], ["durability", "Durability"], ["hrr", "Heart rate recovery"], ["pace", "Average pace"], ["avg_hr", "Average heart rate"],
-  ["max_hr", "Maximum heart rate"], ["avg_power", "Average power"], ["weighted_power", "Weighted power"], ["cadence", "Average cadence"],
-  ["ascent", "Total ascent"], ["descent", "Total descent"]];
+const DETAIL_TILES = [["distance", tt("Distance")], ["type", tt("Training type")], ["time", tt("Time")], ["effect", tt("Effect")], ["calories", tt("Calories")],
+  ["effort", tt("Effort")], ["durability", tt("Durability")], ["hrr", tt("Heart rate recovery")], ["pace", tt("Average pace")], ["avg_hr", tt("Average heart rate")],
+  ["max_hr", tt("Maximum heart rate")], ["avg_power", tt("Average power")], ["weighted_power", tt("Weighted power")], ["cadence", tt("Average cadence")],
+  ["ascent", tt("Total ascent")], ["descent", tt("Total descent")]];
 var DETAIL = null; // the card's page: { list, set }, for the creator's Parts
 var EMBED_PARTS = null; // what the activity page asks: { chart(key), map }
 
@@ -1006,15 +1006,15 @@ function detailParts(c, charts, refit) {
 }
 
 var EMBED_ROUTE_MAP = null; // a card's base map and shading for the route map (showRouteMap)
-const HA_RELIEF = [["on", "Hills shaded"], ["off", "Off"]];
+const HA_RELIEF = [["on", tt("Hills shaded")], ["off", tt("Off")]];
 // Colours of the base map (Faded light, Soft dark, …): a card's default; the map card keeps one
 // per theme as the Map tab does.
 const haTones = () => BASE_TONES.map(([k, l]) => [k, l]);
 const haToneKey = (c) => (haTheme(c) === "dark" ? "toneDark" : "toneLight");
 // Activity detailed › Route colour: the activity page's Data choice (single colour without that data)
-const HA_ROUTE_COLOURS = [["plain", "Single colour"], ["speed", "Speed"], ["hr", "Heart rate"], ["power", "Power"],
-  ["cadence", "Cadence"], ["altitude", "Altitude"], ["surface", "Surface"], ["intervals", "Intervals"]];
-const haBases = () => [...(BASEMAPS || []).map((b) => [b.key, b.label.split(" (")[0]]), ["none", "None"]];
+const HA_ROUTE_COLOURS = [["plain", tt("Single colour")], ["speed", tt("Speed")], ["hr", tt("Heart rate")], ["power", tt("Power")],
+  ["cadence", tt("Cadence")], ["altitude", tt("Altitude")], ["surface", tt("Surface")], ["intervals", tt("Intervals")]];
+const haBases = () => [...(BASEMAPS || []).map((b) => [b.key, b.label.split(" (")[0]]), ["none", tt("None")]];
 
 async function embedDetail(c, ids, preview) {
   DETAIL = null;
@@ -1025,7 +1025,7 @@ async function embedDetail(c, ids, preview) {
   EMBED_PARTS = { show: c.parts?.show, chart: (key) => EMBED_PARTS.show?.[`chart:${key}`], map: preview || c.parts?.show?.map !== false };
   const q = { limit: 1, offset: c.which || 0, ...(ids.length ? { person: ids[0] } : {}), ...(c.sport ? { types: `g:${c.sport}` } : {}) };
   const first = (await api("activities?" + new URLSearchParams(q))).items[0];
-  if (!first) { view.innerHTML = `<div class="embed-msg">${hint("No activity yet.")}</div>`; return; }
+  if (!first) { view.innerHTML = `<div class="embed-msg">${hint(tt("No activity yet."))}</div>`; return; }
   await renderActivity(first.id);
   // the map on top without its card, then the name and the date, then the tiles
   const head = `<div class="ed-head"><h2>${typeIcon(first.activity_type, 20)}<span>${esc(first.name || typeLabel(first.activity_type))}</span></h2>
@@ -1057,7 +1057,7 @@ async function embedRecords(c, ids) {
   const parts = recordTiles(data, label).parts;
   const tables = haRecordGroups(c).map((g) => parts[g]).filter(Boolean);
   view.innerHTML = tables.length ? `<div class="embed-rec" style="--rec-n:${Math.min(3, Math.max(1, c.columns || 1))}">${tables.join("")}</div>`
-    : `<div class="embed-msg">${hint("No records yet.")}</div>`;
+    : `<div class="embed-msg">${hint(tt("No records yet."))}</div>`;
 }
 
 async function embedCalendar(c, ids) {

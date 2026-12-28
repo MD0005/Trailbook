@@ -239,6 +239,7 @@ RECORDS: list[tuple[str, list[tuple]]] = [
             ("Files read", ALL, _by_person("files")),
             ("Planned workouts", OWN_IN, _by_person("planned_workouts")),
             ("Workout templates", OWN_IN, _by_person("workout_templates")),
+            ("Goals", OWN_IN, _by_person("goals")),
         ],
     ),
 ]

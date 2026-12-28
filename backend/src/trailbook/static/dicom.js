@@ -8,7 +8,7 @@ const DCM_PLAIN = ["1.2.840.10008.1.2", "1.2.840.10008.1.2.1"];
 const DCM_JPEG = ["1.2.840.10008.1.2.4.50", "1.2.840.10008.1.2.4.51"];
 const DCM_LOSSLESS = ["1.2.840.10008.1.2.4.57", "1.2.840.10008.1.2.4.70"];
 const DCM_J2K = ["1.2.840.10008.1.2.4.90", "1.2.840.10008.1.2.4.91"];
-const DCM_PACKED = { "1.2.840.10008.1.2.4.80": "JPEG-LS", "1.2.840.10008.1.2.4.81": "JPEG-LS", "1.2.840.10008.1.2.5": "RLE", "1.2.840.10008.1.2.2": "big endian" };
+const DCM_PACKED = { "1.2.840.10008.1.2.4.80": tt("JPEG-LS"), "1.2.840.10008.1.2.4.81": tt("JPEG-LS"), "1.2.840.10008.1.2.5": "RLE", "1.2.840.10008.1.2.2": tt("big endian") };
 
 const dcmIs = (bytes) => bytes.length > 132 && bytes[128] === 68 && bytes[129] === 73 && bytes[130] === 67 && bytes[131] === 77; // "DICM"
 
@@ -16,7 +16,7 @@ const dcmIs = (bytes) => bytes.length > 132 && bytes[128] === 68 && bytes[129] =
 function dcmParse(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), size = bytes.byteLength;
   const text = (from, n) => String.fromCharCode(...bytes.subarray(from, from + n)).replace(/[\0 ]+$/, "");
-  if (!dcmIs(bytes)) throw new Error("This is not a DICOM file.");
+  if (!dcmIs(bytes)) throw new Error(tt("This is not a DICOM file."));
   const out = { syntax: "1.2.840.10008.1.2.1", tags: {}, fragments: [] };
   let at = 132;
   const header = (implicit) => {
@@ -66,8 +66,8 @@ function dcmImage(bytes) {
   const str = (t) => (tags[t] ? String.fromCharCode(...tags[t]).replace(/[\0 ]+$/, "").trim() : "");
   const u16 = (t, other) => (tags[t]?.length >= 2 ? tags[t][0] | (tags[t][1] << 8) : other);
   const number = (t) => { const v = parseFloat(str(t).split("\\")[0]); return Number.isFinite(v) ? v : null; };
-  if (DCM_PACKED[syntax]) throw new Error(`This file uses ${DCM_PACKED[syntax]} compression, which cannot be shown yet.`);
-  if (![...DCM_PLAIN, ...DCM_JPEG, ...DCM_LOSSLESS, ...DCM_J2K].includes(syntax)) throw new Error(`This kind of DICOM file (${syntax}) cannot be shown yet.`);
+  if (DCM_PACKED[syntax]) throw new Error(tt("This file uses {0} compression, which cannot be shown yet.", DCM_PACKED[syntax]));
+  if (![...DCM_PLAIN, ...DCM_JPEG, ...DCM_LOSSLESS, ...DCM_J2K].includes(syntax)) throw new Error(tt("This kind of DICOM file ({0}) cannot be shown yet.", syntax));
   const img = {
     rows: u16("00280010"), cols: u16("00280011"), bits: u16("00280100", 8), stored: u16("00280101"),
     signed: u16("00280103", 0) === 1, samples: u16("00280002", 1), planar: u16("00280006", 0),
@@ -77,9 +77,9 @@ function dcmImage(bytes) {
     jpeg: DCM_JPEG.includes(syntax), lossless: DCM_LOSSLESS.includes(syntax), j2k: DCM_J2K.includes(syntax), pixels: tags["7fe00010"], fragments,
   };
   img.stored ??= img.bits;
-  if (!img.rows || !img.cols || !(img.pixels || fragments.length)) throw new Error("This file has no picture (it may be a report or a list of images).");
-  if (!img.jpeg && !(img.bits === 8 || img.bits === 16)) throw new Error(`Pictures with ${img.bits} bits cannot be shown yet.`);
-  if ((img.jpeg || img.lossless || img.j2k) && img.frames > 1 && fragments.length !== img.frames) throw new Error("The frames of this file cannot be told apart.");
+  if (!img.rows || !img.cols || !(img.pixels || fragments.length)) throw new Error(tt("This file has no picture (it may be a report or a list of images)."));
+  if (!img.jpeg && !(img.bits === 8 || img.bits === 16)) throw new Error(tt("Pictures with {0} bits cannot be shown yet.", img.bits));
+  if ((img.jpeg || img.lossless || img.j2k) && img.frames > 1 && fragments.length !== img.frames) throw new Error(tt("The frames of this file cannot be told apart."));
   return img;
 }
 
@@ -89,7 +89,7 @@ function jpegLossless(data) {
   let at = 2, precision = 0, rows = 0, cols = 0, restart = 0, predictor = 1, shift = 0, table = null;
   const tables = [];
   const word = () => (data[at] << 8) | data[at + 1];
-  const bad = () => new Error("The compressed picture in this file cannot be read.");
+  const bad = () => new Error(tt("The compressed picture in this file cannot be read."));
   for (;;) {
     if (data[at] !== 0xff) throw bad();
     const marker = data[at + 1];
@@ -190,7 +190,7 @@ function loadOpenJpeg() {
     script.onload = () => OpenJPEGWASM({ locateFile: (name) => `vendor/${name}` }).then(resolve, reject);
     script.onerror = reject;
     document.head.append(script);
-  }).catch(() => { openJpeg = null; throw new Error("The JPEG 2000 decoder could not be loaded."); });
+  }).catch(() => { openJpeg = null; throw new Error(tt("The JPEG 2000 decoder could not be loaded.")); });
   return openJpeg;
 }
 
@@ -206,7 +206,7 @@ async function jpeg2000(data, library) {
     if (!width || samples.length !== width * height * componentCount) throw new Error("size");
     return { rows: height, cols: width, components: componentCount, samples };
   } catch (e) {
-    throw new Error("The compressed picture in this file cannot be read.");
+    throw new Error(tt("The compressed picture in this file cannot be read."));
   } finally {
     decoder.delete();
   }
@@ -219,11 +219,11 @@ function dcmValues(img, frame, decoded) {
   let read;
   if (img.lossless || img.j2k) {
     const got = img.j2k ? decoded : jpegLossless(dcmFrame(img, frame));
-    if (got.samples.length !== n) throw new Error("The compressed picture does not have the size the file says.");
+    if (got.samples.length !== n) throw new Error(tt("The compressed picture does not have the size the file says."));
     read = (i) => got.samples[i];
   } else {
     const size = img.bits / 8, from = img.pixels.byteOffset + frame * n * size;
-    if (from + n * size > img.pixels.byteOffset + img.pixels.length) throw new Error("The picture in this file is cut short.");
+    if (from + n * size > img.pixels.byteOffset + img.pixels.length) throw new Error(tt("The picture in this file is cut short."));
     const raw = new DataView(img.pixels.buffer, from, n * size);
     read = size === 2 ? (i) => raw.getUint16(i * 2, true) : (i) => raw.getUint8(i);
   }
@@ -243,7 +243,7 @@ function zipList(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let end = bytes.length - 22;
   while (end >= 0 && end > bytes.length - 65558 && view.getUint32(end, true) !== 0x06054b50) end--;
-  if (end < 0 || view.getUint32(end, true) !== 0x06054b50) throw new Error("This ZIP file cannot be read.");
+  if (end < 0 || view.getUint32(end, true) !== 0x06054b50) throw new Error(tt("This ZIP file cannot be read."));
   const count = view.getUint16(end + 10, true), out = [];
   let at = view.getUint32(end + 16, true), total = 0;
   for (let i = 0; i < count && view.getUint32(at, true) === 0x02014b50; i++) {
@@ -254,7 +254,7 @@ function zipList(bytes) {
     at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
     if (name.endsWith("/") || flags & 1 || (method !== 0 && method !== 8)) continue; // folders, locked ones
     total += size;
-    if (total > ZIP_MAX || out.length >= ZIP_MAX_FILES) throw new Error("This ZIP file is too large to open here.");
+    if (total > ZIP_MAX || out.length >= ZIP_MAX_FILES) throw new Error(tt("This ZIP file is too large to open here."));
     const data = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
     out.push({
       name,
@@ -277,7 +277,7 @@ const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true
 async function zipPictures(bytes, progress) {
   const files = zipList(bytes).sort(byName), out = [];
   for (let i = 0; i < files.length; i++) {
-    if (i % 10 === 0) progress(`Reading ${num(i + 1)} / ${num(files.length)}…`);
+    if (i % 10 === 0) progress(tt("Reading {0} / {1}…", num(i + 1), num(files.length)));
     const data = await files[i].read(), name = files[i].name.split("/").pop();
     const folder = files[i].name.slice(0, -name.length);
     if (dcmIs(data)) {
@@ -308,21 +308,21 @@ async function localItem(file) {
 // right drag changes brightness and contrast, the wheel pages through a stack (with Ctrl, or
 // with one picture only, it zooms).
 async function pictureViewer(items, start = 0) {
-  const dlg = heDialog("he-viewer he-dcm", `<div class="he-dcm-body"><div class="he-dcm-stage" tabindex="-1" autofocus><span class="hint">Loading…</span><canvas hidden></canvas></div>
-    <div class="he-dcm-frames" hidden><button type="button" class="badge" data-prev aria-label="Previous">‹</button><input type="range" min="1" value="1" aria-label="Picture"><button type="button" class="badge" data-next aria-label="Next">›</button><span></span></div>
+  const dlg = heDialog("he-viewer he-dcm", `<div class="he-dcm-body"><div class="he-dcm-stage" tabindex="-1" autofocus><span class="hint">${tt("Loading…")}</span><canvas hidden></canvas></div>
+    <div class="he-dcm-frames" hidden><button type="button" class="badge" data-prev aria-label="${tt("Previous")}">‹</button><input type="range" min="1" value="1" aria-label="${tt("Picture")}"><button type="button" class="badge" data-next aria-label="${tt("Next")}">›</button><span></span></div>
     <div class="he-dcm-help"></div>
-    <div class="he-dcm-note">Not for diagnosis. A simple preview, not a medical device.</div>
+    <div class="he-dcm-note">${tt("Not for diagnosis. A simple preview, not a medical device.")}</div>
     <div class="wo-foot"><span class="he-viewer-name"></span><span class="spacer"></span><div class="badges" data-series></div>
-      <button type="button" class="badge" data-out aria-label="Zoom out">−</button><button type="button" class="badge" data-in aria-label="Zoom in">+</button>
-      <button type="button" class="badge" data-full>Full screen</button>
-      <button type="button" class="badge" data-reset>Reset</button><a class="badge" data-download>Download</a><button type="button" class="badge" data-close>Close</button></div></div>`);
+      <button type="button" class="badge" data-out aria-label="${tt("Zoom out")}">−</button><button type="button" class="badge" data-in aria-label="${tt("Zoom in")}">+</button>
+      <button type="button" class="badge" data-full>${tt("Full screen")}</button>
+      <button type="button" class="badge" data-reset>${tt("Reset")}</button><a class="badge" data-download>${tt("Download</a>")}<button type="button" class="badge" data-close>${tt("Close")}</button></div></div>`);
   dlg.querySelector("[data-close]").onclick = () => dlg.close();
   dlg.showModal();
   // Fills the window, and the whole screen where the browser allows it.
   const body = dlg.querySelector(".he-dcm-body"), fullButton = dlg.querySelector("[data-full]");
   const full = (on) => {
     dlg.classList.toggle("full", on);
-    fullButton.textContent = on ? "Exit full screen" : "Full screen";
+    fullButton.textContent = on ? tt("Exit full screen") : tt("Full screen");
     if (on) body.requestFullscreen?.().catch(() => {});
     else if (document.fullscreenElement) document.exitFullscreen();
   };
@@ -345,7 +345,7 @@ async function pictureViewer(items, start = 0) {
     }
     if (!loaded.has(item.url)) {
       const res = await fetch(item.url);
-      if (!res.ok) throw new Error("The file could not be read.");
+      if (!res.ok) throw new Error(tt("The file could not be read."));
       loaded.set(item.url, new Uint8Array(await res.arrayBuffer()));
     }
     return loaded.get(item.url);
@@ -368,8 +368,8 @@ async function pictureViewer(items, start = 0) {
       loaded.clear();
       list.forEach((x) => { x.url = items[start].url; x.zip = items[start].name; x.local = items[start].local; });
       index = 0;
-      if (!list.length) return say("There are no pictures in this ZIP file.");
-    } catch (e) { return say(e instanceof RangeError ? "This file is too large to open here." : e.message); }
+      if (!list.length) return say(tt("There are no pictures in this ZIP file."));
+    } catch (e) { return say(e instanceof RangeError ? tt("This file is too large to open here.") : e.message); }
   }
 
   let img = null, shown = null, key = "", frame = 0, values = null, windowed = null; // `windowed`: chosen by hand
@@ -389,13 +389,13 @@ async function pictureViewer(items, start = 0) {
     ctx.putImageData(data, 0, 0);
   };
   const bitmap = async (parts, type) => {
-    const picture = await createImageBitmap(new Blob(parts, { type })).catch(() => { throw new Error("The browser cannot show this picture."); });
+    const picture = await createImageBitmap(new Blob(parts, { type })).catch(() => { throw new Error(tt("The browser cannot show this picture.")); });
     canvas.width = picture.width; canvas.height = picture.height;
     ctx.drawImage(picture, 0, 0);
   };
   const paintColour = (decoded) => {
     const n = img.rows * img.cols, src = decoded ? decoded.samples : img.pixels?.subarray(frame * n * 3, (frame + 1) * n * 3);
-    if (img.lossless || img.bits !== 8 || img.samples !== 3 || !src || src.length < n * 3) throw new Error("This colour picture cannot be shown yet.");
+    if (img.lossless || img.bits !== 8 || img.samples !== 3 || !src || src.length < n * 3) throw new Error(tt("This colour picture cannot be shown yet."));
     const data = ctx.createImageData(img.cols, img.rows), ybr = img.photometric === "YBR_FULL", planar = img.planar && !decoded;
     for (let i = 0; i < n; i++) {
       let [a, b, c] = planar ? [src[i], src[n + i], src[2 * n + i]] : [src[i * 3], src[i * 3 + 1], src[i * 3 + 2]];
@@ -450,8 +450,8 @@ async function pictureViewer(items, start = 0) {
     slider.max = list.length;
     slider.value = index + 1;
     bar.querySelector("span").textContent = `${num(index + 1)} / ${num(list.length)}`;
-    dlg.querySelector(".he-dcm-help").textContent = ["Left drag: move", grey() ? "right drag: brightness and contrast" : "",
-      list.length > 1 ? "wheel: next picture (Ctrl: zoom)" : "wheel: zoom"].filter(Boolean).join(" · ");
+    dlg.querySelector(".he-dcm-help").textContent = [tt("Left drag: move"), grey() ? tt("right drag: brightness and contrast") : "",
+      list.length > 1 ? tt("wheel: next picture (Ctrl: zoom)") : tt("wheel: zoom")].filter(Boolean).join(" · ");
     const value = dlg.querySelector('[data-badge-value="dcm-series"]');
     if (value) {
       const at = series.indexOf(item.series);
@@ -481,9 +481,9 @@ async function pictureViewer(items, start = 0) {
     const box = dlg.querySelector("[data-series]");
     const names = series.map((s, i) => {
       const n = list.filter((p) => p.series === s).length;
-      return [i, `${i + 1} · ${num(n)} picture${n === 1 ? "" : "s"}`];
+      return [i, ttn(n, "{0} · {1} picture", "{0} · {1} pictures", i + 1, num(n))];
     });
-    box.innerHTML = badgeHtml("dcm-series", "Series", `1 / ${series.length}`, { panel: `<div class="opt-panel">${pickList("dcm-series", names, 0)}</div>` });
+    box.innerHTML = badgeHtml("dcm-series", tt("Series"), `1 / ${series.length}`, { panel: `<div class="opt-panel">${pickList("dcm-series", names, 0)}</div>` });
     bindBadges(box);
     box.querySelectorAll('[data-pick="dcm-series"]').forEach((b) => b.onclick = () => {
       document.onclick?.();

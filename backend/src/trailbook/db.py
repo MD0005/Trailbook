@@ -1342,6 +1342,24 @@ MIGRATIONS: list[str] = [
         DELETE FROM activity_cache WHERE activity_id = OLD.activity_id;
     END;
     """,
+    # v77 — goals a person sets (goals.py). Garmin's activity details refused with a 404 since
+    # mid-December 2026 were noted as fetched: they are asked for again (garmin._fetch_details).
+    """
+    CREATE TABLE goals (
+        id         INTEGER PRIMARY KEY,
+        person_id  TEXT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+        sport      TEXT NOT NULL,              -- activity group, '' = all
+        measure    TEXT NOT NULL,              -- distance | time | ascent | count | calories
+        period     TEXT NOT NULL,              -- week | month | year
+        target     REAL NOT NULL,              -- km, h, m, activities, kcal
+        monthly    INTEGER NOT NULL DEFAULT 0, -- yearly goal: also a twelfth a month
+        created_at TEXT NOT NULL,
+        UNIQUE (person_id, sport, measure, period)
+    );
+    UPDATE garmin_activities SET details_at = NULL
+     WHERE details_at BETWEEN '2026-12-15' AND '9' AND trailbook_id IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM connect_streams s WHERE s.activity_id = trailbook_id);
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

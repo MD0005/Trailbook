@@ -38,8 +38,8 @@ const api = async (path, opts = {}) => {
   else if (res.status === 401 && document.documentElement.classList.contains("embed-page")) {
     window.parent.postMessage({ trailbook: "auth" }, "*"); // a Home Assistant card renews its session
   }
-  if (!res.ok) throw new Error(body.error || res.statusText);
-  return body;
+  if (!res.ok) throw new Error(ttError(body.error) || res.statusText);
+  return ttAnswer(path, body);
 };
 
 const store = {
@@ -73,10 +73,10 @@ const ICON = {
 
 // Accent colours (light theme, dark theme). Chosen in Settings › General.
 const ACCENTS = [
-  ["sky", "Sky", "#0284c7", "#38bdf8"], ["teal", "Teal", "#0f766e", "#3fb5a0"],
-  ["indigo", "Indigo", "#4f46e5", "#8b93ff"], ["violet", "Violet", "#7c3aed", "#a78bfa"],
-  ["rose", "Rose", "#e11d48", "#fb7185"], ["amber", "Amber", "#b45309", "#fbbf24"],
-  ["green", "Green", "#15803d", "#4ade80"], ["graphite", "Graphite", "#334155", "#cbd5e1"],
+  ["sky", tt("Sky"), "#0284c7", "#38bdf8"], ["teal", tt("Teal"), "#0f766e", "#3fb5a0"],
+  ["indigo", tt("Indigo"), "#4f46e5", "#8b93ff"], ["violet", tt("Violet"), "#7c3aed", "#a78bfa"],
+  ["rose", tt("Rose"), "#e11d48", "#fb7185"], ["amber", tt("Amber"), "#b45309", "#fbbf24"],
+  ["green", tt("Green"), "#15803d", "#4ade80"], ["graphite", tt("Graphite"), "#334155", "#cbd5e1"],
 ];
 // Width of the vertical scrollbar, so full-screen pages (no gutter) line up with others.
 (function measureScrollbar() {
@@ -236,7 +236,7 @@ const hint = (text) => `<div class="hint">${text}</div>`;
 
 // File input with the same look as the other buttons; the native input stays (hidden), so
 // `input.files` works as before.
-const filePicker = (name, accept, multiple = false) => `<span class="file-pick"><input type="file" name="${name}" accept="${accept}" ${multiple ? "multiple" : ""} hidden><button type="button" data-file-pick>${multiple ? "Choose files…" : "Choose file…"}</button><span class="hint" data-file-name></span></span>`;
+const filePicker = (name, accept, multiple = false) => `<span class="file-pick"><input type="file" name="${name}" accept="${accept}" ${multiple ? "multiple" : ""} hidden><button type="button" data-file-pick>${multiple ? tt("Choose files…") : tt("Choose file…")}</button><span class="hint" data-file-name></span></span>`;
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-file-pick]");
   if (b) b.parentElement.querySelector("input[type=file]").click();
@@ -244,7 +244,7 @@ document.addEventListener("click", (e) => {
 document.addEventListener("change", (e) => {
   if (!e.target.matches(".file-pick input[type=file]")) return;
   const files = e.target.files;
-  e.target.parentElement.querySelector("[data-file-name]").textContent = files.length > 1 ? `${num(files.length)} files` : files[0]?.name || "";
+  e.target.parentElement.querySelector("[data-file-name]").textContent = files.length > 1 ? tt("{0} files", num(files.length)) : files[0]?.name || "";
 });
 const state = (text, kind = "") => `<span class="state ${kind}">${text}</span>`;
 
@@ -259,17 +259,17 @@ function avatar(p, size = 26) {
 // ---- header: navigation, person picker, theme, settings -----------------------------
 
 const NAV = [
-  { key: "activities", label: "Activities" },
-  { key: "travels", label: "Travels", single: true, travel: true },
-  { key: "calendar", label: "Calendar" },
-  { key: "heatmap", label: "Map" },
-  { key: "segments", label: "Segments" },
-  { key: "fitness", label: "Fitness", single: true },
-  { key: "sleep", label: "Sleep", single: true },
-  { key: "wellbeing", label: "Wellbeing", single: true },
-  { key: "health", label: "Health", single: true },
-  { key: "gear", label: "Gear", single: true },
-  { key: "stats", label: "Statistics", single: true },
+  { key: "activities", label: tt("Activities") },
+  { key: "travels", label: tt("Travels"), single: true, travel: true },
+  { key: "calendar", label: tt("Calendar") },
+  { key: "heatmap", label: tt("Map") },
+  { key: "segments", label: tt("Segments") },
+  { key: "fitness", label: tt("Fitness"), single: true },
+  { key: "sleep", label: tt("Sleep"), single: true },
+  { key: "wellbeing", label: tt("Wellbeing"), single: true },
+  { key: "health", label: tt("Health"), single: true },
+  { key: "gear", label: tt("Gear"), single: true },
+  { key: "stats", label: tt("Statistics"), single: true },
 ];
 // What a pair of people has: the other tabs are not built for two yet.
 const PAIR_PAGES = ["activities", "calendar", "heatmap", "stats", "settings", "manual", "ha"];
@@ -306,20 +306,20 @@ function renderHeader(section) {
     .map((n) => `<a href="#/${n.key}" class="${section === n.key ? "active" : ""}">${n.label}</a>`).join("");
   const cur = isAll ? null : person(CURRENT);
   const options = realPeople().map((p) => `<button class="menu-item ${p.id === CURRENT ? "active" : ""}" data-person="${esc(p.id)}">${avatar(p, 22)} ${esc(p.label)}</button>`).join("");
-  const names = (ids) => ids.map((id) => personLabel(id)).join(" and ");
-  const pairs = personPairs().map((ids) => `<button class="menu-item ${PAIR && pairKey(ids) === pairKey(PAIR) ? "active" : ""}" data-person="${esc(pairKey(ids))}" title="Compare ${esc(names(ids))}">${pairAvatars(ids, 22)} Compare</button>`).join("");
+  const names = (ids) => ids.map((id) => personLabel(id)).join(` ${tt("and")} `);
+  const pairs = personPairs().map((ids) => `<button class="menu-item ${PAIR && pairKey(ids) === pairKey(PAIR) ? "active" : ""}" data-person="${esc(pairKey(ids))}" title="${tt("Compare {0}", esc(names(ids)))}">${tt("{0} Compare", pairAvatars(ids, 22))}</button>`).join("");
   document.getElementById("tools").innerHTML = `
     <div class="picker">
-      <button id="person-btn" class="picker-btn" title="${PAIR ? `Compare ${esc(names(PAIR))}` : "Choose person"}">${PAIR ? pairAvatars(PAIR) : avatar(cur)} <span>${PAIR ? "Compare" : esc(cur ? cur.label : "No people")}</span> ${ICON.chevron}</button>
+      <button id="person-btn" class="picker-btn" title="${PAIR ? tt("Compare {0}", esc(names(PAIR))) : tt("Choose person")}">${PAIR ? pairAvatars(PAIR) : avatar(cur)} <span>${PAIR ? tt("Compare") : esc(cur ? cur.label : tt("No people"))}</span> ${ICON.chevron}</button>
       <div id="person-menu" class="menu" hidden>
         ${options}
         ${pairs}
       </div>
     </div>
-    <button id="theme" class="icon" aria-label="Switch theme"></button>
-    <a href="#/manual" class="icon-link ${section === "manual" ? "active" : ""}" title="Manual" aria-label="Manual">${ICON.help}</a>
+    <button id="theme" class="icon" aria-label="${tt("Switch theme")}"></button>
+    <a href="#/manual" class="icon-link ${section === "manual" ? "active" : ""}" title="${tt("Manual")}" aria-label="${tt("Manual")}">${ICON.help}</a>
     ${APP.ha ? `<a href="#/ha" class="icon-link ${section === "ha" ? "active" : ""}" title="Home Assistant" aria-label="Home Assistant">${ICON.ha}</a>` : ""}
-    <a href="#/settings" class="icon-link ${section === "settings" ? "active" : ""}" title="Settings" aria-label="Settings">${ICON.gear}</a>`;
+    <a href="#/settings" class="icon-link ${section === "settings" ? "active" : ""}" title="${tt("Settings")}" aria-label="${tt("Settings")}">${ICON.gear}</a>`;
   const menu = document.getElementById("person-menu");
   document.getElementById("person-btn").onclick = (e) => {
     e.stopPropagation();
@@ -343,7 +343,7 @@ function setupTheme() {
   const paint = () => {
     const dark = document.documentElement.dataset.theme === "dark";
     btn.innerHTML = dark ? ICON.sun : ICON.moon;
-    btn.title = dark ? "Switch to light theme" : "Switch to dark theme";
+    btn.title = dark ? tt("Switch to light theme") : tt("Switch to dark theme");
   };
   btn.onclick = () => {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
@@ -400,7 +400,7 @@ function sportLoader({ activity_type: type, category }) {
 }
 let loaderPick = null; // the figure of the page shown: its loaders all show the same one
 
-function loaderHtml(label = "Loading…") {
+function loaderHtml(label = tt("Loading…")) {
   loaderPick ??= LOADERS[Math.floor(Math.random() * LOADERS.length)];
   return `<div class="loader" role="status" aria-live="polite">
     <span class="loader-figure" data-loader="${loaderPick}" aria-hidden="true">${LOADER_SVG[loaderPick] ?? ""}</span>
@@ -409,7 +409,7 @@ function loaderHtml(label = "Loading…") {
 
 let observers = [];
 function stopObservers() { observers.forEach((o) => o.disconnect()); observers = []; }
-const countText = (shown, total) => (shown < total ? `${num(shown)} of ${num(total)}` : `${num(total)} row(s)`);
+const countText = (shown, total) => (shown < total ? tt("{0} of {1}", num(shown), num(total)) : `${ttn(total, "{0} row", "{0} rows", num(total))}`);
 
 function rowHtml(columns, r) {
   return `<tr>${columns.map((c) => `<td class="${c.num ? "num" : ""} ${c.wrap ? "wrap" : ""} ${c.cls || ""}">${c.render(r)}</td>`).join("")}</tr>`;
@@ -432,7 +432,7 @@ function tableHtml(columns, rows, params, total) {
   }).join("");
   const filters = columns.map((c) => (c.filter ? `<th>${filterControl(c, params)}</th>` : "<th></th>")).join("");
   const body = rows.length ? rows.map((r) => rowHtml(columns, r)).join("")
-    : `<tr><td colspan="${columns.length}" class="hint">Nothing matches the filters.</td></tr>`;
+    : `<tr><td colspan="${columns.length}" class="hint">${tt("Nothing matches the filters.")}</td></tr>`;
   return listBar(columns, params, rows.length, total) + `
     <div class="scroll"><table class="data" data-spread>
       <thead><tr>${head}</tr>${columns.some((c) => c.filter) ? `<tr class="filters-row">${filters}</tr>` : ""}</thead>
@@ -519,8 +519,8 @@ function infinite(root, loaded, total, fetchPage, append) {
 
 // Dropdown of activity types with icons. Carries its value in a hidden input with the
 // same data-filter / data-pfilter attribute as other filters, and fires "change".
-function typePicker(attr, key, value, all = "All types") {
-  const label = (v) => (!v ? all : v.startsWith("g:") ? `All ${groupLabel(v.slice(2)).toLowerCase()}` : typeLabel(v));
+function typePicker(attr, key, value, all = tt("All types")) {
+  const label = (v) => (!v ? all : v.startsWith("g:") ? tt("All {0}", ttLow(groupLabel(v.slice(2)))) : typeLabel(v));
   const icon = (v) => (!v || v.startsWith("g:") ? "" : typeIcon(v)); // groups have no icon
   // Only types that have activities (plus the current choice), each with its count.
   const n = (k) => TYPE_COUNTS[k] || 0;
@@ -530,14 +530,14 @@ function typePicker(attr, key, value, all = "All types") {
     const types = TYPES.types.filter((t) => t.group === g.key && (n(t.key) > 0 || t.key === value));
     if (!types.length && value !== `g:${g.key}`) return "";
     const total = types.reduce((sum, t) => sum + n(t.key), 0);
-    return `<div class="tpick-group" data-group>${item(`g:${g.key}`, `All ${g.en.toLowerCase()}`, "", "grp", total)}
+    return `<div class="tpick-group" data-group>${item(`g:${g.key}`, tt("All {0}", ttLow(g.en)), "", "grp", total)}
       ${types.map((t) => item(t.key, t.en, typeIcon(t.key), "sub", n(t.key))).join("")}</div>`;
-  }).join("") || `<div class="hint tpick-empty">No activities yet.</div>`;
+  }).join("") || `<div class="hint tpick-empty">${tt("No activities yet.")}</div>`;
   return `<div class="tpick">
     <input type="hidden" ${attr}="${key}" value="${esc(value)}">
     <button type="button" class="tpick-btn" data-tpick-btn>${icon(value)}<span class="tpick-label">${esc(label(value))}</span>${ICON.chevron}</button>
     <div class="tpick-menu" hidden>
-      <input class="tpick-search" placeholder="Search…" autocomplete="off">
+      <input class="tpick-search" placeholder="${tt("Search…")}" autocomplete="off">
       <div class="tpick-list">${item("", all, "", "all")}${groups}</div>
     </div>
   </div>`;
@@ -593,14 +593,14 @@ window.addEventListener("scroll", () => document.querySelectorAll(".tpick-menu:n
 
 function filterControl(c, params) {
   const f = c.filter, value = params[c.key] ?? "";
-  if (f.type === "types") return typePicker("data-filter", c.key, value, f.all || "All types");
+  if (f.type === "types") return typePicker("data-filter", c.key, value, f.all || tt("All types"));
   if (f.type === "select") {
     const opt = ([v, l]) => `<option value="${esc(v)}" ${v === value ? "selected" : ""}>${esc(l)}</option>`;
     const opts = f.options.map((o) => (o.group
       ? `<optgroup label="${esc(o.group)}">${o.options.map(opt).join("")}</optgroup>` : opt(o))).join("");
-    return `<select data-filter="${c.key}" title="${esc(c.label)}"><option value="">${esc(f.all || "All")}</option>${opts}</select>`;
+    return `<select data-filter="${c.key}" title="${esc(c.label)}"><option value="">${esc(f.all || tt("All"))}</option>${opts}</select>`;
   }
-  return `<input data-filter="${c.key}" value="${esc(value)}" placeholder="${esc(f.placeholder || "filter…")}" title="${esc(c.label)}">`;
+  return `<input data-filter="${c.key}" value="${esc(value)}" placeholder="${esc(f.placeholder || tt("filter…"))}" title="${esc(c.label)}">`;
 }
 
 // Filters inside a badge panel are only applied with "Apply" (or Enter), so several can be
@@ -653,7 +653,7 @@ function bindTable(route, params) {
 const personOptions = () => realPeople().map((p) => [p.id, p.label]);
 const typeOptions = () => TYPES.groups.map((g) => ({
   group: g.en,
-  options: [[`g:${g.key}`, `All ${g.en.toLowerCase()}`],
+  options: [[`g:${g.key}`, tt("All {0}", ttLow(g.en))],
     ...TYPES.types.filter((t) => t.group === g.key).map((t) => [t.key, t.en])],
 }));
 
@@ -699,12 +699,12 @@ function statStrip(items, cls = "") {
 // ---- Activities ---------------------------------------------------------------------
 
 // Tiles: the route on a static map; Charts: smaller tiles with a chart of the training type (tilechart.py).
-const VIEWS = [["large", "Tiles", ICON.tilesLarge], ["small", "Charts", ICON.tilesSmall], ["list", "List", ICON.list]];
+const VIEWS = [["large", tt("Tiles"), ICON.tilesLarge], ["small", tt("Charts"), ICON.tilesSmall], ["list", tt("List"), ICON.list]];
 // Two people: only the activities they did together (together.js), without Charts.
 const PAIR_VIEWS = VIEWS.filter(([k]) => k !== "small");
 
 // The heart rate recovery tile's tooltip (Manual › Fitness › Heart rate recovery).
-const HRR_TIP = "Based on Daanen et al. (2012): how far your heart rate fell in the 60 s after each work bout (the median of the bouts). A bigger drop than usual in similar sessions usually means better fitness. Heat, a harder or longer bout change it too, so compare like with like.";
+const HRR_TIP = tt("Based on Daanen et al. (2012): how far your heart rate fell in the 60 s after each work bout (the median of the bouts). A bigger drop than usual in similar sessions usually means better fitness. Heat, a harder or longer bout change it too, so compare like with like.");
 
 // Small chart filling a large tile (tilechart.py), no numbers, the colours of the activity charts:
 // heart rate blocks (Intervals: the sections; Easy, Long, Tempo, Race, games: stretches of one
@@ -715,7 +715,7 @@ const HRR_TIP = "Based on Daanen et al. (2012): how far your heart rate fell in 
 const TILE_CLIMB = { min_m: 5, share: 0.12 };
 function tileChart(tc) {
   const W = 400, H = 160, svg = (body) => `<svg class="tile-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${body}</svg>`;
-  if (!tc) return `<span class="hint">no chart data</span>`;
+  if (!tc) return `<span class="hint">${tt("no chart data")}</span>`;
   const zoneColor = (z, n) => (!z ? "var(--muted)" : tc.power ? powerZoneColor(z) : rampColor(ROUTE_SCALES.hr.stops, n > 1 ? (z - 1) / (n - 1) : 0));
   if (tc.kind === "blocks") {
     // blocks side by side (no gaps), height = heart rate from the resting to the maximum, a
@@ -756,7 +756,7 @@ function tileChart(tc) {
       <g stroke-width="8" stroke-linecap="round">${segs}</g></svg>`;
   }
   const vals = tc.alt || tc.speed || [];
-  if (vals.filter((v) => v != null).length < 2) return `<span class="hint">no chart data</span>`;
+  if (vals.filter((v) => v != null).length < 2) return `<span class="hint">${tt("no chart data")}</span>`;
   const known = vals.filter((v) => v != null), lo = Math.min(...known), hi = Math.max(...known), pad = (hi - lo) * 0.08 || 1;
   const X = (i) => (i / (vals.length - 1)) * W, Y = (v) => H - ((v - lo + pad) / (hi - lo + 2 * pad)) * H;
   const path = (a, b) => {
@@ -780,19 +780,19 @@ function tileChart(tc) {
 function activitySummary(t) {
   const weeks = t.first && t.last ? Math.max(1, (Date.parse(t.last) - Date.parse(t.first)) / (7 * 864e5)) : 1;
   return statStrip([
-    ["Activities", num(t.count), `${num(t.active_days || 0)} active days`],
-    ["Distance", km(t.distance_m), t.count ? `${km((t.distance_m || 0) / t.count)} avg` : ""],
-    ["Time", hours(t.time_s), t.count ? `${hours((t.time_s || 0) / weeks)} per week` : ""],
-    ["Elevation gain", meters(t.ascent_m), ""],
-    ["Longest", km(t.longest_m), t.longest_s ? `${dur(t.longest_s)} max time` : ""],
-    ["Calories", kcal(t.calories), ""],
+    [tt("Activities"), num(t.count), tt("{0} active days", num(t.active_days || 0))],
+    [tt("Distance"), km(t.distance_m), t.count ? tt("{0} avg", km((t.distance_m || 0) / t.count)) : ""],
+    [tt("Time"), hours(t.time_s), t.count ? tt("{0} per week", hours((t.time_s || 0) / weeks)) : ""],
+    [tt("Elevation gain"), meters(t.ascent_m), ""],
+    [tt("Longest"), km(t.longest_m), t.longest_s ? tt("{0} max time", dur(t.longest_s)) : ""],
+    [tt("Calories"), kcal(t.calories), ""],
   ]);
 }
 
 // ---- an activity as a tile (Activities, Home) ----
 
 // Segment badge: the (first) segment's name, "+n" when there are more.
-const actSegBadge = (a, cls = "") => `<span class="seg-badge ${cls}" title="Segment${a.segment_count > 1 ? "s" : ""} in this activity">${esc(a.segment_name || "Segment")}${a.segment_count > 1 ? ` +${a.segment_count - 1}` : ""}</span>`;
+const actSegBadge = (a, cls = "") => `<span class="seg-badge ${cls}" title="${ttn(a.segment_count, "Segment in this activity", "Segments in this activity")}">${esc(a.segment_name || tt("Segment"))}${a.segment_count > 1 ? ` +${a.segment_count - 1}` : ""}</span>`;
 const actKind = (a) => (workoutOf(a) ? esc(workoutLabel(workoutOf(a))) : "");
 // Hovering a chart tile: the averages in a light frame at the top centre - heart rate, pace (on
 // foot) or speed, and power on rides.
@@ -819,12 +819,12 @@ const activityTile = (a, mode) => (mode === "small" ? `
     ${actTileHead(a, true)}
   </a>` : `
   <a class="tile ${mode}" href="#/activity/${a.id}">
-    <div class="tile-map">${a.segment_count ? actSegBadge(a, "tile-seg") : ""}${a.polyline ? staticMap(a.polyline, { W: 400, H: 160, cls: "tile-track", thumb: a.id }) : `<span class="hint">${a.indoor ? "indoor" : "no route"}</span>`}</div>
+    <div class="tile-map">${a.segment_count ? actSegBadge(a, "tile-seg") : ""}${a.polyline ? staticMap(a.polyline, { W: 400, H: 160, cls: "tile-track", thumb: a.id }) : `<span class="hint">${a.indoor ? tt("indoor") : tt("no route")}</span>`}</div>
     ${actTileHead(a, false)}
     <div class="tile-stats">${[ // only the values the activity has (a treadmill run: no ascent)
-      a.distance_m && ["Distance", km(a.distance_m)], a.time_s && ["Time", dur(a.time_s)],
-      a.distance_m && a.avg_speed && ["Pace", pace(a.avg_speed)], a.avg_hr && ["Avg HR", bpm(a.avg_hr)],
-      a.ascent_m && ["Ascent", meters(a.ascent_m)],
+      a.distance_m && [tt("Distance"), km(a.distance_m)], a.time_s && [tt("Time"), dur(a.time_s)],
+      a.distance_m && a.avg_speed && [tt("Pace"), pace(a.avg_speed)], a.avg_hr && [tt("Avg HR"), bpm(a.avg_hr)],
+      a.ascent_m && [tt("Ascent"), meters(a.ascent_m)],
     ].filter(Boolean).map(([l, v]) => `<span><span class="hint">${l}</span>${v}</span>`).join("")}</div>
   </a>`);
 
@@ -852,40 +852,40 @@ async function renderActivities(params) {
     mode === "large" ? (async () => { BASEMAPS ??= await api("basemaps"); })() : null]);
 
   const columns = [
-    { key: "date", label: "Date", icon: "date", sort: true,
+    { key: "date", label: tt("Date"), icon: "date", sort: true,
       render: (a) => `<a class="plain-link" href="#/activity/${a.id}">${localTime(a)}</a>` },
-    { key: "type", label: "Type", icon: "type", sort: true,
-      render: (a) => typeName(a.activity_type) + (a.indoor ? ` <span class="hint">indoor</span>` : "") },
-    { key: "workout", label: "Training type", icon: "interval_time", sort: true,
+    { key: "type", label: tt("Type"), icon: "type", sort: true,
+      render: (a) => typeName(a.activity_type) + (a.indoor ? ` <span class="hint">${tt("indoor")}</span>` : "") },
+    { key: "workout", label: tt("Training type"), icon: "interval_time", sort: true,
       render: (a) => (workoutOf(a) ? esc(workoutLabel(workoutOf(a))) : `<span class="hint">–</span>`) },
-    { key: "name", label: "Name", icon: "name", sort: true, render: (a) => `<a href="#/activity/${a.id}">${esc(a.name || typeLabel(a.activity_type))}</a>` + (a.segment_count ? ` ${actSegBadge(a)}` : "") },
-    { key: "distance", label: "Distance", icon: "distance_total", sort: true, num: true, render: (a) => km(a.distance_m) },
-    { key: "time", label: "Time", icon: "timer_time", sort: true, num: true, render: (a) => dur(a.time_s) },
-    { key: "pace", label: "Pace", icon: "avg_pace", sort: true, num: true, render: (a) => (a.distance_m ? pace(a.avg_speed) : "–") },
-    { key: "hr", label: "Avg HR", icon: "avg_heart_rate", sort: true, num: true, render: (a) => bpm(a.avg_hr) },
-    { key: "ascent", label: "Ascent", icon: "total_ascent", sort: true, num: true, render: (a) => meters(a.ascent_m) },
-    ...(isAll ? [{ key: "person", label: "Person", sort: true, filter: { type: "select", options: personOptions(), all: "Everyone" },
+    { key: "name", label: tt("Name"), icon: "name", sort: true, render: (a) => `<a href="#/activity/${a.id}">${esc(a.name || typeLabel(a.activity_type))}</a>` + (a.segment_count ? ` ${actSegBadge(a)}` : "") },
+    { key: "distance", label: tt("Distance"), icon: "distance_total", sort: true, num: true, render: (a) => km(a.distance_m) },
+    { key: "time", label: tt("Time"), icon: "timer_time", sort: true, num: true, render: (a) => dur(a.time_s) },
+    { key: "pace", label: tt("Pace"), icon: "avg_pace", sort: true, num: true, render: (a) => (a.distance_m ? pace(a.avg_speed) : "–") },
+    { key: "hr", label: tt("Avg HR"), icon: "avg_heart_rate", sort: true, num: true, render: (a) => bpm(a.avg_hr) },
+    { key: "ascent", label: tt("Ascent"), icon: "total_ascent", sort: true, num: true, render: (a) => meters(a.ascent_m) },
+    ...(isAll ? [{ key: "person", label: tt("Person"), sort: true, filter: { type: "select", options: personOptions(), all: tt("Everyone") },
       render: (a) => `${avatar(person(a.person_id), 18)} ${esc(personLabel(a.person_id))}` }] : []),
     { key: "actions", label: "", cls: "actions",
-      render: (a) => `<button class="icon delete" data-delete="${a.id}" title="Delete activity" aria-label="Delete activity">${ICON.trash}</button>` },
+      render: (a) => `<button class="icon delete" data-delete="${a.id}" title="${tt("Delete activity")}" aria-label="${tt("Delete activity")}">${ICON.trash}</button>` },
   ];
 
   const filterCols = columns.filter((c) => c.filter);
   setGuide(false);
   const body = !hasActivities()
-    ? `<div class="guide-empty">${hint("No activities yet.")}<button class="badge on" data-first-data>Add your first data</button></div>`
+    ? `<div class="guide-empty">${hint(tt("No activities yet."))}<button class="badge on" data-first-data>${tt("Add your first data")}</button></div>`
     : mode === "list"
     ? tableHtml(columns, data.items, params, data.total)
     : `${listBar(columns, params, data.items.length, data.total)}
-       <div class="tiles ${mode}" data-rows>${data.items.map((a) => activityTile(a, mode)).join("") || hint("Nothing matches the filters.")}</div>
+       <div class="tiles ${mode}" data-rows>${data.items.map((a) => activityTile(a, mode)).join("") || hint(tt("Nothing matches the filters."))}</div>
        ${data.items.length < data.total ? `<div class="sentinel" data-sentinel>${loaderHtml()}</div>` : ""}`;
 
   const showSummary = TAB.kpis ?? false;
   view.innerHTML = `
-    ${pageHead("Activities", `
+    ${pageHead(tt("Activities"), `
       ${timeBadge(params)}${typeBadge(params)}${workoutBadge(params, data.workout_counts)}
-      ${data.device ? badgeHtml("device", params.equipment ? "Equipment" : "Device", `${esc(data.device.name || "unknown")} ×`, { on: true }) : ""}
-      <button class="badge ${showSummary ? "on" : ""}" data-kpis>Summary</button>`,
+      ${data.device ? badgeHtml("device", params.equipment ? tt("Equipment") : tt("Device"), `${esc(data.device.name || tt("unknown"))} ×`, { on: true }) : ""}
+      <button class="badge ${showSummary ? "on" : ""}" data-kpis>${tt("Summary")}</button>`,
       switchHtml("view", VIEWS.map(([k, label, icon]) => [k, `${icon}<span>${label}</span>`]), mode))}
     <div data-summary ${showSummary ? "" : "hidden"}>${activitySummary(data.totals)}</div>
     <div class="card">${body}</div>`;
@@ -916,7 +916,7 @@ async function renderActivities(params) {
   view.addEventListener("click", async (e) => {
     const b = e.target.closest("[data-delete]");
     if (!b) return;
-    if (!confirm("Delete this activity from the database?\n\nThe FIT file is not touched. It will not be imported again unless you remove it from the import history.")) return;
+    if (!confirm(tt("Delete this activity from the database?\n\nThe FIT file is not touched. It will not be imported again unless you remove it from the import history."))) return;
     await api("activities/" + b.dataset.delete, { method: "DELETE" }).catch((err) => alert(err.message));
     b.closest("tr, .tile")?.remove();
   });
@@ -929,28 +929,28 @@ async function renderActivities(params) {
 // [key, label, unit, decimals, pastel colour, icon, explanation, convert]
 const BB_COLOR = "#4cabef"; // Body Battery, wherever it is drawn
 const CHART_DEFS = [
-  ["hr", "Heart rate", "bpm", 0, "#ef8a8a", "heart_rate", "Heart beats per minute, from a chest strap or the watch's optical sensor."],
-  ["speed", "Speed", "km/h", 1, "#86aef5", "speed", "Speed over ground (GPS, foot pod or speed sensor).", (v) => v * 3.6],
-  ["power", "Power", "W", 0, "#b9a2f2", "power", "Mechanical power in watts — a power meter on the bike, or running power from the watch."],
-  ["cadence", "Cadence", null, 0, "#7ccfc3", "cadence", "Steps per minute on foot, crank revolutions per minute on a bike."],
-  ["altitude", "Altitude", "m", 0, "#93cf99", "altitude", "Height above sea level, from the barometer (or GPS); Garmin's corrected elevation when Garmin Connect corrected it."],
-  ["body_battery", "Body Battery", "", 0, BB_COLOR, "body_battery", "Garmin's estimate of your energy reserve (0–100), from Garmin Connect."],
-  ["gap_speed", "Grade adjusted speed", "km/h", 1, "#86aef5", "grade_adjusted_speed", "Speed adjusted for the slope: what it would be on flat ground (Garmin Connect).", (v) => v * 3.6],
-  ["respiration", "Respiration", "br/min", 0, "#86cfe6", "respiration_rate", "Breaths per minute, estimated by the watch from heart-rate variability."],
-  ["temperature", "Temperature", "°C", 0, "#f5b27f", "temperature", "Temperature at the watch or sensor; worn on the wrist it is warmed by the body."],
-  ["stance_time", "Ground contact time", "ms", 0, "#7ccfc3", "steps", "How long each foot stays on the ground per step (running dynamics)."],
-  ["step_length", "Step length", "m", 2, "#7ccfc3", "steps", "Distance from one foot strike to the next.", (v) => v / 1000],
-  ["vertical_oscillation", "Vertical oscillation", "cm", 1, "#7ccfc3", "vertical_speed", "How much the torso moves up and down with each step.", (v) => v / 10],
-  ["vertical_ratio", "Vertical ratio", "%", 1, "#7ccfc3", "grade", "Vertical oscillation divided by step length; lower is more efficient."],
-  ["left_pco", "Platform centre offset (left)", "mm", 0, "#b9a2f2", "crank_revolutions", "Where on the left pedal the force is applied, sideways from the centre."],
-  ["right_pco", "Platform centre offset (right)", "mm", 0, "#b9a2f2", "crank_revolutions", "Where on the right pedal the force is applied, sideways from the centre."],
-  ["left_smoothness", "Pedal smoothness (left)", "%", 0, "#b9a2f2", "crank_revolutions", "How evenly force is applied through the left pedal stroke."],
-  ["right_smoothness", "Pedal smoothness (right)", "%", 0, "#b9a2f2", "crank_revolutions", "How evenly force is applied through the right pedal stroke."],
-  ["left_torque", "Torque effectiveness (left)", "%", 0, "#b9a2f2", "power", "Share of the left pedal's force that drives the bike forward."],
-  ["right_torque", "Torque effectiveness (right)", "%", 0, "#b9a2f2", "power", "Share of the right pedal's force that drives the bike forward."],
-  ["performance_condition", "Performance condition", "", 0, "#ef8a8a", "aerobic_effect", "Garmin's live estimate of your form against your usual fitness (−20 … +20)."],
-  ["stamina", "Stamina", "%", 0, "#f4a6c8", "battery", "Garmin's estimate of how much energy is left for the current effort."],
-  ["stamina_potential", "Potential stamina", "%", 0, "#f4a6c8", "battery", "The most stamina you could recover to with rest."],
+  ["hr", tt("Heart rate"), "bpm", 0, "#ef8a8a", "heart_rate", tt("Heart beats per minute, from a chest strap or the watch's optical sensor.")],
+  ["speed", tt("Speed"), "km/h", 1, "#86aef5", "speed", tt("Speed over ground (GPS, foot pod or speed sensor)."), (v) => v * 3.6],
+  ["power", tt("Power"), "W", 0, "#b9a2f2", "power", tt("Mechanical power in watts — a power meter on the bike, or running power from the watch.")],
+  ["cadence", tt("Cadence"), null, 0, "#7ccfc3", "cadence", tt("Steps per minute on foot, crank revolutions per minute on a bike.")],
+  ["altitude", tt("Altitude"), "m", 0, "#93cf99", "altitude", tt("Height above sea level, from the barometer (or GPS); Garmin's corrected elevation when Garmin Connect corrected it.")],
+  ["body_battery", tt("Body Battery"), "", 0, BB_COLOR, "body_battery", tt("Garmin's estimate of your energy reserve (0–100), from Garmin Connect.")],
+  ["gap_speed", tt("Grade adjusted speed"), "km/h", 1, "#86aef5", "grade_adjusted_speed", tt("Speed adjusted for the slope: what it would be on flat ground (Garmin Connect)."), (v) => v * 3.6],
+  ["respiration", tt("Respiration"), "br/min", 0, "#86cfe6", "respiration_rate", tt("Breaths per minute, estimated by the watch from heart-rate variability.")],
+  ["temperature", tt("Temperature"), "°C", 0, "#f5b27f", "temperature", tt("Temperature at the watch or sensor; worn on the wrist it is warmed by the body.")],
+  ["stance_time", tt("Ground contact time"), "ms", 0, "#7ccfc3", "steps", tt("How long each foot stays on the ground per step (running dynamics).")],
+  ["step_length", tt("Step length"), "m", 2, "#7ccfc3", "steps", tt("Distance from one foot strike to the next."), (v) => v / 1000],
+  ["vertical_oscillation", tt("Vertical oscillation"), "cm", 1, "#7ccfc3", "vertical_speed", tt("How much the torso moves up and down with each step."), (v) => v / 10],
+  ["vertical_ratio", tt("Vertical ratio"), "%", 1, "#7ccfc3", "grade", tt("Vertical oscillation divided by step length; lower is more efficient.")],
+  ["left_pco", tt("Platform centre offset (left)"), "mm", 0, "#b9a2f2", "crank_revolutions", tt("Where on the left pedal the force is applied, sideways from the centre.")],
+  ["right_pco", tt("Platform centre offset (right)"), "mm", 0, "#b9a2f2", "crank_revolutions", tt("Where on the right pedal the force is applied, sideways from the centre.")],
+  ["left_smoothness", tt("Pedal smoothness (left)"), "%", 0, "#b9a2f2", "crank_revolutions", tt("How evenly force is applied through the left pedal stroke.")],
+  ["right_smoothness", tt("Pedal smoothness (right)"), "%", 0, "#b9a2f2", "crank_revolutions", tt("How evenly force is applied through the right pedal stroke.")],
+  ["left_torque", tt("Torque effectiveness (left)"), "%", 0, "#b9a2f2", "power", tt("Share of the left pedal's force that drives the bike forward.")],
+  ["right_torque", tt("Torque effectiveness (right)"), "%", 0, "#b9a2f2", "power", tt("Share of the right pedal's force that drives the bike forward.")],
+  ["performance_condition", tt("Performance condition"), "", 0, "#ef8a8a", "aerobic_effect", tt("Garmin's live estimate of your form against your usual fitness (−20 … +20).")],
+  ["stamina", tt("Stamina"), "%", 0, "#f4a6c8", "battery", tt("Garmin's estimate of how much energy is left for the current effort.")],
+  ["stamina_potential", tt("Potential stamina"), "%", 0, "#f4a6c8", "battery", tt("The most stamina you could recover to with rest.")],
 ];
 const chartDefault = (key, a) => ["hr", "speed", "altitude"].includes(key) || (a.category === "ride" && ["power", "cadence"].includes(key));
 
@@ -997,7 +997,7 @@ async function renderActivity(id, col = null) {
     chartX.together = chartX.time.map((v) => v + first + col.offset);
   }
   // Altitude: the steepest stretch of at least 300 m and the longest climb (needs distance).
-  const CLIMB_TIP = "A climb: at least 20 m up over at least 50 m. Dips on the way count as part of it while each is at most a quarter as long as the rise before it and loses at most a third of the height gained.";
+  const CLIMB_TIP = tt("A climb: at least 20 m up over at least 50 m. Dips on the way count as part of it while each is at most a quarter as long as the rise before it and loses at most a third of the height gained.");
   const climbStats = (alt) => {
     const d = chartX?.distance;
     if (!d) return [];
@@ -1005,10 +1005,10 @@ async function renderActivity(id, col = null) {
     const steep = climbs.filter((c) => c.len >= 0.3).sort((p, q) => q.grade - p.grade)[0];
     const long = [...climbs].sort((p, q) => q.len - p.len)[0];
     return [
-      steep && ["Steepest climb", `${num(steep.grade, 1)} %`, { ranges: [[steep.i0, steep.i1]] },
-        `Steepest climb: ${num(steep.grade, 1)} % average over ${km(steep.len * 1000)}, +${num(steep.gain)} m. The steepest climb at least 300 m long. ${CLIMB_TIP}`],
-      long && ["Longest climb", km(long.len * 1000), { ranges: [[long.i0, long.i1]] },
-        `Longest climb: ${km(long.len * 1000)}, +${num(long.gain)} m at ${num(long.grade, 1)} % on average. ${CLIMB_TIP}`],
+      steep && [tt("Steepest climb"), `${num(steep.grade, 1)} %`, { ranges: [[steep.i0, steep.i1]] },
+        tt("Steepest climb: {0} % average over {1}, +{2} m. The steepest climb at least 300 m long. {3}", num(steep.grade, 1), km(steep.len * 1000), num(steep.gain), CLIMB_TIP)],
+      long && [tt("Longest climb"), km(long.len * 1000), { ranges: [[long.i0, long.i1]] },
+        tt("Longest climb: {0}, +{1} m at {2} % on average. {3}", km(long.len * 1000), num(long.gain), num(long.grade, 1), CLIMB_TIP)],
     ].filter(Boolean);
   };
   // Best average over a window (seconds), weighted by time; [value, i0, i1] or null. Power: a
@@ -1034,9 +1034,9 @@ async function renderActivity(id, col = null) {
     return best;
   };
   // Best average over 20 min and 1 h (power, heart rate, speed), highlighted on hover.
-  const windows = (values, fmt, what) => [[1200, "Max 20 min"], [3600, "Max 1 h"]].map(([secs, label]) => {
+  const windows = (values, fmt, what) => [[1200, tt("Max 20 min")], [3600, tt("Max 1 h")]].map(([secs, label]) => {
     const b = bestPower(values, secs, what === "power");
-    return b && b[0] > 0 && [label, fmt(b[0]), { ranges: [[b[1], b[2]]] }, `The highest average ${what} held for ${label.slice(4)}.`];
+    return b && b[0] > 0 && [label, fmt(b[0]), { ranges: [[b[1], b[2]]] }, tt("The highest average {0} held for {1}.", tt(what), label.slice(4))];
   }).filter(Boolean);
   const powerWindows = (p) => windows(p, watts, "power");
   // Total crank revolutions (or steps on foot): cadence integrated over time, pauses skipped.
@@ -1045,7 +1045,7 @@ async function renderActivity(id, col = null) {
     if (!t) return [];
     let n = 0;
     for (let i = 1; i < t.length; i++) { const dt = t[i] - t[i - 1]; if (dt > 0 && dt < 60 && c[i] != null) n += (c[i] * dt) / 60; }
-    return n > 0 ? [[onFoot ? "Steps" : "Revolutions", num(n), null, onFoot ? "Total steps, from the cadence over time." : "Total crank revolutions, from the cadence over time."]] : [];
+    return n > 0 ? [[onFoot ? tt("Steps") : tt("Revolutions"), num(n), null, onFoot ? tt("Total steps, from the cadence over time.") : tt("Total crank revolutions, from the cadence over time.")]] : [];
   };
   // Workout targets: share of the steps' time within the target; hover shows where it was outside.
   const inTarget = (values, targets) => {
@@ -1065,22 +1065,22 @@ async function renderActivity(id, col = null) {
       if (run) { out.push(run); run = null; }
     }
     if (run) out.push(run);
-    return tot ? [["In target", `${num((ok / tot) * 100)} %`, { ranges: out, color: "#e5484d" },
-      "Share of the workout steps' time spent within the step's target range. Hover: where it was outside."]] : [];
+    return tot ? [[tt("In target"), `${num((ok / tot) * 100)} %`, { ranges: out, color: "#e5484d" },
+      tt("Share of the workout steps' time spent within the step's target range. Hover: where it was outside.")]] : [];
   };
   const statsFor = (key, values, unit, dec) => {
     const f = (v) => (v == null ? null : `${num(v, dec)}${unit ? " " + unit : ""}`);
     const mx = vals(values).length ? Math.max(...vals(values)) : null, mn = vals(values).length ? Math.min(...vals(values)) : null;
     switch (key) {
       // [label, value, mark] - mark: what hovering the stat highlights on the chart (charts.js)
-      case "hr": return [["Avg", bpm(a.avg_hr), a.avg_hr ?? avgOf(values)], ["Max", bpm(a.max_hr), "max"], ...windows(values, bpm, "heart rate")];
-      case "speed": return [[onFoot ? "Avg pace" : "Avg", onFoot ? pace(a.avg_speed) : f(a.avg_speed * 3.6), a.avg_speed != null ? a.avg_speed * 3.6 : avgOf(values), onFoot ? "Average pace" : "Average speed"],
-        ["Max", f(a.max_speed != null ? a.max_speed * 3.6 : mx), "max"],
+      case "hr": return [[tt("Avg"), bpm(a.avg_hr), a.avg_hr ?? avgOf(values)], [tt("Max"), bpm(a.max_hr), "max"], ...windows(values, bpm, tt("heart rate"))];
+      case "speed": return [[onFoot ? tt("Avg pace") : tt("Avg"), onFoot ? pace(a.avg_speed) : f(a.avg_speed * 3.6), a.avg_speed != null ? a.avg_speed * 3.6 : avgOf(values), onFoot ? tt("Average pace") : tt("Average speed")],
+        [tt("Max"), f(a.max_speed != null ? a.max_speed * 3.6 : mx), "max"],
         ...windows(values, (v) => (onFoot ? pace(v / 3.6) : f(v)), onFoot ? "pace" : "speed")];
-      case "power": return [["Avg", watts(a.avg_power), a.avg_power ?? avgOf(values)], ["Weighted", a.np_power ? watts(a.np_power) : null, a.np_power, "Weighted power: the steady power that would have cost the same effort (4th-power mean of the 30 s average)."], ["Max", watts(a.max_power ?? mx), "max"], ...powerWindows(values)];
-      case "cadence": return [["Avg", cadence(a.avg_cadence, a.category), avgOf(values)], ["Max", cadence(a.max_cadence ?? mx, a.category), "max"], ...totalTurns(values)];
-      case "altitude": return [["Ascent", meters(a.ascent_m), "up", "Total ascent"], ["Descent", meters(a.descent_m), "down", "Total descent"], ["Max", f(mx), "max", "Highest altitude"], ["Min", f(mn), "min", "Lowest altitude"], ...climbStats(values)];
-      default: return [["Avg", f(avgOf(values)), avgOf(values)], ["Max", f(mx), "max"], ["Min", f(mn), "min"]];
+      case "power": return [[tt("Avg"), watts(a.avg_power), a.avg_power ?? avgOf(values)], [tt("Weighted"), a.np_power ? watts(a.np_power) : null, a.np_power, tt("Weighted power: the steady power that would have cost the same effort (4th-power mean of the 30 s average).")], [tt("Max"), watts(a.max_power ?? mx), "max"], ...powerWindows(values)];
+      case "cadence": return [[tt("Avg"), cadence(a.avg_cadence, a.category), avgOf(values)], [tt("Max"), cadence(a.max_cadence ?? mx, a.category), "max"], ...totalTurns(values)];
+      case "altitude": return [[tt("Ascent"), meters(a.ascent_m), "up", tt("Total ascent")], [tt("Descent"), meters(a.descent_m), "down", tt("Total descent")], [tt("Max"), f(mx), "max", tt("Highest altitude")], [tt("Min"), f(mn), "min", tt("Lowest altitude")], ...climbStats(values)];
+      default: return [[tt("Avg"), f(avgOf(values)), avgOf(values)], [tt("Max"), f(mx), "max"], [tt("Min"), f(mn), "min"]];
     }
   };
   // Workout step targets (structured workouts) per lap, as sample index ranges.
@@ -1104,13 +1104,13 @@ async function renderActivity(id, col = null) {
   // Stamina and potential stamina belong together (Garmin shows them as one chart).
   const stam = available.find((x) => x.key === "stamina"), pot = available.findIndex((x) => x.key === "stamina_potential");
   if (stam && pot >= 0) {
-    stam.lines = [{ label: "Potential", values: available[pot].values, color: "#a3487d", dash: [5, 4] }];
+    stam.lines = [{ label: tt("Potential"), values: available[pot].values, color: "#a3487d", dash: [5, 4] }];
     stam.fill = true;
-    stam.title = "Stamina and potential"; // the dashed line is the potential; no legend
+    stam.title = tt("Stamina and potential"); // the dashed line is the potential; no legend
     stam.legend = false;
     const v = stam.values.filter((x) => x != null);
-    stam.stats = [["Start", `${num(v[0])} %`, null, "Stamina at the start"], ["End", `${num(v[v.length - 1])} %`, null, "Stamina at the end"],
-      ["Min", `${num(Math.min(...v))} %`, "min", "Lowest stamina"]];
+    stam.stats = [[tt("Start"), `${num(v[0])} %`, null, tt("Stamina at the start")], [tt("End"), `${num(v[v.length - 1])} %`, null, tt("Stamina at the end")],
+      [tt("Min"), `${num(Math.min(...v))} %`, "min", tt("Lowest stamina")]];
     available.splice(pot, 1);
   }
   // Easy: where the heart rate went over the tempo line: those stretches drawn thick on the heart
@@ -1134,12 +1134,12 @@ async function renderActivity(id, col = null) {
     if (run) runs.push(run);
     const long = runs.filter(([i0, i1]) => t[i1] - t[i0] >= 30);
     if (!total) return;
-    hr.stats.push(["Above tempo", `${num((above / total) * 100)} % · ${clock(above)}`, { ranges: long }, // highlighted like every other stat
-      `Time with the heart rate at the tempo line or over (${num(lim)} bpm, 90 % of your threshold heart rate, the line the training type uses). Hover: where.`]);
+    hr.stats.push([tt("Above tempo"), `${num((above / total) * 100)} % · ${clock(above)}`, { ranges: long }, // highlighted like every other stat
+      tt("Time with the heart rate at the tempo line or over ({0} bpm, 90 % of your threshold heart rate, the line the training type uses). Hover: where.", num(lim))]);
     // one strong colour (zone colours on a red line read badly); the zone is in the value flag
     if (long.length) hr.climbs = { items: long.map(([i0, i1]) => ({ i0, i1 })), edit: false,
       label: () => ({ lines: [], color: EASY_OVER_COLOR }),
-      tip: (i0, i1, i) => `<span class="chart-tip-dot" style="background:${EASY_OVER_COLOR}"></span>Above tempo${zoneOf("hr", v[i]) ? ` · Z${zoneOf("hr", v[i])[0]}` : ""} · ${clock(t[i1] - t[i0])} stretch` };
+      tip: (i0, i1, i) => `<span class="chart-tip-dot" style="background:${EASY_OVER_COLOR}"></span>${tt("Above tempo{0} · {1} stretch", zoneOf("hr", v[i]) ? ` · Z${zoneOf("hr", v[i])[0]}` : "", clock(t[i1] - t[i0]))}` };
   }
   // Climbs on the altitude chart (docs/MANUAL.md › Climbs). Hills: lines at the turning points of
   // the profile (a climb's foot or top; wiggles under 12 % of the altitude range, at least 15 m,
@@ -1284,12 +1284,12 @@ async function renderActivity(id, col = null) {
   const stat = (label, raw, value = raw, icon = null) => (raw == null || raw === "" || raw === 0 ? ""
     : `<div class="card stat-card" data-stat="${label}"><h3 class="tile-title">${icon ? metricIcon(icon, 18) : ""}<span>${label}</span></h3><b>${value}</b></div>`);
   const active = a.calories != null && a.metabolic_calories != null ? a.calories - a.metabolic_calories : null;
-  const TE_SCALE = [[5, "overreaching"], [4, "highly improving"], [3, "improving"], [2, "maintaining"], [1, "minor benefit"], [0, "no benefit"]];
+  const TE_SCALE = [[5, tt("overreaching")], [4, tt("highly improving")], [3, tt("improving")], [2, tt("maintaining")], [1, tt("minor benefit")], [0, tt("no benefit")]];
   // Garmin's primary benefit of an activity: [code, name, what it means].
-  const TE_LABELS = [["RECOVERY", "recovery", "very easy, helps you recover"], ["AEROBIC_BASE", "base", "long and easy, builds endurance"],
-    ["TEMPO", "tempo", "steady and moderately hard"], ["LACTATE_THRESHOLD", "threshold", "hard, near the lactate threshold"],
-    ["VO2MAX", "VO2 max", "intervals at maximum oxygen uptake"], ["ANAEROBIC_CAPACITY", "anaerobic", "short, very hard efforts"],
-    ["SPEED", "sprint", "sprints of a few seconds"], ["SPRINT", "sprint", "sprints of a few seconds"]];
+  const TE_LABELS = [["RECOVERY", tt("recovery"), tt("very easy, helps you recover")], ["AEROBIC_BASE", tt("base"), tt("long and easy, builds endurance")],
+    ["TEMPO", tt("tempo"), tt("steady and moderately hard")], ["LACTATE_THRESHOLD", tt("threshold"), tt("hard, near the lactate threshold")],
+    ["VO2MAX", "VO2 max", tt("intervals at maximum oxygen uptake")], ["ANAEROBIC_CAPACITY", tt("anaerobic"), tt("short, very hard efforts")],
+    ["SPEED", tt("sprint"), tt("sprints of a few seconds")], ["SPRINT", tt("sprint"), tt("sprints of a few seconds")]];
   // Small cards: column 1 distance, time, calories and durability; column 2 training type, effect,
   // effort and the averages (only the ones with data; the others in the column grow to fill it).
   const tilesHtml = () => {
@@ -1300,46 +1300,46 @@ async function renderActivity(id, col = null) {
     const known = TE_LABELS.find(([k]) => k === c.trainingEffectLabel);
     const label = known ? known[1] : c.trainingEffectLabel ? String(c.trainingEffectLabel).replace(/_/g, " ").toLowerCase() : "";
     // Garmin's wording of the 0–5 scale, the same for aerobic and anaerobic.
-    const teWord = (v) => TE_SCALE.find(([lo]) => v >= lo)?.[1] ?? "no benefit";
+    const teWord = (v) => TE_SCALE.find(([lo]) => v >= lo)?.[1] ?? tt("no benefit");
     // tooltip (HTML, like the weather help): the primary benefit in bold, then each score with
     // its name in bold, a blank line between them, the source as a light note
-    const effectTip = [known ? `<b>${esc(known[1][0].toUpperCase() + known[1].slice(1))}</b> ${esc(known[2])}` : "<b>Training effect</b>",
-      `<b>Aerobic</b> ${te != null ? num(te, 1) : "–"} · ${teWord(te ?? 0)}`,
-      `<b>Anaerobic</b> ${an != null ? num(an, 1) : "–"} · ${teWord(an ?? 0)}`,
-      `<span class="tip-note">Garmin's training effect, 0–5 scale (Manual › Training effect).</span>`].join("\n\n");
+    const effectTip = [known ? `<b>${esc(known[1][0].toUpperCase() + known[1].slice(1))}</b> ${esc(known[2])}` : `<b>${tt("Training effect")}</b>`,
+      tt("<b>Aerobic</b> {0} · {1}", te != null ? num(te, 1) : "–", teWord(te ?? 0)),
+      tt("<b>Anaerobic</b> {0} · {1}", an != null ? num(an, 1) : "–", teWord(an ?? 0)),
+      `<span class="tip-note">${tt("Garmin's training effect, 0–5 scale (Manual › Training effect).")}</span>`].join("\n\n");
     // Small "label value" lines (time, calories, effect scores, load): the label small, the value bold.
     const kv = (label, value, tip = "") => (value == null || value === "" ? "" : `<span${tip ? ` data-tip="${tip}"` : ""}><small>${label}</small> <b>${value}</b></span>`);
     // Time: the timer time first (what pace and speed are based on), the elapsed time under it.
-    const timeCard = stat("Time", a.time_s || a.elapsed_s, `<span class="kv-lines">${a.time_s ? kv("timer", durMin(a.time_s), "Timer time: while the watch was running - pauses left out") : ""}
-        ${a.elapsed_s ? kv("elapsed", durMin(a.elapsed_s), "Elapsed time: from start to finish, pauses and stops included") : ""}</span>`, "timer_time");
+    const timeCard = stat(tt("Time"), a.time_s || a.elapsed_s, `<span class="kv-lines">${a.time_s ? kv(tt("timer"), durMin(a.time_s), tt("Timer time: while the watch was running - pauses left out")) : ""}
+        ${a.elapsed_s ? kv(tt("elapsed"), durMin(a.elapsed_s), tt("Elapsed time: from start to finish, pauses and stops included")) : ""}</span>`, "timer_time");
     // Calories: active and total, one small line each
-    const calories = stat("Calories", a.calories, `<span class="kv-lines">${active != null ? kv("active", kcal(active), "Active calories: burned by the activity, without the resting ones") : ""}
-        ${kv("total", kcal(a.calories), "Total calories: active plus resting")}</span>`, "calories");
+    const calories = stat(tt("Calories"), a.calories, `<span class="kv-lines">${active != null ? kv(tt("active"), kcal(active), tt("Active calories: burned by the activity, without the resting ones")) : ""}
+        ${kv(tt("total"), kcal(a.calories), tt("Total calories: active plus resting"))}</span>`, "calories");
     const kind = workoutOf(a);
     // Durability (Manual › Fitness › Durability): only for a steady session (Easy, Long) that was
     // long enough; computed for runs and rides with power by the training type detection
     const ride = a.category === "ride";
     const durability = ["easy", "long"].includes(kind) && a.durability_drift != null && a.durability_ef != null
-      ? stat("Durability", "x", `<a class="chart-source tile-source" href="#/manual/fitness/durability" data-tip="Based on Maunder et al. (2021): how it is computed and the source, in the Manual">Maunder et al. (2021)</a>
-        <span class="kv-lines">${kv("drift", `${num(a.durability_drift * 100, 1)} %`, `Heart rate drift: how much less ${ride ? "power" : "speed"} each heartbeat gave in the second half than in the first. Under 5 % = steady, 5–10 % = tiring or hot, over 10 % = much. Lower = more durable.`)}
-        ${kv("efficiency", num(a.durability_ef, 2), `Efficiency: ${ride ? "weighted power per heartbeat (W ÷ bpm)" : "grade-adjusted speed per heartbeat (m/min ÷ bpm)"}. No fixed scale: it depends on the person. Higher = more ${ride ? "power" : "speed"} per beat; compare it with your own similar sessions.`)}</span>`, "heart_rate")
+      ? stat(tt("Durability"), "x", `<a class="chart-source tile-source" href="#/manual/fitness/durability" data-tip="${tt("Based on Maunder et al. (2021): how it is computed and the source, in the Manual")}">${tt("Maunder et al. (2021)</a>")}
+        <span class="kv-lines">${kv(tt("drift"), `${num(a.durability_drift * 100, 1)} %`, tt("Heart rate drift: how much less {0} each heartbeat gave in the second half than in the first. Under 5 % = steady, 5–10 % = tiring or hot, over 10 % = much. Lower = more durable.", ride ? tt("power") : tt("speed")))}
+        ${kv(tt("efficiency"), num(a.durability_ef, 2), tt("Efficiency: {0}. No fixed scale: it depends on the person. Higher = more {1} per beat; compare it with your own similar sessions.", ride ? tt("weighted power per heartbeat (W ÷ bpm)") : tt("grade-adjusted speed per heartbeat (m/min ÷ bpm)"), ride ? tt("power") : tt("speed")))}</span>`, "heart_rate")
       : "";
     // Heart rate recovery (Manual › Fitness › Heart rate recovery): Intervals only, the median
     // drop 60 s after the work bouts and the usual of similar earlier sessions
     const hrr = kind === "intervals" && a.hrr_drop != null
-      ? stat("Heart rate recovery", "x", `<a class="chart-source tile-source" href="#/manual/fitness/hrr" data-tip="Based on Daanen et al. (2012): how it is computed and the source, in the Manual">Daanen et al. (2012)</a>
-        <span class="kv-lines hrr-lines" data-tip="${esc(HRR_TIP)}"><span><b>${num(a.hrr_drop, 0)} bpm</b> <small>in 60 s</small></span>
-          <span><small>Median of</small> <b>${num(a.hrr_bouts)}</b> <small>bouts</small></span>
-          <span>${a.hrr_usual != null ? `<small>usual</small> <b>${num(a.hrr_usual, 0)} bpm</b>` : "<small>no similar sessions yet</small>"}</span></span>`, "heart_rate")
+      ? stat(tt("Heart rate recovery"), "x", `<a class="chart-source tile-source" href="#/manual/fitness/hrr" data-tip="${tt("Based on Daanen et al. (2012): how it is computed and the source, in the Manual")}">${tt("Daanen et al. (2012)</a>")}
+        <span class="kv-lines hrr-lines" data-tip="${esc(HRR_TIP)}"><span><b>${num(a.hrr_drop, 0)} bpm</b> <small>${tt("in 60 s")}</small></span>
+          <span><small>${tt("Median of")}</small> <b>${num(a.hrr_bouts)}</b> <small>${tt("bouts")}</small></span>
+          <span>${a.hrr_usual != null ? `<small>${tt("usual")}</small> <b>${num(a.hrr_usual, 0)} bpm</b>` : `<small>${tt("no similar sessions yet")}</small>`}</span></span>`, "heart_rate")
       : "";
     const extra = durability || hrr; // never both: Easy and Long, or Intervals
     // on foot and in team and racket sports: the steps of the file under the distance
-    const steps = ["run", "walk", "hike", "team", "racket"].includes(a.category) && fm.steps ? `<span class="tile-steps">${num(fm.steps)} steps</span>` : "";
-    const colA = [stat("Distance", a.distance_m, km(a.distance_m) + steps, "distance_total"), timeCard, calories];
+    const steps = ["run", "walk", "hike", "team", "racket"].includes(a.category) && fm.steps ? `<span class="tile-steps">${tt("{0} steps", num(fm.steps))}</span>` : "";
+    const colA = [stat(tt("Distance"), a.distance_m, km(a.distance_m) + steps, "distance_total"), timeCard, calories];
     // Effect: Garmin's primary benefit (from Garmin Connect), then both scores, always visible
-    const effect = te != null || an != null ? stat("Effect", "x", `<a class="chart-source tile-source" href="#/manual/effect/what" data-tip="What training effect is and how to read it, in the Manual">Garmin's estimate</a><span class="effect-lines" data-tip-html="${esc(effectTip)}">
+    const effect = te != null || an != null ? stat(tt("Effect"), "x", `<a class="chart-source tile-source" href="#/manual/effect/what" data-tip="${tt("What training effect is and how to read it, in the Manual")}">${tt("Garmin's estimate</a>")}<span class="effect-lines" data-tip-html="${esc(effectTip)}">
         <b>${label ? esc(label[0].toUpperCase() + label.slice(1)) : teWord(Math.max(te ?? 0, an ?? 0))}</b>
-        <span class="kv-lines">${kv("aerobic", te != null ? num(te, 1) : "–")}${kv("anaerobic", an != null ? num(an, 1) : "–")}${kv("VO2 max", fm.vo2max ? num(fm.vo2max) : null, "VO2 max the watch estimated after the activity, ml/kg/min (Garmin)")}</span></span>`, "aerobic_effect") : "";
+        <span class="kv-lines">${kv(tt("aerobic"), te != null ? num(te, 1) : "–")}${kv(tt("anaerobic"), an != null ? num(an, 1) : "–")}${kv("VO2 max", fm.vo2max ? num(fm.vo2max) : null, tt("VO2 max the watch estimated after the activity, ml/kg/min (Garmin)"))}</span></span>`, "aerobic_effect") : "";
     // Load: this app's load of the activity (the one the calendar sums and fitness is built
     // from), Garmin's training load (its own scale) and the Body Battery change
     const sign = (v) => `${v > 0 ? "+" : ""}${num(v)}`;
@@ -1348,21 +1348,21 @@ async function renderActivity(id, col = null) {
     const rec = fm.recovery_min;
     const method = METHOD_LABELS[a.load_method];
     const loadLines = [
-      kv("Load", a.load != null ? num(a.load) : null,
-        `Training load${method ? ` from ${method.toLowerCase()}` : ""}: one hour at your threshold = 100`),
-      kv("Garmin", gl != null ? num(gl) : null, "Training load of the activity (Garmin, its own scale)"),
-      kv("Body Battery", bb != null ? sign(bb) : null, "Change of Body Battery during the activity (Garmin)"),
-      kv("Recovery", rec ? `${num(rec / 60)} h` : null, "Recovery time the watch showed after the activity, earlier training included (Garmin)"),
+      kv(tt("Load"), a.load != null ? num(a.load) : null,
+        tt("Training load{0}: one hour at your threshold = 100", method ? ` ${tt("from {0}", ttLow(method))}` : "")),
+      kv("Garmin", gl != null ? num(gl) : null, tt("Training load of the activity (Garmin, its own scale)")),
+      kv(tt("Body Battery"), bb != null ? sign(bb) : null, tt("Change of Body Battery during the activity (Garmin)")),
+      kv(tt("Recovery"), rec ? `${num(rec / 60)} h` : null, tt("Recovery time the watch showed after the activity, earlier training included (Garmin)")),
     ].join("");
-    const typeCard = kind ? stat("Training type", kind, `<span data-tip="${a.workout_override ? "Chosen in Edit" : "Detected from the activity; Edit changes it"} (Help › Training types)">${esc(workoutLabel(kind))}</span>`, "interval_time") : "";
+    const typeCard = kind ? stat(tt("Training type"), kind, `<span data-tip="${tt("{0} (Help › Training types)", a.workout_override ? tt("Chosen in Edit") : tt("Detected from the activity; Edit changes it"))}">${esc(workoutLabel(kind))}</span>`, "interval_time") : "";
     const restB = [
       effect,
-      loadLines ? stat("Effort", "x", `<span class="kv-lines">${loadLines}</span>`, "training_load") : "",
-      on.has("speed") ? "" : stat("Average pace", a.distance_m && a.avg_speed, pace(a.avg_speed), "avg_pace"),
-      on.has("hr") ? "" : stat("Average heart rate", a.avg_hr, bpm(a.avg_hr), "avg_heart_rate") + stat("Maximum heart rate", a.max_hr, bpm(a.max_hr), "max_heart_rate"),
-      on.has("power") ? "" : stat("Average power", a.avg_power, watts(a.avg_power), "avg_power") + stat("Weighted power", a.np_power, watts(a.np_power), "normalized_power"),
-      on.has("cadence") ? "" : stat("Average cadence", a.avg_cadence, cadence(a.avg_cadence, a.category), "avg_cadence"),
-      on.has("altitude") ? "" : stat("Total ascent", a.ascent_m, meters(a.ascent_m), "total_ascent") + stat("Total descent", a.descent_m, meters(a.descent_m), "total_descent"),
+      loadLines ? stat(tt("Effort"), "x", `<span class="kv-lines">${loadLines}</span>`, "training_load") : "",
+      on.has("speed") ? "" : stat(tt("Average pace"), a.distance_m && a.avg_speed, pace(a.avg_speed), "avg_pace"),
+      on.has("hr") ? "" : stat(tt("Average heart rate"), a.avg_hr, bpm(a.avg_hr), "avg_heart_rate") + stat(tt("Maximum heart rate"), a.max_hr, bpm(a.max_hr), "max_heart_rate"),
+      on.has("power") ? "" : stat(tt("Average power"), a.avg_power, watts(a.avg_power), "avg_power") + stat(tt("Weighted power"), a.np_power, watts(a.np_power), "normalized_power"),
+      on.has("cadence") ? "" : stat(tt("Average cadence"), a.avg_cadence, cadence(a.avg_cadence, a.category), "avg_cadence"),
+      on.has("altitude") ? "" : stat(tt("Total ascent"), a.ascent_m, meters(a.ascent_m), "total_ascent") + stat(tt("Total descent"), a.descent_m, meters(a.descent_m), "total_descent"),
     ].join("");
     // Durability or heart rate recovery joins the column with fewer cards: under the calories,
     // or under the training type
@@ -1390,90 +1390,90 @@ async function renderActivity(id, col = null) {
   try { fixed = a.fixes ? JSON.parse(a.fixes) : []; } catch { fixed = []; }
   const optLabel = (label, hint) => `${label}<small class="opt-hint">${hint}</small>`;
   const editPanel = `<div class="opt-panel">
-      ${row("Name", `<input name="name" value="${esc(a.name || "")}" placeholder="${esc(typeLabel(a.activity_type))}">`)}
-      ${row("Type", typeSelect)}
-      ${workoutOptions.length ? row("Training type", pickList("workout",
-        [["auto", a.workout ? `Automatic · ${workoutLabel(a.workout)}` : "Not set"], ...workoutOptions.map((k) => [k, workoutLabel(k)])],
+      ${row(tt("Name"), `<input name="name" value="${esc(a.name || "")}" placeholder="${esc(typeLabel(a.activity_type))}">`)}
+      ${row(tt("Type"), typeSelect)}
+      ${workoutOptions.length ? row(tt("Training type"), pickList("workout",
+        [["auto", a.workout ? tt("Automatic · {0}", workoutLabel(a.workout)) : tt("Not set")], ...workoutOptions.map((k) => [k, workoutLabel(k)])],
         a.workout_override || "auto")) : ""}
-      ${a.channels.includes("power") ? row(`FTP<small class="opt-hint">${a.ftp_override ? "For this activity only. Empty: automatic." : "Empty: automatic."}</small>`,
-        `<input name="ftp" type="number" min="30" max="2000" step="1" value="${a.ftp_override ?? ""}" placeholder="${a.ftp_source && a.ftp_source !== "activity" ? `${num(a.ftp_used)} W` : "None"}"> W`) : ""}
-      ${["intervals", "hills"].includes(workoutOf(a)) ? `<div data-reset-lines ${savedLines ? "" : "hidden"}>${row(`Section lines<small class="opt-hint">Moved by you. Reset brings back the detected ones.</small>`,
-        `<button id="reset-lines" class="badge">Reset lines</button>`)}</div>` : ""}
-      ${row("", `<button id="del" class="badge danger">Delete activity</button>`)}
-      ${hasVals(st.altitude) ? row(optLabel("Altitude", fixed.includes("altitude") ? "Corrected once." : "Spikes smoothed out."),
-        `<button class="badge" data-fix="altitude">Correct altitude</button>`) : ""}
-      ${hasVals(st.speed) || hasVals(st.distance) ? row(optLabel("Speed", fixed.includes("speed") ? "Corrected once." : "GPS jumps taken out."),
-        `<button class="badge" data-fix="speed">Correct speed</button>`) : ""}
-      ${row(optLabel("Statistics", a.excluded ? "Left out of statistics and records, still counts in Fitness." : "Counted in statistics, records and Fitness."),
-        `<button class="badge" data-exclude="${a.excluded ? "0" : "1"}">${a.excluded ? "Include again" : "Exclude from statistics"}</button>`)}
+      ${a.channels.includes("power") ? row(`FTP<small class="opt-hint">${a.ftp_override ? tt("For this activity only. Empty: automatic.") : tt("Empty: automatic.")}</small>`,
+        `<input name="ftp" type="number" min="30" max="2000" step="1" value="${a.ftp_override ?? ""}" placeholder="${a.ftp_source && a.ftp_source !== "activity" ? `${num(a.ftp_used)} W` : tt("None")}"> W`) : ""}
+      ${["intervals", "hills"].includes(workoutOf(a)) ? `<div data-reset-lines ${savedLines ? "" : "hidden"}>${row(`${tt("Section lines")}<small class="opt-hint">${tt("Moved by you. Reset brings back the detected ones.")}</small>`,
+        `<button id="reset-lines" class="badge">${tt("Reset lines")}</button>`)}</div>` : ""}
+      ${row("", `<button id="del" class="badge danger">${tt("Delete activity")}</button>`)}
+      ${hasVals(st.altitude) ? row(optLabel(tt("Altitude"), fixed.includes("altitude") ? tt("Corrected once.") : tt("Spikes smoothed out.")),
+        `<button class="badge" data-fix="altitude">${tt("Correct altitude")}</button>`) : ""}
+      ${hasVals(st.speed) || hasVals(st.distance) ? row(optLabel(tt("Speed"), fixed.includes("speed") ? tt("Corrected once.") : tt("GPS jumps taken out.")),
+        `<button class="badge" data-fix="speed">${tt("Correct speed")}</button>`) : ""}
+      ${row(optLabel(tt("Statistics"), a.excluded ? tt("Left out of statistics and records, still counts in Fitness.") : tt("Counted in statistics, records and Fitness.")),
+        `<button class="badge" data-exclude="${a.excluded ? "0" : "1"}">${a.excluded ? tt("Include again") : tt("Exclude from statistics")}</button>`)}
     </div>`;
   const hasData = (arr) => Array.isArray(arr) && arr.some((v) => v != null && v > 0);
-  const ROUTE_MODES = [["plain", "Single colour", true], ["speed", "Speed", hasData(st.speed)], ["hr", "Heart rate", hasData(st.hr)],
-    ["power", "Power", hasData(st.power)], ["cadence", "Cadence", hasData(st.cadence)], ["altitude", "Altitude", hasVals(st.altitude)], ["surface", "Surface", hasSurface(a)],
-    ["intervals", "Intervals", sections?.kind === "intervals"]].filter((m) => m[2]);
+  const ROUTE_MODES = [["plain", tt("Single colour"), true], ["speed", tt("Speed"), hasData(st.speed)], ["hr", tt("Heart rate"), hasData(st.hr)],
+    ["power", tt("Power"), hasData(st.power)], ["cadence", tt("Cadence"), hasData(st.cadence)], ["altitude", tt("Altitude"), hasVals(st.altitude)], ["surface", tt("Surface"), hasSurface(a)],
+    ["intervals", tt("Intervals"), sections?.kind === "intervals"]].filter((m) => m[2]);
   // fixed defaults on every visit; a Home Assistant card may set the route colour (when there is data)
   const embedMode = typeof EMBED_ROUTE_MAP !== "undefined" && document.body.classList.contains("embed-detail") ? EMBED_ROUTE_MAP?.mode : null;
   const mode = ROUTE_MODES.some(([k]) => k === embedMode) ? embedMode : "plain", kmOn = true;
   const laps = lapSource(a, chartX, st); // 1 km laps: the device auto-laps, else from the streams
   // grouped by 1 km (runs) or 5 km (rides, long activities); device laps without a distance
   const lapsN = laps.options.includes(lapKmStep(a)) ? lapKmStep(a) : laps.options[0];
-  const X_KINDS = col ? [["together", "Clock time"]]
-    : [chartX?.distance && ["distance", "Distance"], ["time", "Elapsed time"], chartX?.timer && ["timer", "Timer time"], ["percent", "Percent"]].filter(Boolean);
+  const X_KINDS = col ? [["together", tt("Clock time")]]
+    : [chartX?.distance && ["distance", tt("Distance")], ["time", tt("Elapsed time")], chartX?.timer && ["timer", tt("Timer time")], ["percent", tt("Percent")]].filter(Boolean);
   // without a route (indoors, team sports) the charts start along the elapsed time
   const xKind = !col && !a.has_gps && X_KINDS.some(([k]) => k === "time") ? "time" : X_KINDS[0]?.[0];
   // Averaging of the power and cadence lines (one choice for both): remembered per person, default 10 s.
-  const POWER_AVG = [[0, "None"], [5, "5 s"], [10, "10 s"], [15, "15 s"], [30, "30 s"], [60, "1 min"], [300, "5 min"], [1200, "20 min"]];
+  const POWER_AVG = [[0, tt("None")], [5, "5 s"], [10, "10 s"], [15, "15 s"], [30, "30 s"], [60, "1 min"], [300, "5 min"], [1200, "20 min"]];
   let powerAvg = UI.data["activity-power-avg"] ?? 10;
   const hasPower = available.some((x) => x.key === "power" || x.key === "cadence");
   // Records to compare with (best efforts, power curve): remembered per person, default all time.
-  const COMPARE = [["all", "All time"], ["365d", "Last 12 months"], ["90d", "Last 3 months"], ["30d", "Last 30 days"]];
+  const COMPARE = [["all", tt("All time")], ["365d", tt("Last 12 months")], ["90d", tt("Last 3 months")], ["30d", tt("Last 30 days")]];
   let compare = col ? "all" : UI.data["activity-compare"] ?? "all";
   if (!COMPARE.some(([k]) => k === compare)) compare = "all"; // "This year" is always a column now
   let routeOffset = UI.data["activity-route-offset"] ?? true;
-  const optionsPanel = `<div class="opt-panel">${track ? row(optLabel("Route lines", "Where the route runs twice (out and back): side by side or on top"),
-      pickList("route-offset", [["on", "Side by side"], ["off", "On top"]], routeOffset ? "on" : "off")) : ""}
-      ${available.length && chartX ? row(optLabel("X-axis", "Charts along distance, time or % of the activity"), pickList("chart-x", X_KINDS, xKind)) : ""}
-      ${hasPower ? row(optLabel("Smoothing", "Power and cadence lines: rolling average"), pickList("power-avg", POWER_AVG, powerAvg)) : ""}
-      ${(a.best_efforts || []).length ? row(optLabel("Compare with", "Your best from this period, in best efforts and the power curve"), pickList("compare", COMPARE, compare)) : ""}
-      ${track && !PAIR ? row(optLabel("Segment", "A piece of this route that every activity covering it is timed on."),
-        `<button class="badge" data-go="#/segments/new/activity?id=${id}&from=activity">Create segment</button>`) : ""}
-      ${row(optLabel("Export", track ? "FIT: the whole activity. GPX: the route only." : "The whole activity as a FIT file."),
+  const optionsPanel = `<div class="opt-panel">${track ? row(optLabel(tt("Route lines"), tt("Where the route runs twice (out and back): side by side or on top")),
+      pickList("route-offset", [["on", tt("Side by side")], ["off", tt("On top")]], routeOffset ? "on" : "off")) : ""}
+      ${available.length && chartX ? row(optLabel(tt("X-axis"), tt("Charts along distance, time or % of the activity")), pickList("chart-x", X_KINDS, xKind)) : ""}
+      ${hasPower ? row(optLabel(tt("Smoothing"), tt("Power and cadence lines: rolling average")), pickList("power-avg", POWER_AVG, powerAvg)) : ""}
+      ${(a.best_efforts || []).length ? row(optLabel(tt("Compare with"), tt("Your best from this period, in best efforts and the power curve")), pickList("compare", COMPARE, compare)) : ""}
+      ${track && !PAIR ? row(optLabel(tt("Segment"), tt("A piece of this route that every activity covering it is timed on.")),
+        `<button class="badge" data-go="#/segments/new/activity?id=${id}&from=activity">${tt("Create segment")}</button>`) : ""}
+      ${row(optLabel(tt("Export"), track ? tt("FIT: the whole activity. GPX: the route only.") : tt("The whole activity as a FIT file.")),
         `<div class="badges"><button class="badge" data-export="fit">FIT</button>${track ? `<button class="badge" data-export="gpx">GPX</button>` : ""}</div>`)}</div>`;
   const chartsPanel = `<div class="opt-panel"><div class="checks checks-col">${available.map((x) =>
     `<label class="check"><input type="checkbox" data-chart-key="${x.key}" ${isShown(x.key) ? "checked" : ""}> ${metricIcon(x.icon, 16)} ${esc(x.label)}</label>`).join("")}</div></div>`;
   const chartsBox = available.length && chartX ? `<div class="charts" data-charts></div>` : "";
-  const lapsCard = laps.options.length ? `<div class="card act-laps"><div class="card-head"><h3 class="tile-title"${tileTip(TILE_TIPS.laps)}>${metricIcon("laps", 18)}<span>Laps</span></h3><span class="spacer"></span>
-        <div class="badges">${badgeHtml("laps-n", "Group", lapsLabel(lapsN), { panel: `<div class="opt-panel">${pickList("laps-n", laps.options.map((n) => [n, lapsLabel(n)]), lapsN)}</div>`, right: true })}</div></div>
+  const lapsCard = laps.options.length ? `<div class="card act-laps"><div class="card-head"><h3 class="tile-title"${tileTip(TILE_TIPS.laps)}>${metricIcon("laps", 18)}<span>${tt("Laps")}</span></h3><span class="spacer"></span>
+        <div class="badges">${badgeHtml("laps-n", tt("Group"), lapsLabel(lapsN), { panel: `<div class="opt-panel">${pickList("laps-n", laps.options.map((n) => [n, lapsLabel(n)]), lapsN)}</div>`, right: true })}</div></div>
       <div data-laps>${lapsTable(a, laps, lapsN)}</div></div>` : "";
   const owner = `${avatar(person(a.person_id), 22)} <b>${esc(personLabel(a.person_id))}</b>`;
   root.innerHTML = col ? `
-    <div class="card pair-head">${owner}<a href="#/activity/${a.id}" title="Open this activity">${esc(a.name || typeLabel(a.activity_type))}</a>
-      <span class="hint">${localTime(a)}${a.connect?.locationName ? ` · ${esc(a.connect.locationName)}` : ""}${a.excluded ? " · Excluded from statistics" : ""}</span></div>
+    <div class="card pair-head">${owner}<a href="#/activity/${a.id}" title="${tt("Open this activity")}">${esc(a.name || typeLabel(a.activity_type))}</a>
+      <span class="hint">${localTime(a)}${a.connect?.locationName ? ` · ${esc(a.connect.locationName)}` : ""}${a.excluded ? tt(" · Excluded from statistics") : ""}</span></div>
     <div class="act-top" data-top></div>
     <div></div>
     <div><div class="pair-owner">${owner}</div>${chartsBox}</div>
     <div><div class="pair-owner">${owner}</div>${lapsCard}</div>` : `
-    ${backFrom("activity", "#/activities", "Activities")}
-    <div class="page-head"><h2 class="tb-activity-name">${typeIcon(a.activity_type, 24)}<span>${esc(a.name || typeLabel(a.activity_type))}</span><span class="head-date">${localTime(a)}${a.connect?.locationName ? ` · ${esc(a.connect.locationName)}` : ""}${a.country_name ? ` · ${esc(a.country_name)}` : ""}${a.excluded ? ` · <span data-tip="Edit › Statistics">Excluded from statistics</span>` : ""}</span></h2>
-      <div class="badges">${available.length && chartX ? badgeHtml("charts", "Charts", `${visibleSeries().length} of ${available.length}`, { panel: chartsPanel }) : ""}
-        ${badgeHtml("chart-options", "Options", "", { panel: optionsPanel })}
-        ${badgeHtml("edit", "Edit", "", { panel: editPanel })}
+    ${backFrom("activity", "#/activities", tt("Activities"))}
+    <div class="page-head"><h2 class="tb-activity-name">${typeIcon(a.activity_type, 24)}<span>${esc(a.name || typeLabel(a.activity_type))}</span><span class="head-date">${localTime(a)}${a.connect?.locationName ? ` · ${esc(a.connect.locationName)}` : ""}${a.country_name ? ` · ${esc(countryName(a.country_name))}` : ""}${a.excluded ? ` · <span data-tip="${tt("Edit › Statistics")}">${tt("Excluded from statistics")}</span>` : ""}</span></h2>
+      <div class="badges">${available.length && chartX ? badgeHtml("charts", tt("Charts"), tt("{0} of {1}", visibleSeries().length, available.length), { panel: chartsPanel }) : ""}
+        ${badgeHtml("chart-options", tt("Options"), "", { panel: optionsPanel })}
+        ${badgeHtml("edit", tt("Edit"), "", { panel: editPanel })}
         ${goToHtml(a)}</div><span class="spacer"></span>
       ${prevNextHtml(a.prev_id && `#/activity/${a.prev_id}`, a.next_id && `#/activity/${a.next_id}`)}</div>
     <div class="act-top" data-top></div>
     ${a.description ? `<div class="card act-description">${esc(a.description)}</div>` : ""}
-    ${track ? `<div class="card route-card"><div class="card-head"><h3 class="tile-title">${metricIcon("route", 18)}<span>Route</span></h3><span class="spacer"></span>
-        <div class="badges">${badgeHtml("route-color", "Data", routeModeLabel(mode), { panel: `<div class="opt-panel">${pickList("route-color", ROUTE_MODES.map(([k, l]) => [k, l]), mode, () => "", routeModeIcon)}</div>`, right: true })}
-        ${badgeHtml("route-km", "Markers", kmOn ? `Every ${routeKmStep(a)} km` : "None", { panel: `<div class="opt-panel">${pickList("route-km", [["off", "None"], ...routeKmSteps(a).map((k) => [String(k), `Every ${k} km`])], kmOn ? String(routeKmStep(a)) : "off")}</div>`, right: true })}</div></div>
+    ${track ? `<div class="card route-card"><div class="card-head"><h3 class="tile-title">${metricIcon("route", 18)}<span>${tt("Route")}</span></h3><span class="spacer"></span>
+        <div class="badges">${badgeHtml("route-color", tt("Data"), routeModeLabel(mode), { panel: `<div class="opt-panel">${pickList("route-color", ROUTE_MODES.map(([k, l]) => [k, l]), mode, () => "", routeModeIcon)}</div>`, right: true })}
+        ${badgeHtml("route-km", tt("Markers"), kmOn ? tt("Every {0} km", routeKmStep(a)) : tt("None"), { panel: `<div class="opt-panel">${pickList("route-km", [["off", tt("None")], ...routeKmSteps(a).map((k) => [String(k), tt("Every {0} km", k)])], kmOn ? String(routeKmStep(a)) : "off")}</div>`, right: true })}</div></div>
       <div class="route-wrap"><div id="route-map" class="map"></div>
-        <div class="route-overlays">${a.indoor ? `<div class="route-weather" data-room hidden></div>` : ""}${a.activity_type?.startsWith("virtual_") ? `<div class="route-virtual" data-tip="Virtual: ridden or run on a trainer or treadmill in an app; the route is the app's.">Virtual</div>` : ""}<div class="route-weather" data-weather hidden></div><div class="route-legend" id="route-legend" hidden></div></div></div></div>` : ""}
+        <div class="route-overlays">${a.indoor ? `<div class="route-weather" data-room hidden></div>` : ""}${a.activity_type?.startsWith("virtual_") ? `<div class="route-virtual" data-tip="${tt("Virtual: ridden or run on a trainer or treadmill in an app; the route is the app's.")}">${tt("Virtual")}</div>` : ""}<div class="route-weather" data-weather hidden></div><div class="route-legend" id="route-legend" hidden></div></div></div></div>` : ""}
     ${col ? "" : `<div class="card act-brief" data-brief hidden></div>`}
     ${chartsBox}
     ${PAIR ? "" : (a.segments || []).map((s, k) => segmentCardHtml(a, s, k)).join("") /* a pair has no segment pages */}
     ${lapsCard}
     ${track && !document.body.classList.contains("embed-detail") ? `<div class="card" data-new-tiles hidden></div>` : ""}
-    <div class="card"><h3>Source files</h3>
-      ${a.files.map((f) => `<div>${esc(f.rel_path)}${f.zip_member ? " › " + esc(f.zip_member) : ""} ${state(f.status)}${f.imported_at ? ` <span class="hint">imported ${browserTime(f.imported_at)}</span>` : ""}</div>`).join("") || hint("None")}</div>`;
+    <div class="card"><h3>${tt("Source files")}</h3>
+      ${a.files.map((f) => `<div>${esc(f.rel_path)}${f.zip_member ? " › " + esc(f.zip_member) : ""} ${state(tt(f.status))}${f.imported_at ? ` <span class="hint">${tt("imported {0}", browserTime(f.imported_at))}</span>` : ""}</div>`).join("") || hint(tt("None"))}</div>`;
   if (!col) bindBadges(view); // a column's badges are bound with the page header's
   if (a.segments?.length && !col) { fitEffortCols(view); fillWeather(view); } // weather of the efforts in the segment cards
   root.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", (e) => { location.hash = e.currentTarget.dataset.go; }));
@@ -1537,9 +1537,9 @@ async function renderActivity(id, col = null) {
     // Corrections: the streams are rewritten, so the values taken out are gone
     panel.querySelectorAll("[data-fix]").forEach((b) => b.onclick = async () => {
       const what = b.dataset.fix === "altitude"
-        ? "Smooth out the unrealistic altitude spikes?\n\nThe original altitude values are replaced and cannot be brought back (only by importing the file again). Ascent, descent, records and climbs are computed again."
-        : "Take the GPS jumps out of this activity?\n\nPositions, speed and distance at the jumps are replaced and cannot be brought back (only by importing the file again). Distance, best efforts and segments are computed again.";
-      if (!confirm(what + "\n\nContinue?")) return;
+        ? tt("Smooth out the unrealistic altitude spikes?\n\nThe original altitude values are replaced and cannot be brought back (only by importing the file again). Ascent, descent, records and climbs are computed again.")
+        : tt("Take the GPS jumps out of this activity?\n\nPositions, speed and distance at the jumps are replaced and cannot be brought back (only by importing the file again). Distance, best efforts and segments are computed again.");
+      if (!confirm(what + tt("\n\nContinue?"))) return;
       b.disabled = true;
       try { await api("activities/" + id, { method: "PATCH", body: JSON.stringify({ fix: b.dataset.fix }) }); }
       catch (e) { alert(e.message); }
@@ -1548,12 +1548,12 @@ async function renderActivity(id, col = null) {
     const excl = panel.querySelector("[data-exclude]");
     if (excl) excl.onclick = async () => {
       const out = excl.dataset.exclude === "1";
-      if (out && !confirm("Exclude this activity from statistics?\n\nIt stays in Activities, but its totals, records, best efforts and segment times are left out until you include it again. Its training load still counts in Fitness.\n\nContinue?")) return;
+      if (out && !confirm(tt("Exclude this activity from statistics?\n\nIt stays in Activities, but its totals, records, best efforts and segment times are left out until you include it again. Its training load still counts in Fitness.\n\nContinue?"))) return;
       await api("activities/" + id, { method: "PATCH", body: JSON.stringify({ excluded: out }) });
       renderActivity(id);
     };
     panel.querySelector("#del").onclick = async () => {
-      if (!confirm("Delete this activity from the database?\n\nThe FIT file is not touched. It will not be imported again unless you remove it from the import history.")) return;
+      if (!confirm(tt("Delete this activity from the database?\n\nThe FIT file is not touched. It will not be imported again unless you remove it from the import history."))) return;
       await api("activities/" + id, { method: "DELETE" });
       location.hash = "#/activities";
     };
@@ -1632,7 +1632,7 @@ async function renderActivity(id, col = null) {
     const cEl = top.querySelector("[data-power-curve]");
     curve = cEl && curveChart(cEl, {
       points: efforts.filter((e) => e.kind === "power").map((e) => ({ ...e, compare: e.record, compareDate: e.recordDate })),
-      color: "#b9a2f2", unit: "W", label: "Power", compareLabel: cmp[0] === "all" ? "All time best" : `Best · ${cmp[1].toLowerCase()}`,
+      color: "#b9a2f2", unit: "W", label: tt("Power"), compareLabel: cmp[0] === "all" ? tt("All time best") : tt("Best · {0}", ttLow(cmp[1])),
       onHover: highlightEffort,
     });
     // Heart rate curve: its own tile when there is room (no power tile), same look as the power curve.
@@ -1640,7 +1640,7 @@ async function renderActivity(id, col = null) {
     const hEl = top.querySelector("[data-hr-curve]");
     hrCurve = hEl && curveChart(hEl, {
       points: efforts.filter((e) => e.kind === "hr").map((e) => ({ ...e, compare: e.record, compareDate: e.recordDate })),
-      color: "#ef8a8a", unit: "bpm", label: "Heart rate", compareLabel: cmp[0] === "all" ? "All time best" : `Best · ${cmp[1].toLowerCase()}`,
+      color: "#ef8a8a", unit: "bpm", label: tt("Heart rate"), compareLabel: cmp[0] === "all" ? tt("All time best") : tt("Best · {0}", ttLow(cmp[1])),
       onHover: highlightEffort,
     });
     bindSlides(top);
@@ -1692,7 +1692,7 @@ async function renderActivity(id, col = null) {
   const fillSurfaceTile = () => {
     const box = root.querySelector("[data-surface-share]");
     if (!box) return;
-    box.innerHTML = `<h3 class="tile-title"${tileTip(TILE_TIPS.surface)}>${metricIcon("route", 18)}<span>Surface</span></h3>${surfaceShareHtml(surfaceData)}`;
+    box.innerHTML = `<h3 class="tile-title"${tileTip(TILE_TIPS.surface)}>${metricIcon("route", 18)}<span>${tt("Surface")}</span></h3>${surfaceShareHtml(surfaceData)}`;
     const d = chartX?.distance;
     box.querySelectorAll("[data-surface-kind]").forEach((el) => {
       el.onmouseenter = () => {
@@ -1744,7 +1744,7 @@ async function renderActivity(id, col = null) {
       saveUi("activity-charts", choice);
       charts.setSeries(visibleSeries());
       setTimeout(applySurface, 200);
-      root.querySelector('[data-badge-value="charts"]').textContent = `${visibleSeries().length} of ${available.length}`;
+      root.querySelector('[data-badge-value="charts"]').textContent = tt("{0} of {1}", visibleSeries().length, available.length);
     });
     applySurface(); // the map data may be here already
   };
@@ -1765,9 +1765,9 @@ async function renderActivity(id, col = null) {
   if (brief) {
     api(`activities/${id}/session`).then((x) => {
       // the columns: Before (the day, the night, the morning), The session and After
-      const cols = [["Before", typeof beforeSummary === "function" ? beforeSummary(x, a) : ""],
-        ["The session", typeof sessionSummary === "function" ? sessionSummary(x, a) : ""],
-        ["After", typeof afterSummary === "function" ? afterSummary(x, a) : ""]].filter(([, t]) => t);
+      const cols = [[tt("Before"), typeof beforeSummary === "function" ? beforeSummary(x, a) : ""],
+        [tt("The session"), typeof sessionSummary === "function" ? sessionSummary(x, a) : ""],
+        [tt("After"), typeof afterSummary === "function" ? afterSummary(x, a) : ""]].filter(([, t]) => t);
       if (!cols.length || !brief.isConnected) return;
       const html = (text) => esc(text).replace(/\uE000([drstl]):([^\uE001]*)\uE001([^\uE002]*)\uE002/g, (m, k, at, words) =>
         (k === "t" ? `<span class="sum-at" data-t="${at}">${words}</span>` : k === "l" ? `<a class="sum-link" href="${at}">${words}</a>` : words));
@@ -1803,7 +1803,7 @@ async function renderActivity(id, col = null) {
     route.charts = charts;
     const draw = () => drawActivityRoute(route);
     if (embedParts?.map !== false) showRouteMap("route-map", track.polyline, { offset: routeOffset }).then(() => { route.ready = true; bindRouteHover(route); draw(); newTilesCard(root, a, track); }).catch((e) => {
-      document.getElementById("route-map").outerHTML = state("Map unavailable: " + esc(e.message), "bad") + trackSvg(track.polyline);
+      document.getElementById("route-map").outerHTML = state(tt("Map unavailable: ") + esc(e.message), "bad") + trackSvg(track.polyline);
     });
     pickBadge("route-color", routeModeLabel, (v) => { route.mode = v; draw(); });
     const mapEl = document.getElementById("route-map");
@@ -1815,7 +1815,7 @@ async function renderActivity(id, col = null) {
       saveUi("activity-route-offset", routeOffset);
       setRouteOffset(routeOffset);
     });
-    pickBadge("route-km", (v) => (v === "off" ? "None" : `Every ${v} km`), (v) => { route.km = v === "off" ? 0 : Number(v); draw(); });
+    pickBadge("route-km", (v) => (v === "off" ? tt("None") : tt("Every {0} km", v)), (v) => { route.km = v === "off" ? 0 : Number(v); draw(); });
   }
   loadCompare();
   // Weather during the activity (Open-Meteo, cached after the first time): a widget on the map.
@@ -1843,7 +1843,7 @@ async function renderActivity(id, col = null) {
       fillSurfaceTile();
       applySurface();
       if (route) { route.surface = sf; if (route.mode === "surface") drawActivityRoute(route); }
-    }).catch(() => { const box = root.querySelector("[data-surface-share]"); if (box) box.querySelector(".hint").textContent = "Map data not available now."; });
+    }).catch(() => { const box = root.querySelector("[data-surface-share]"); if (box) box.querySelector(".hint").textContent = tt("Map data not available now."); });
   }
   if (!col) return null;
   return {
@@ -1921,23 +1921,23 @@ const DEVICE_ART = {
   app: `<rect x="18" y="4" width="28" height="56" rx="6" class="fill"/><rect x="22" y="12" width="20" height="38" rx="2" class="screen"/><path d="M27 34l4-8 4 6 3-4" class="accent-stroke"/>`,
   sensor: `<rect x="16" y="18" width="32" height="28" rx="10" class="fill"/><path d="M26 32h12M32 26v12"/>`,
 };
-const DEVICE_KIND_LABEL = { watch: "Watch", bike_computer: "Bike computer", app: "App", power_meter: "Power meter",
-  hr_strap: "Heart rate strap", trainer: "Smart trainer", radar: "Radar", light: "Bike light",
-  speed_cadence: "Speed / cadence sensor", foot_pod: "Foot pod", shifting: "Shifting", sensor: "Sensor",
-  scale: "Scale" };
+const DEVICE_KIND_LABEL = { watch: tt("Watch"), bike_computer: tt("Bike computer"), app: tt("App"), power_meter: tt("Power meter"),
+  hr_strap: tt("Heart rate strap"), trainer: tt("Smart trainer"), radar: tt("Radar"), light: tt("Bike light"),
+  speed_cadence: tt("Speed / cadence sensor"), foot_pod: tt("Foot pod"), shifting: tt("Shifting"), sensor: tt("Sensor"),
+  scale: tt("Scale") };
 const devicePic = (d) => `<div class="device-pic">${d.image ? `<img src="${esc(d.image)}" alt="">` : `<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${DEVICE_ART[d.kind] || DEVICE_ART.sensor}</svg>`}</div>`;
 // Hover texts of the tile titles on an activity: what it shows, then where it comes from.
 // Only where that is not obvious from the tile itself.
 const TILE_TIPS = {
-  laps: "The activity in pieces. Group: their length, or the watch's own laps.\nSource: the watch's laps, or cut by Trailbook from the recorded data.",
-  gear: "What recorded the activity, then the shoes or bike paired with it.\nSource: the activity file; shoes and bikes from Home Assistant or Garmin Connect.",
-  hr: "Share of the activity in each heart rate zone. Point at a zone: its time, and where it was.",
-  pzones: "Share of the activity in each power zone. Point at a zone: its time, and where it was.",
-  zonesSource: "Source: the watch's time in zones, with the watch's zone limits.",
-  surface: "Share of the route by road surface. Next to parallel roads it can pick the wrong one.\nSource: OpenStreetMap, matched to your GPS route.",
-  power: "The highest average power you held for each duration; stops count as 0 W. Dashed: your best of the period in Options › Compare with.\nSource: power of the activity file, computed by Trailbook.",
-  hrCurve: "The highest average heart rate you held for each duration. Dashed: your best of the period in Options › Compare with.\nSource: heart rate of the activity file, computed by Trailbook.",
-  efforts: "The best this activity had over each distance or time, next to your best of the year and of the compared period. Laurel: a new best. Point at a row: where it was.\nSource: computed by Trailbook from the recorded data.",
+  laps: tt("The activity in pieces. Group: their length, or the watch's own laps.\nSource: the watch's laps, or cut by Trailbook from the recorded data."),
+  gear: tt("What recorded the activity, then the shoes or bike paired with it.\nSource: the activity file; shoes and bikes from Home Assistant or Garmin Connect."),
+  hr: tt("Share of the activity in each heart rate zone. Point at a zone: its time, and where it was."),
+  pzones: tt("Share of the activity in each power zone. Point at a zone: its time, and where it was."),
+  zonesSource: tt("Source: the watch's time in zones, with the watch's zone limits."),
+  surface: tt("Share of the route by road surface. Next to parallel roads it can pick the wrong one.\nSource: OpenStreetMap, matched to your GPS route."),
+  power: tt("The highest average power you held for each duration; stops count as 0 W. Dashed: your best of the period in Options › Compare with.\nSource: power of the activity file, computed by Trailbook."),
+  hrCurve: tt("The highest average heart rate you held for each duration. Dashed: your best of the period in Options › Compare with.\nSource: heart rate of the activity file, computed by Trailbook."),
+  efforts: tt("The best this activity had over each distance or time, next to your best of the year and of the compared period. Laurel: a new best. Point at a row: where it was.\nSource: computed by Trailbook from the recorded data."),
 };
 const tileTip = (text) => ` data-tip="${esc(text)}"`;
 // The Gear tile: the activity's devices, then the shoes or bike paired with it (a.equipment,
@@ -1951,14 +1951,14 @@ function devicesHtml(a) {
   const equipment = a.equipment || [];
   if (!list.length && !equipment.length) return "";
   const text = (name, sub) => `<div class="device-text"><b>${esc(name)}</b><span title="${esc(sub)}">${esc(sub)}</span></div>`;
-  const devices = list.map((d) => `<div class="device">${devicePic(d)}${text(d.name || "Device", [d.maker, DEVICE_KIND_LABEL[d.kind]].filter(Boolean).join(" · "))}</div>`);
+  const devices = list.map((d) => `<div class="device">${devicePic(d)}${text(d.name || tt("Device"), [d.maker, DEVICE_KIND_LABEL[d.kind]].filter(Boolean).join(" · "))}</div>`);
   const paired = equipment.map((x) => {
     const inner = `${devicePic(x)}${text(x.label, EQ_KIND_LABEL[x.kind])}`;
     return CURRENT === a.person_id
-      ? `<a class="device plain-link" href="#/activities?${new URLSearchParams({ equipment: x.key })}" data-tip="Show its activities">${inner}</a>`
+      ? `<a class="device plain-link" href="#/activities?${new URLSearchParams({ equipment: x.key })}" data-tip="${tt("Show its activities")}">${inner}</a>`
       : `<div class="device">${inner}</div>`;
   });
-  return `<div class="card act-tile act-devices"><h3 class="tile-title"${tileTip(TILE_TIPS.gear)}>${metricIcon("watch", 18)}<span>Gear</span></h3><div class="devices">${devices.join("")}${paired.join("")}</div></div>`;
+  return `<div class="card act-tile act-devices"><h3 class="tile-title"${tileTip(TILE_TIPS.gear)}>${metricIcon("watch", 18)}<span>${tt("Gear")}</span></h3><div class="devices">${devices.join("")}${paired.join("")}</div></div>`;
 }
 
 // A segment ridden in the activity: title with its name (link), a Show segment badge and the
@@ -1969,10 +1969,10 @@ function segmentCardHtml(a, s, k) {
   const all = [s.effort, ...s.best, ...s.best_12m, ...s.previous];
   const opts = { power: all.some((e) => e.avg_power != null), thisId: s.effort.id, polyline: seg.polyline };
   const table = (title, list) => (list.length ? `<div class="act-seg-table"><h4>${title}</h4>${effortTable(list, a.category, opts)}</div>` : "");
-  return `<div class="card act-seg" data-seg-card="${k}"><div class="card-head"><h3 class="tile-title">${metricIcon("route", 18)}<span>Segment:</span><a href="#/segment/${seg.id}">${esc(seg.name || "Segment")}</a></h3>
+  return `<div class="card act-seg" data-seg-card="${k}"><div class="card-head"><h3 class="tile-title">${metricIcon("route", 18)}<span>${tt("Segment:")}</span><a href="#/segment/${seg.id}">${esc(seg.name || tt("Segment"))}</a></h3>
       <span class="hint">${km(seg.distance_m)}${seg.ascent_m ? ` · +${num(seg.ascent_m)} m` : ""}</span><span class="spacer"></span>
-      <div class="badges"><div class="badge-wrap"><button class="badge" data-go="#/segment/${seg.id}">Show segment</button></div></div></div>
-    ${table("Last", [s.effort, ...s.previous])}${table("Best", s.best)}${table("Best · last 12 months", s.best_12m)}</div>`;
+      <div class="badges"><div class="badge-wrap"><button class="badge" data-go="#/segment/${seg.id}">${tt("Show segment")}</button></div></div></div>
+    ${table(tt("Last"), [s.effort, ...s.previous])}${table(tt("Best"), s.best)}${table(tt("Best · last 12 months"), s.best_12m)}</div>`;
 }
 
 // Clock-style duration: 1:02:03, 4:12.
@@ -1998,12 +1998,12 @@ function zoneBars(a, kind) {
   const total = zones.reduce((s, x) => s + x.t, 0) + (lowFirst ? d.times[0] || 0 : 0);
   if (!total) return "";
   const max = Math.max(...zones.map((x) => x.t), 1);
-  const rng = (x, k) => (k === zones.length - 1 && x.hi >= 1000 ? `${num(x.lo)}+` : k === 0 && !x.lo ? `under ${num(x.hi)}` : `${num(x.lo)}–${num(x.hi)}`);
+  const rng = (x, k) => (k === zones.length - 1 && x.hi >= 1000 ? `${num(x.lo)}+` : k === 0 && !x.lo ? tt("under {0}", num(x.hi)) : `${num(x.lo)}–${num(x.hi)}`);
   return `<div class="zone-bars${kind === "power" ? " with-time" : ""}">${zones.map((x, k) => {
     const c = kind === "power" ? powerZoneColor(k + 1) : rampColor(ROUTE_SCALES[kind].stops, zones.length > 1 ? k / (zones.length - 1) : 0);
-    return `<div class="zone-row" style="--zc:${c}" data-zone="${kind}:${x.lo}:${x.hi}" data-tip="Zone ${k + 1} (${rng(x, k)} ${unitLabel}): ${x.t ? clock(x.t) : "no time"}"><span class="zone-name">Z${k + 1}</span>
+    return `<div class="zone-row" style="--zc:${c}" data-zone="${kind}:${x.lo}:${x.hi}" data-tip="${tt("Zone {0} ({1} {2}): {3}", k + 1, rng(x, k), unitLabel, x.t ? clock(x.t) : tt("no time"))}"><span class="zone-name">Z${k + 1}</span>
       <span class="zone-bar"><span style="width:${(x.t / max) * 100}%"></span></span>${kind === "power" ? `<span class="zone-time">${x.t ? clock(x.t) : "–"}</span>` : ""}<span class="zone-pct">${num((x.t / total) * 100)}%</span></div>`;
-  }).reverse().join("")}${lowFirst && d.times[0] / total >= 0.01 ? `<div class="zone-row zone-below" style="--zc:var(--muted)" data-tip="Below zone 1 (under ${num(b[0])} ${unitLabel}): ${clock(d.times[0])}">
+  }).reverse().join("")}${lowFirst && d.times[0] / total >= 0.01 ? `<div class="zone-row zone-below" style="--zc:var(--muted)" data-tip="${tt("Below zone 1 (under {0} {1}): {2}", num(b[0]), unitLabel, clock(d.times[0]))}">
       <span class="zone-name">–</span><span class="zone-bar"><span style="width:${Math.min(100, (d.times[0] / max) * 100)}%"></span></span>${kind === "power" ? `<span class="zone-time">${clock(d.times[0])}</span>` : ""}<span class="zone-pct">${num((d.times[0] / total) * 100)}%</span></div>` : ""}</div>`;
 }
 // The file had no time in zones (virtual rides): counted from the line, with the zones of the
@@ -2011,20 +2011,20 @@ function zoneBars(a, kind) {
 function computedZonesTip(a, kind) {
   let from = null;
   try { const z = JSON.parse(a.zones || "{}")[kind]; if (z?.computed) from = z.from; } catch { from = null; }
-  const source = from ? `Source: counted from the ${kind === "hr" ? "heart rate" : "power"} by Trailbook, with the zones of your activity of ${from.slice(0, 10)}.` : TILE_TIPS.zonesSource;
+  const source = from ? tt("Source: counted from the {0} by Trailbook, with the zones of your activity of {1}.", kind === "hr" ? tt("heart rate") : tt("power"), from.slice(0, 10)) : TILE_TIPS.zonesSource;
   return tileTip(`${TILE_TIPS[kind === "hr" ? "hr" : "pzones"]}
 ${source}`);
 }
 function hrZonesCard(a) {
   const bars = zoneBars(a, "hr");
   const tip = computedZonesTip(a, "hr");
-  return bars ? `<div class="card act-tile act-hr"><h3 class="tile-title"${tip}>${metricIcon("time_in_hr_zone", 18)}<span>Heart rate in zones</span></h3>${bars}</div>` : "";
+  return bars ? `<div class="card act-tile act-hr"><h3 class="tile-title"${tip}>${metricIcon("time_in_hr_zone", 18)}<span>${tt("Heart rate in zones")}</span></h3>${bars}</div>` : "";
 }
 // Road surface: outdoors only - a virtual route is an app's world, not a road.
 const hasSurface = (a) => Boolean(a.has_gps) && !a.activity_type?.startsWith("virtual_");
 // Road surface tile (filled when the map data arrives).
 function surfaceCardHtml(a) {
-  return hasSurface(a) ? `<div class="card act-tile act-surface" data-surface-share><h3 class="tile-title"${tileTip(TILE_TIPS.surface)}>${metricIcon("route", 18)}<span>Surface</span></h3><div class="hint">Loading map data…</div></div>` : "";
+  return hasSurface(a) ? `<div class="card act-tile act-surface" data-surface-share><h3 class="tile-title"${tileTip(TILE_TIPS.surface)}>${metricIcon("route", 18)}<span>${tt("Surface")}</span></h3><div class="hint">${tt("Loading map data…")}</div></div>` : "";
 }
 // Surface shares: one stacked bar in the surface hatching and the share of each kind.
 function surfaceShareHtml(sf) {
@@ -2037,13 +2037,13 @@ function surfaceShareHtml(sf) {
 // Power curve (rides: a power meter, not an estimate).
 function powerCard(a, efforts) {
   if (a.category !== "ride" || efforts.filter((e) => e.kind === "power").length < 2) return "";
-  return `<div class="card act-tile act-power"><h3 class="tile-title"${tileTip(TILE_TIPS.power)}>${metricIcon("power", 18)}<span>Power curve</span></h3>
+  return `<div class="card act-tile act-power"><h3 class="tile-title"${tileTip(TILE_TIPS.power)}>${metricIcon("power", 18)}<span>${tt("Power curve")}</span></h3>
     <div class="curve-box" data-power-curve></div></div>`;
 }
 // Power in zones: a small tile of its own (like Surface) with the zones as one bar.
 function powerZonesCard(a) {
   const strip = a.category === "ride" ? powerZoneStrip(a) : "";
-  return strip ? `<div class="card act-tile act-pzones"><h3 class="tile-title"${computedZonesTip(a, "power")}>${metricIcon("time_in_power_zone", 18)}<span>Power in zones</span></h3>${strip}</div>` : "";
+  return strip ? `<div class="card act-tile act-pzones"><h3 class="tile-title"${computedZonesTip(a, "power")}>${metricIcon("time_in_power_zone", 18)}<span>${tt("Power in zones")}</span></h3>${strip}</div>` : "";
 }
 // Time in power zones as one bar (as wide as the surface bar's tile allows): each zone its share
 // in fixed colours, Z1 grey … Z7 black; the share over a zone and its name under it only where
@@ -2070,7 +2070,7 @@ function powerZoneStrip(a) {
   const grid = parts.map((x) => `${x.share}fr`).join(" ");
   return `<div class="pz-strip" style="grid-template-columns:${grid}">
     ${parts.map((x) => `<span class="pz-pct" data-fit>${x.share >= PZ_LABEL_MIN ? `${num(x.share * 100)}%` : ""}</span>`).join("")}
-    ${parts.map((x, i) => `<span class="pz-seg${i ? "" : " first"}${i === parts.length - 1 ? " last" : ""}" style="--zc:${col(x)}" data-zone="power:${x.lo}:${x.hi}" data-tip="Zone ${x.k + 1} (${rng(x, x.k)} W): ${num(x.share * 100)} % · ${clock(x.t)}"></span>`).join("")}
+    ${parts.map((x, i) => `<span class="pz-seg${i ? "" : " first"}${i === parts.length - 1 ? " last" : ""}" style="--zc:${col(x)}" data-zone="power:${x.lo}:${x.hi}" data-tip="${tt("Zone {0} ({1} W): {2} % · {3}", x.k + 1, rng(x, x.k), num(x.share * 100), clock(x.t))}"></span>`).join("")}
     ${parts.map((x) => `<span class="pz-name" data-fit>${x.share >= PZ_LABEL_MIN ? `Z${x.k + 1}` : ""}</span>`).join("")}</div>`;
 }
 // The shares and zone names only where they fit with a little room; the others stay empty.
@@ -2089,8 +2089,8 @@ function fitZoneStrip(root) {
 function hrCurveCard(efforts, sparse = false) {
   if (efforts.filter((e) => e.kind === "hr").length < 2) return "";
   // the device recorded seldom (analysis.hr_sparse): why the curve ends early
-  const note = sparse ? `<span class="tile-note" data-tip="The device saved a heart rate value only every several seconds. A gap over 10 s breaks a stretch, so longer durations could not be measured.">Sparse recording: longer durations missing</span>` : "";
-  return `<div class="card act-tile act-power"><div class="slides"><div class="slide"><h3 class="tile-title"${tileTip(TILE_TIPS.hrCurve)}>${metricIcon("heart_rate", 18)}<span>Heart rate curve</span>${note}</h3>
+  const note = sparse ? `<span class="tile-note" data-tip="${tt("The device saved a heart rate value only every several seconds. A gap over 10 s breaks a stretch, so longer durations could not be measured.")}">${tt("Sparse recording: longer durations missing")}</span>` : "";
+  return `<div class="card act-tile act-power"><div class="slides"><div class="slide"><h3 class="tile-title"${tileTip(TILE_TIPS.hrCurve)}>${metricIcon("heart_rate", 18)}<span>${tt("Heart rate curve")}</span>${note}</h3>
     <div class="curve-box" data-hr-curve></div></div></div></div>`;
 }
 // Sliding tiles: dots switch, horizontal scroll (trackpad, touch) moves the dots.
@@ -2105,27 +2105,27 @@ function bindSlides(root) {
 // Best efforts: fastest time over each distance, the record in brackets (or a record badge);
 // hover = the stretch on the charts and the map.
 const LAUREL_SVG = `<svg class="laurel" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#c99a2e" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21c-4.5-1-7.5-5-7.5-10.5 0-2 .4-3.8 1-5.5"/><path d="M12 21c4.5-1 7.5-5 7.5-10.5 0-2-.4-3.8-1-5.5"/><path d="M5.2 8.5c-1.6-.4-2.6-1.6-2.8-3 1.5-.2 2.7.6 3.2 1.9M4.6 12.4c-1.6.1-2.9-.8-3.4-2.2 1.4-.5 2.8 0 3.6 1.2M5.6 16.1c-1.5.5-3 0-3.8-1.3 1.3-.8 2.8-.6 3.8.4M8 19c-1.3.9-2.9.8-3.9-.2 1-1.1 2.6-1.3 3.9-.6"/><path d="M18.8 8.5c1.6-.4 2.6-1.6 2.8-3-1.5-.2-2.7.6-3.2 1.9M19.4 12.4c1.6.1 2.9-.8 3.4-2.2-1.4-.5-2.8 0-3.6 1.2M18.4 16.1c1.5.5 3 0 3.8-1.3-1.3-.8-2.8-.6-3.8.4M16 19c1.3.9 2.9.8 3.9-.2-1-1.1-2.6-1.3-3.9-.6"/></svg>`;
-const EFFORT_NAMES = { 400: "400 m", 1000: "1 km", 1609.344: "1 mile", 5000: "5 km", 10000: "10 km", 20000: "20 km", 30000: "30 km",
-  21097.5: "Half marathon", 40000: "40 km", 42195: "Marathon", 50000: "50 km", 100000: "100 km" };
-const COMPARE_SHORT = { all: ["ATH", "All-time best"], year: ["YTD", "Best this year (from 1 January)"], "365d": ["12 mo", "Best in the last 12 months"],
-  "90d": ["3 mo", "Best in the last 3 months"], "30d": ["30 d", "Best in the last 30 days"] };
+const EFFORT_NAMES = { 400: "400 m", 1000: "1 km", 1609.344: tt("1 mile"), 5000: "5 km", 10000: "10 km", 20000: "20 km", 30000: "30 km",
+  21097.5: tt("Half marathon"), 40000: "40 km", 42195: tt("Marathon"), 50000: "50 km", 100000: "100 km" };
+const COMPARE_SHORT = { all: ["ATH", tt("All-time best")], year: ["YTD", tt("Best this year (from 1 January)")], "365d": [tt("12 mo"), tt("Best in the last 12 months")],
+  "90d": [tt("3 mo"), tt("Best in the last 3 months")], "30d": ["30 d", tt("Best in the last 30 days")] };
 // Tooltip of a record laurel: by how much the previous best ({value, date, days}) is beaten and
 // how long it stood. Times in seconds (lower is better), or watts with `isPower`.
 // isPower: higher is better, in W; "km": higher is better, a distance (the longest)
 // "kmh": higher is better, a speed in m/s (the top speed)
 function recordTip(tip, value, p, isPower) {
-  if (!p) return `${tip}: this activity, the first result`;
+  if (!p) return tt("{0}: this activity, the first result", tt(tip));
   const d = p.value - value;
   const fmt = (v) => (isPower === "km" ? km(v) : isPower === "kmh" ? kmh(v) : isPower === "m" ? meters(v) : isPower === "pct" ? `${num(v, 1)} %` : isPower ? watts(v) : clock(v));
-  const gain = isPower === "km" ? `${km(-d)} farther` : isPower === "m" ? `${meters(-d)} more` : isPower === "pct" ? `${num(-d, 1)} % steeper` : isPower === "kmh" ? `${kmh(-d)} faster` : isPower ? `${watts(-d)} more` : `${d < 60 ? `${num(d, d < 10 ? 1 : 0)} s` : clock(d)} faster`;
-  return `${tip}: this activity. ${gain} than ${fmt(p.value)} from ${p.date} (${num(p.days)} ${p.days === 1 ? "day" : "days"} earlier)`;
+  const gain = isPower === "km" ? tt("{0} farther", km(-d)) : isPower === "m" ? tt("{0} more", meters(-d)) : isPower === "pct" ? tt("{0} % steeper", num(-d, 1)) : isPower === "kmh" ? tt("{0} faster", kmh(-d)) : isPower ? tt("{0} more", watts(-d)) : tt("{0} faster", d < 60 ? `${num(d, d < 10 ? 1 : 0)} s` : clock(d));
+  return tt("{0}: this activity. {1} than {2} from {3} ({4} earlier)", tt(tip), tt(gain), fmt(p.value), p.date, ttn(p.days, "{0} day", "{0} days", num(p.days)));
 }
 // year: the activity's year - its column holds the best of that whole year ("YTD" this year)
 // indoor: an indoor ride (virtual, trainer) - its distances and top speed are records of their own
 function effortsCard(efforts, compareKey, category, segs = [], year = todayDay().slice(0, 4), indoor = false) {
   const ride = category === "ride";
   const thisYear = year === todayDay().slice(0, 4);
-  const yearTip = thisYear ? "Best this year" : `Best in ${year}`;
+  const yearTip = thisYear ? tt("Best this year") : tt("Best in {0}", year);
   // Distances (fastest time), then the longest distance ("Max"); on rides also the top speed
   // over 1 min and the best 20 min and 1 h power.
   // distances, then Distance, Ascent and Steepest side by side, Speed1m and Hour (Cooper), power
@@ -2142,13 +2142,13 @@ function effortsCard(efforts, compareKey, category, segs = [], year = todayDay()
   const better = (e, v, than) => than != null && (power(e) ? v >= than - 0.05 : v <= than + 0.05);
   const val = (e, v) => (e.kind === "ascent" ? meters(v) : e.kind === "grade" ? `${num(v, 1)} %` : longest(e) ? km(v) : e.kind === "speed" ? kmh(v) : power(e) ? watts(v) : clock(v));
   const speed = (e, t) => (power(e) ? "" : ride ? `${num((e.key / t) * 3.6, 1)} km/h` : `${clock(t / (e.key / 1000))} /km`);
-  const name = (e) => (e.kind === "grade" ? `<span data-tip="Steepest 1 km: the highest average grade over 1 km; altitude and distance jumps left out">Steepest</span>`
-    : e.kind === "ascent" ? `<span data-tip="Elevation gain of the whole activity">Ascent</span>`
-    : e.kind === "within" ? (e.key === 720 ? `<span data-tip="Longest distance run within 12 minutes (Cooper test)">Cooper</span>`
-      : `<span data-tip="Longest distance within ${durFull(e.key)}">Hour</span>`)
-    : longest(e) ? `<span data-tip="Longest distance in one activity">Distance</span>`
-    : e.kind === "speed" ? `<span data-tip="Top speed held for 1 minute (stretches with GPS jumps left out)">Speed1m</span>`
-    : power(e) ? (e.key === 1200 ? "Power20m" : "Power1h") : EFFORT_NAMES[e.key] || km(e.key));
+  const name = (e) => (e.kind === "grade" ? `<span data-tip="${tt("Steepest 1 km: the highest average grade over 1 km; altitude and distance jumps left out")}">${tt("Steepest")}</span>`
+    : e.kind === "ascent" ? `<span data-tip="${tt("Elevation gain of the whole activity")}">${tt("Ascent")}</span>`
+    : e.kind === "within" ? (e.key === 720 ? `<span data-tip="${tt("Longest distance run within 12 minutes (Cooper test)")}">${tt("Cooper")}</span>`
+      : `<span data-tip="${tt("Longest distance within {0}", durFull(e.key))}">${tt("Hour")}</span>`)
+    : longest(e) ? `<span data-tip="${tt("Longest distance in one activity")}">${tt("Distance")}</span>`
+    : e.kind === "speed" ? `<span data-tip="${tt("Top speed held for 1 minute (stretches with GPS jumps left out)")}">${tt("Speed1m")}</span>`
+    : power(e) ? (e.key === 1200 ? tt("Power20m") : tt("Power1h")) : EFFORT_NAMES[e.key] || km(e.key));
   // a past best: time and speed, or a laurel when this activity is that best
   // a past best links to its activity; the tooltip says when it was set
   const recLink = (txt, date, id, tip, cls = "") => (id ? `<a class="effort-rec plain-link ${cls}" href="#/activity/${id}" data-tip="${tip}${date ? `: ${date}` : ""}">${txt}</a>`
@@ -2164,10 +2164,10 @@ function effortsCard(efforts, compareKey, category, segs = [], year = todayDay()
     days: Math.round((Date.parse(s.effort.start_time_utc) - Date.parse(p.start_time_utc)) / 86400000) } : null);
   const segCell = (s, t, tip, b, p) => (t != null && s.effort.elapsed_s <= t + 0.05 ? `<span class="effort-rec effort-pb span2" data-tip="${recordTip(tip, s.effort.elapsed_s, segPrev(s, p), false)}">${LAUREL_SVG}</span>`
     : t != null ? `${recLink(clock(t), b?.start_time_utc ? localTime(b).slice(0, 10) : "", b?.activity_id, tip)}<span class="effort-speed">${segSpeed(s, t)}</span>` : `<span class="effort-rec">–</span><span></span>`);
-  const segRows = segs.map((s, k) => `<div class="effort effort-seg" data-seg-effort="${k}"><span class="effort-name" title="Segment: ${esc(s.segment.name || "Segment")}">${esc(s.segment.name || "Segment")}</span>
-      <b>${clock(s.effort.elapsed_s)}</b><span class="effort-speed">${segSpeed(s, s.effort.elapsed_s)}</span>${segCell(s, s.year_best, yearTip, s.year_best_effort, s.year_prev)}${segCell(s, s.all_best, "All-time best", s.all_best_effort, s.all_prev)}</div>`).join("");
-  return `<div class="card act-tile act-efforts"><h3 class="tile-title"${tileTip(TILE_TIPS.efforts + (indoor ? "\nIndoor rides: distances and top speed compared with indoor rides only, power with all rides." : ""))}>${LAUREL_SVG}<span>Best efforts${indoor ? " virtual" : ""}</span></h3>
-    <div class="efforts"><div class="effort effort-head"><span></span><span class="eh-now" data-tip="This activity">Activity</span><span class="eh-year" data-tip="${thisYear ? "Best this year: from 1 January to today" : `Best in the whole year ${year}`}">${thisYear ? "YTD" : year}</span><span class="eh-rec" data-tip="${long}">${short}</span></div>
+  const segRows = segs.map((s, k) => `<div class="effort effort-seg" data-seg-effort="${k}"><span class="effort-name" title="${tt("Segment: {0}", esc(s.segment.name || tt("Segment")))}">${esc(s.segment.name || tt("Segment"))}</span>
+      <b>${clock(s.effort.elapsed_s)}</b><span class="effort-speed">${segSpeed(s, s.effort.elapsed_s)}</span>${segCell(s, s.year_best, yearTip, s.year_best_effort, s.year_prev)}${segCell(s, s.all_best, tt("All-time best"), s.all_best_effort, s.all_prev)}</div>`).join("");
+  return `<div class="card act-tile act-efforts"><h3 class="tile-title"${tileTip(TILE_TIPS.efforts + (indoor ? tt("\nIndoor rides: distances and top speed compared with indoor rides only, power with all rides.") : ""))}>${LAUREL_SVG}<span>${tt("Best efforts")}${indoor ? tt(" virtual") : ""}</span></h3>
+    <div class="efforts"><div class="effort effort-head"><span></span><span class="eh-now" data-tip="${tt("This activity")}">${tt("Activity")}</span><span class="eh-year" data-tip="${thisYear ? tt("Best this year: from 1 January to today") : tt("Best in the whole year {0}", year)}">${thisYear ? tt("YTD") : year}</span><span class="eh-rec" data-tip="${long}">${short}</span></div>
     ${list.filter((e) => !power(e)).map((e) => row(e)).join("")}${segRows}${list.filter(power).map((e) => row(e)).join("")}</div></div>`;
   function row(e) {
     return `<div class="effort${better(e, e.value, e.record) ? " pb" : ""}" data-effort="${e.k}"><span class="effort-name">${name(e)}</span>
@@ -2188,18 +2188,18 @@ function setRouteOffset(on) {
 // them: a button; more: "Go to" with a button for each. Only in the person's own view (those pages are theirs).
 function goToHtml(a) {
   if (PAIR || CURRENT !== a.person_id) return "";
-  const to = [a.has_sleep && [slHref(a.day), "Night before", "Sleep before this activity"],
-    a.night_after && [slHref(a.night_after), "Night after", "Sleep after this activity"],
-    a.has_travel && [trDayHref(a.day), "Travel day", "Where you went that day"]].filter(Boolean);
-  if (to.length < 2) return to.map(([href, name]) => `<div class="badge-wrap"><button class="badge" data-go="${href}">Go to ${name.toLowerCase()}</button></div>`).join("");
-  return badgeHtml("goto", "Go to", "", { panel: `<div class="opt-panel goto-panel">${to.map(([href, name, hint]) =>
-    row(`${name}<small class="opt-hint">${hint}</small>`, `<button class="badge" data-go="${href}">Open</button>`)).join("")}</div>` });
+  const to = [a.has_sleep && [slHref(a.day), tt("Night before"), tt("Sleep before this activity")],
+    a.night_after && [slHref(a.night_after), tt("Night after"), tt("Sleep after this activity")],
+    a.has_travel && [trDayHref(a.day), tt("Travel day"), tt("Where you went that day")]].filter(Boolean);
+  if (to.length < 2) return to.map(([href, name]) => `<div class="badge-wrap"><button class="badge" data-go="${href}">${tt("Go to {0}", ttLow(name))}</button></div>`).join("");
+  return badgeHtml("goto", tt("Go to"), "", { panel: `<div class="opt-panel goto-panel">${to.map(([href, name, hint]) =>
+    row(`${name}<small class="opt-hint">${hint}</small>`, `<button class="badge" data-go="${href}">${tt("Open")}</button>`)).join("")}</div>` });
 }
 
 // Weather widget: sky icon and temperature, wind arrow (pointing where the wind blows) with
 // speed and direction, rain when there was some. Model data for the hour and the area.
-const WMO = [[0, "Clear", "sun"], [2, "Partly cloudy", "partly"], [3, "Overcast", "cloud"], [48, "Fog", "fog"],
-  [57, "Drizzle", "rain"], [67, "Rain", "rain"], [77, "Snow", "snow"], [82, "Showers", "rain"], [86, "Snow showers", "snow"], [99, "Thunderstorm", "storm"]];
+const WMO = [[0, tt("Clear"), "sun"], [2, tt("Partly cloudy"), "partly"], [3, tt("Overcast"), "cloud"], [48, tt("Fog"), "fog"],
+  [57, tt("Drizzle"), "rain"], [67, tt("Rain"), "rain"], [77, tt("Snow"), "snow"], [82, tt("Showers"), "rain"], [86, tt("Snow showers"), "snow"], [99, tt("Thunderstorm"), "storm"]];
 const SKY_SVG = {
   sun: `<circle cx="12" cy="12" r="4.2" fill="#f5b400"/><g stroke="#f5b400" stroke-width="1.8" stroke-linecap="round"><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></g>`,
   partly: `<circle cx="9" cy="9" r="3.6" fill="#f5b400"/><path d="M7.5 19h9.3a3.6 3.6 0 0 0 .3-7.2 5 5 0 0 0-9.6 1.4A2.9 2.9 0 0 0 7.5 19z" fill="#e8ecf2" stroke="#9aa3b2" stroke-width="1.3"/>`,
@@ -2214,8 +2214,8 @@ const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 // Air quality (European AQI, lower is better) as a pill: the fuller, the redder, burgundy
 // black past 100 (still seen on the dark tooltip). Its tooltip: six pollutants against the EU daily limits of 2030 (µg/m³), each bar up to
 // 150 % of its limit, so the limit is one dashed line through all of them.
-const AIR_LIMITS = [["pm2_5", "PM2.5", 25], ["pm10", "PM10", 45], ["no2", "NO₂", 50], ["o3", "O₃", 120], ["so2", "SO₂", 50], ["co", "CO", 4000]];
-const AIR_WORDS = [[20, "Good"], [40, "Fair"], [60, "Moderate"], [80, "Poor"], [100, "Very poor"], [Infinity, "Extremely poor"]];
+const AIR_LIMITS = [["pm2_5", tt("PM2.5"), 25], ["pm10", "PM10", 45], ["no2", tt("NO₂"), 50], ["o3", "O₃", 120], ["so2", tt("SO₂"), 50], ["co", "CO", 4000]];
+const AIR_WORDS = [[20, tt("Good")], [40, tt("Fair")], [60, tt("Moderate")], [80, tt("Poor")], [100, tt("Very poor")], [Infinity, tt("Extremely poor")]];
 const AIR_STOPS = [[0, [47, 158, 68]], [30, [116, 184, 22]], [50, [242, 178, 0]], [70, [224, 49, 49]], [90, [134, 20, 20]], [110, [104, 18, 44]]];
 function airColor(v) {
   const i = AIR_STOPS.findIndex(([at]) => v <= at);
@@ -2231,18 +2231,18 @@ function airTip(air, measuredOnly = false) {
     return `<div class="aq-row"><span>${name}</span><u><i style="width:${Math.min(100, (share / 1.5) * 100).toFixed(1)}%;background:${airColor(share * 60)}"></i></u><b>${v == null ? "–" : num(v, v < 10 ? 1 : 0)}</b></div>`;
   }).join("");
   const word = air.aqi == null ? "" : AIR_WORDS.find(([max]) => air.aqi <= max)[1];
-  return `<div class="aq-tip"><div class="aq-head"><b>${word ? `AQI ${num(air.aqi)} · ${word}` : "Air quality"}</b><small>µg/m³</small></div>${rows}<div class="aq-foot">Dashed: EU daily limit from 2030</div></div>`;
+  return `<div class="aq-tip"><div class="aq-head"><b>${word ? tt("AQI {0} · {1}", num(air.aqi), tt(word)) : tt("Air quality")}</b><small>µg/m³</small></div>${rows}<div class="aq-foot">${tt("Dashed: EU daily limit from 2030")}</div></div>`;
 }
 function weatherHtml(w) {
   const sky = WMO.find(([max]) => (w.code ?? 0) <= max) || WMO[WMO.length - 1];
   const temp = w.temp_min !== w.temp_max ? `${num(w.temp_min)}–${num(w.temp_max)} °C` : `${num(w.temp)} °C`;
   const from = w.wind_dir != null ? COMPASS[Math.round(w.wind_dir / 45) % 8] : "";
   // the arrow points where the wind blows (it comes from wind_dir)
-  return `<div class="wx" data-tip="Weather from Open-Meteo: ${sky[1].toLowerCase()}, wind from the ${from}${w.precip ? `, ${num(w.precip, 1)} mm of rain` : ""}; model data for the hour and the area (~10 km).">
+  return `<div class="wx" data-tip="${tt("Weather from Open-Meteo: {0}, wind from the {1}{2}; model data for the hour and the area (~10 km).", ttLow(sky[1]), from, w.precip ? tt(", {0} mm of rain", num(w.precip, 1)) : "")}">
     <svg class="wx-sky" viewBox="0 0 24 24" fill="none" aria-label="${sky[1]}">${SKY_SVG[sky[2]]}</svg>
     <span>${temp}${w.precip ? ` · ${num(w.precip, 1)} mm` : ""}</span>
     ${w.wind_speed != null ? `<span class="wx-wind"><svg viewBox="0 0 24 24" style="transform:rotate(${(w.wind_dir ?? 0) + 180}deg)"><path d="M12 3v16M12 3l-4.5 5M12 3l4.5 5" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>${num(w.wind_speed)} km/h</span>` : ""}
-    ${w.air?.aqi != null ? `<span class="wx-aqi" data-tip-html="${esc(airTip(w.air))}"><small>AQI</small>${airPill(w.air.aqi)}</span>` : ""}
+    ${w.air?.aqi != null ? `<span class="wx-aqi" data-tip-html="${esc(airTip(w.air))}"><small>${tt("AQI")}</small>${airPill(w.air.aqi)}</span>` : ""}
   </div>`;
 }
 
@@ -2295,12 +2295,12 @@ function bindRouteHover(route) {
 // Colour scales (low → high). HR: green to red like HR zones; power in the power zone colours
 // (grey, blue, green, yellow, red, violet, black).
 const ROUTE_SCALES = {
-  speed: { label: "Speed", unit: "km/h", f: (v) => v * 3.6, dec: 1, stops: ["#1e3a8a", "#2563eb", "#22d3ee", "#a3e635", "#facc15"] },
-  hr: { label: "Heart rate", unit: "bpm", f: (v) => v, dec: 0, stops: ["#2b9348", "#a7c957", "#f9c74f", "#f3722c", "#d00000"] },
-  power: { label: "Power", unit: "W", f: (v) => v, dec: 0, stops: ["#a3a9b3", "#4a90e2", "#43a047", "#f2c200", "#e53935", "#8e44ad", "#1f2126"] },
-  cadence: { label: "Cadence", unit: "", f: (v) => v, dec: 0, stops: ["#a3e635", "#2dd4bf", "#0d9488", "#0e7490", "#1e3a8a"] },
+  speed: { label: tt("Speed"), unit: "km/h", f: (v) => v * 3.6, dec: 1, stops: ["#1e3a8a", "#2563eb", "#22d3ee", "#a3e635", "#facc15"] },
+  hr: { label: tt("Heart rate"), unit: "bpm", f: (v) => v, dec: 0, stops: ["#2b9348", "#a7c957", "#f9c74f", "#f3722c", "#d00000"] },
+  power: { label: tt("Power"), unit: "W", f: (v) => v, dec: 0, stops: ["#a3a9b3", "#4a90e2", "#43a047", "#f2c200", "#e53935", "#8e44ad", "#1f2126"] },
+  cadence: { label: tt("Cadence"), unit: "", f: (v) => v, dec: 0, stops: ["#a3e635", "#2dd4bf", "#0d9488", "#0e7490", "#1e3a8a"] },
   // Altitude like a relief map: lowland green, hills yellow, mountains brown.
-  altitude: { label: "Altitude", unit: "m", f: (v) => v, dec: 0, any: true, stops: ["#1a9850", "#91cf60", "#fee08b", "#d8a35d", "#8c510a"] },
+  altitude: { label: tt("Altitude"), unit: "m", f: (v) => v, dec: 0, any: true, stops: ["#1a9850", "#91cf60", "#fee08b", "#d8a35d", "#8c510a"] },
 };
 // Laps: every 5 km for bikes and long activities, otherwise every km.
 const lapKmStep = (a) => (a.category === "ride" || (a.distance_m || 0) >= 40000 ? 5 : 1);
@@ -2316,13 +2316,13 @@ const ROUTE_ICON = { speed: "speed", hr: "avg_heart_rate", power: "power", caden
 const EASY_OVER_COLOR = "#b42318";
 // Climb categories (docs/MANUAL.md › Climbs): the cycling scale - length × grade, which is the
 // gain × 100 - at least 3 % over 500 m, for every sport; on foot also "Hill" below Cat 4.
-const CLIMB_CATS = [["HC", 800, "#7b2d8e"], ["Cat 1", 640, "#c2252d"], ["Cat 2", 320, "#e4572e"], ["Cat 3", 160, "#ee8a1f"], ["Cat 4", 80, "#c79a00"]];
+const CLIMB_CATS = [["HC", 800, "#7b2d8e"], [tt("Cat 1"), 640, "#c2252d"], [tt("Cat 2"), 320, "#e4572e"], [tt("Cat 3"), 160, "#ee8a1f"], [tt("Cat 4"), 80, "#c79a00"]];
 const CLIMB_HILL = { gain: 30, grade: 0.05, len: 200, color: "#4f9d56" };
 function climbCategory(gain, lenM, foot) {
   const grade = lenM > 0 ? gain / lenM : 0;
   const c = grade >= 0.03 && lenM >= 500 ? CLIMB_CATS.find(([, lo]) => gain >= lo) : null;
   if (c) return { name: c[0], color: c[2] };
-  return foot && gain >= CLIMB_HILL.gain && grade >= CLIMB_HILL.grade && lenM >= CLIMB_HILL.len ? { name: "Hill", color: CLIMB_HILL.color } : null;
+  return foot && gain >= CLIMB_HILL.gain && grade >= CLIMB_HILL.grade && lenM >= CLIMB_HILL.len ? { name: tt("Hill"), color: CLIMB_HILL.color } : null;
 }
 // Intervals on the map: work bouts and recoveries (warm-up and cool-down are recoveries too).
 const INTERVAL_MAP_COLOR = { work: "#f2552c", rest: "#9aa3b2" };
@@ -2334,10 +2334,10 @@ const surfaceMapColor = (k) => (document.documentElement.dataset.theme === "dark
 // Outline of lines, dots and markers on maps: white on light maps, near black on dark ones.
 const mapHalo = () => cssVar("--map-halo") || "#fff";
 const routeModeIcon = (k) => (ROUTE_ICON[k] ? metricIcon(ROUTE_ICON[k], 16) : "");
-const routeModeLabel = (k) => (k === "plain" ? "None" : `<span class="badge-metric">${routeModeIcon(k)}${k === "surface" ? "Surface" : k === "intervals" ? "Intervals" : ROUTE_SCALES[k].label}</span>`);
+const routeModeLabel = (k) => (k === "plain" ? tt("None") : `<span class="badge-metric">${routeModeIcon(k)}${k === "surface" ? tt("Surface") : k === "intervals" ? tt("Intervals") : ROUTE_SCALES[k].label}</span>`);
 
 // ---- Laps: grouped by n, header icons, columns without data hidden --------------------
-const lapsLabel = (n) => (n === "device" ? "Device laps" : `Every ${n} km`);
+const lapsLabel = (n) => (n === "device" ? tt("Device laps") : tt("Every {0} km", n));
 // Laps of 1 km to group by n km: the device auto-laps when they are 1 km long, else cut from
 // the streams (distance, time, heart rate, power, cadence). Device laps that are something else
 // (manual laps, workout steps) stay available as their own choice.
@@ -2408,15 +2408,15 @@ function lapsTable(a, src, n) {
   const showInt = device && new Set(src.device.map((l) => l.intensity)).size > 1;
   const cols = [
     ["", device ? "#" : "km", false, (r) => r.label],
-    ["distance_total", "Distance", true, (r) => km(r.distance_m)],
-    ["timer_time", "Time", true, (r) => dur(r.timer_s)],
-    has("distance_m") && (ride ? ["speed", "Speed", true, (r) => (r.distance_m && r.avg_speed ? `${num(r.avg_speed * 3.6, 1)} km/h` : "–")]
-      : ["avg_pace", "Pace", true, (r) => (r.distance_m ? pace(r.avg_speed) : "–")]),
-    has("avg_hr") && ["avg_heart_rate", "Avg HR", true, (r) => bpm(r.avg_hr)],
-    has("max_hr") && ["max_heart_rate", "Max HR", true, (r) => bpm(r.max_hr)],
-    has("avg_power") && ["avg_power", "Avg power", true, (r) => watts(r.avg_power)],
-    has("avg_cadence") && ["avg_cadence", "Cadence", true, (r) => cadence(r.avg_cadence, a.category)],
-    showInt && ["intensity_factor", "Intensity", false, (r) => esc(r.intensity)],
+    ["distance_total", tt("Distance"), true, (r) => km(r.distance_m)],
+    ["timer_time", tt("Time"), true, (r) => dur(r.timer_s)],
+    has("distance_m") && (ride ? ["speed", tt("Speed"), true, (r) => (r.distance_m && r.avg_speed ? `${num(r.avg_speed * 3.6, 1)} km/h` : "–")]
+      : ["avg_pace", tt("Pace"), true, (r) => (r.distance_m ? pace(r.avg_speed) : "–")]),
+    has("avg_hr") && ["avg_heart_rate", tt("Avg HR"), true, (r) => bpm(r.avg_hr)],
+    has("max_hr") && ["max_heart_rate", tt("Max HR"), true, (r) => bpm(r.max_hr)],
+    has("avg_power") && ["avg_power", tt("Avg power"), true, (r) => watts(r.avg_power)],
+    has("avg_cadence") && ["avg_cadence", tt("Cadence"), true, (r) => cadence(r.avg_cadence, a.category)],
+    showInt && ["intensity_factor", tt("Intensity"), false, (r) => esc(r.intensity)],
   ].filter(Boolean);
   return `<div class="scroll"><table class="data" data-spread><thead><tr>${cols.map(([i, l, nm]) => thIcon(i, l, nm)).join("")}</tr></thead>
     <tbody>${rows.map((r) => `<tr>${cols.map(([, , nm, f]) => `<td class="${nm ? "num" : ""}">${f(r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
@@ -2470,7 +2470,7 @@ function drawActivityRoute(route) {
                       geometry: { type: "LineString", coordinates: [pts[i - 1].p, pts[i].p] } });
     }
     const kinds = SURFACE_KINDS.filter((k) => route.surface.shares?.[k]);
-    legend.innerHTML = `<span class="route-legend-title">Surface</span><div class="route-legend-kinds">${kinds.map((k) =>
+    legend.innerHTML = `<span class="route-legend-title">${tt("Surface")}</span><div class="route-legend-kinds">${kinds.map((k) =>
       `<span><i style="background:${surfaceMapColor(k)}"></i>${SURFACE_LABEL[k]}</span>`).join("")}</div>`;
   }
   else if (route.mode === "intervals" && route.sections && pts.length > 1) {
@@ -2490,8 +2490,8 @@ function drawActivityRoute(route) {
       features.push({ type: "Feature", properties: { c: INTERVAL_MAP_COLOR[work[k] ? "work" : "rest"] },
                       geometry: { type: "LineString", coordinates: [pts[i - 1].p, pts[i].p] } });
     }
-    legend.innerHTML = `<span class="route-legend-title">Intervals</span><div class="route-legend-kinds">
-      <span><i style="background:${INTERVAL_MAP_COLOR.work}"></i>Work</span><span><i style="background:${INTERVAL_MAP_COLOR.rest}"></i>Recovery</span></div>`;
+    legend.innerHTML = `<span class="route-legend-title">${tt("Intervals")}</span><div class="route-legend-kinds">
+      <span>${tt("<i style=\"background:{0}\"></i>Work", INTERVAL_MAP_COLOR.work)}</span><span>${tt("<i style=\"background:{0}\"></i>Recovery", INTERVAL_MAP_COLOR.rest)}</span></div>`;
   }
   else if (scale && pts.length > 1) {
     const vals = pts.map((x) => x.v).filter((v) => v != null && (scale.any || v > 0)).sort((x, y) => x - y);
@@ -2563,7 +2563,7 @@ function loadMapLibre() {
     const js = document.createElement("script");
     js.src = assetUrl("map-script");
     js.onload = () => resolve(window.maplibregl);
-    js.onerror = () => reject(new Error("Map library failed to load"));
+    js.onerror = () => reject(new Error(tt("Map library failed to load")));
     document.head.appendChild(js);
   });
   return maplibreReady;
@@ -2581,14 +2581,14 @@ let BASEMAPS = null;
 // Light tones first, then dark ones. The soft dark tones lift the blacks and lower the
 // contrast, so the map stays calm and routes on top stand out.
 const BASE_TONES = [
-  ["faded", "Faded light", { "raster-saturation": -0.8, "raster-brightness-min": 0.3, "raster-contrast": -0.2 }],
-  ["original", "Original colours", {}],
-  ["muted", "Muted", { "raster-saturation": -0.55 }],
-  ["grayscale", "Grayscale", { "raster-saturation": -1 }],
-  ["soft-dark", "Soft dark", { "raster-saturation": -0.85, "raster-brightness-min": 0.1, "raster-brightness-max": 0.42, "raster-contrast": -0.25 }],
-  ["slate", "Slate", { "raster-saturation": -0.6, "raster-hue-rotate": 200, "raster-brightness-min": 0.12, "raster-brightness-max": 0.45, "raster-contrast": -0.3 }],
-  ["dusk", "Dusk", { "raster-saturation": -0.45, "raster-brightness-min": 0.08, "raster-brightness-max": 0.5, "raster-contrast": -0.35 }],
-  ["dark", "Dark (high contrast)", { "raster-saturation": -1, "raster-brightness-max": 0.32, "raster-contrast": 0.15 }],
+  ["faded", tt("Faded light"), { "raster-saturation": -0.8, "raster-brightness-min": 0.3, "raster-contrast": -0.2 }],
+  ["original", tt("Original colours"), {}],
+  ["muted", tt("Muted"), { "raster-saturation": -0.55 }],
+  ["grayscale", tt("Grayscale"), { "raster-saturation": -1 }],
+  ["soft-dark", tt("Soft dark"), { "raster-saturation": -0.85, "raster-brightness-min": 0.1, "raster-brightness-max": 0.42, "raster-contrast": -0.25 }],
+  ["slate", tt("Slate"), { "raster-saturation": -0.6, "raster-hue-rotate": 200, "raster-brightness-min": 0.12, "raster-brightness-max": 0.45, "raster-contrast": -0.3 }],
+  ["dusk", tt("Dusk"), { "raster-saturation": -0.45, "raster-brightness-min": 0.08, "raster-brightness-max": 0.5, "raster-contrast": -0.35 }],
+  ["dark", tt("Dark (high contrast)"), { "raster-saturation": -1, "raster-brightness-max": 0.32, "raster-contrast": 0.15 }],
 ];
 
 // ---- saved map settings -------------------------------------------------------------
@@ -2600,7 +2600,7 @@ const RAMPS = {
   viridis: ["#440154", "#3b528b", "#21918c", "#5ec962", "#fde725"],
   magma: ["#1c1044", "#6b1d81", "#c63d73", "#fb8761", "#fcfdbf"],
 };
-const TILE_SIZES = [[13, "Squares"], [14, "Explorer tiles"]];
+const TILE_SIZES = [[13, tt("Squares")], [14, tt("Explorer tiles")]];
 
 function defaultMapSettings() {
   return {
@@ -2680,14 +2680,14 @@ function baseStyle(mapSettings) {
 }
 
 // Trails: marked routes of Waymarked Trails over the base map (basemap.OVERLAYS `trails-<kind>`).
-const TRAILS = [["none", "None"], ["hiking", "Hiking"], ["cycling", "Cycling"], ["mtb", "MTB"]];
-const TRAILS_ATTRIBUTION = "Trails © waymarkedtrails.org";
+const TRAILS = [["none", tt("None")], ["hiking", tt("Hiking")], ["cycling", tt("Cycling")], ["mtb", "MTB"]];
+const TRAILS_ATTRIBUTION = tt("Trails © waymarkedtrails.org");
 
 // Relief: elevation tiles (Terrain Tiles, open data; basemap.OVERLAYS) through the server's
 // tile cache. Interactive maps shade them themselves (a hillshade layer); the static route
 // maps (staticMap) get the shading drawn here on a canvas, one image per tile, kept for the visit.
 const RELIEF_MAX_Z = 15;
-const RELIEF_ATTRIBUTION = "Relief: Terrain Tiles (Mapzen, AWS Open Data)";
+const RELIEF_ATTRIBUTION = tt("Relief: Terrain Tiles (Mapzen, AWS Open Data)");
 const RELIEF_CACHE = new Map();
 function reliefShade(z, x, y) { // a canvas of the shading of elevation tile z/x/y (a promise)
   const key = `${z}/${x}/${y}`;
@@ -2778,7 +2778,11 @@ async function createMap(container, mapSettings, opts = {}) {
   // The Map tab (keepTone) shows exactly the tone of its options; a Home Assistant card's route
   // map may give its own `tone`.
   const tone = () => (keepTone ? mapTone(mapSettings) : validTone(mapSettings.tone) ? mapSettings.tone : routeTone());
-  const map = new ml.Map({ container, style: baseStyle({ ...mapSettings, tone: tone() }), attributionControl: false,
+  // the titles of the buttons MapLibre draws
+  const locale = { "NavigationControl.ZoomIn": tt("Zoom in"), "NavigationControl.ZoomOut": tt("Zoom out"),
+    "FullscreenControl.Enter": tt("Enter fullscreen"), "FullscreenControl.Exit": tt("Exit fullscreen"), "Map.Title": tt("Map"),
+    "AttributionControl.ToggleAttribution": tt("Map data sources") };
+  const map = new ml.Map({ container, locale, style: baseStyle({ ...mapSettings, tone: tone() }), attributionControl: false,
                                        fadeDuration: 0, ...start, ...opts });
   if (extra) EXTRA_MAPS.push(map); else activeMap = map;
   // Light / dark switched while the map is open: the base tone and the outlines follow.
@@ -2822,7 +2826,7 @@ class MapResetControl {
   onAdd(map) {
     this.map = map;
     this.el = Object.assign(document.createElement("div"), { className: "maplibregl-ctrl maplibregl-ctrl-group map-reset", hidden: true });
-    this.el.innerHTML = `<button type="button" title="Reset view">${REFRESH_SVG}</button>`;
+    this.el.innerHTML = `<button type="button" title="${tt("Reset view")}">${REFRESH_SVG}</button>`;
     this.el.firstChild.onclick = () => map.easeTo({ ...this.start, duration: 450 });
     map.on("moveend", () => this.check());
     return this.el;
@@ -3008,7 +3012,7 @@ function densify(tracks) {
 
 // One level below a tab (an activity, a segment…): a square back button left of the page
 // header on wide screens; on narrow ones it folds above the header as a text link.
-const backLink = (href, label) => `<a class="back" href="${href}" title="Back to ${esc(label)}" aria-label="Back to ${esc(label)}">
+const backLink = (href, label) => `<a class="back" href="${href}" title="${tt("Back to {0}", esc(label))}" aria-label="${tt("Back to {0}", esc(label))}">
   <span class="back-box">${ICON.back}</span><span class="back-text">${ICON.chevLeft}<span>${esc(label)}</span></span></a>`;
 // The pages walked through in this window, oldest first, for backFrom: a page opened again cuts
 // the trail back to it, so Back (the button or the browser's) never goes in circles.
@@ -3019,8 +3023,8 @@ function noteTrail(hash) {
 }
 // the page of one night is a level of its own below the Sleep tabs
 const pageKind = (hash) => (hash.startsWith("#/sleep/night/") ? "night" : hash.startsWith("#/travels/day/") ? "tday" : hash.startsWith("#/health/entry/") ? "hentry" : hash.replace(/^#\//, "").split(/[/?]/)[0]);
-const PAGE_NAMES = { home: "Home", segment: "Segment", settings: "Settings", manual: "Manual", ha: "Home Assistant" };
-const TAB_NAMES = [["#/health/list", "Health list"], ["#/health", "Health overview"], ["#/travels/list", "Travels list"], ["#/travels", "Travels"], ["#/sleep/list", "Sleep list"], ["#/sleep", "Sleep overview"], ["#/wellbeing/recovery", "Stress & recovery"]];
+const PAGE_NAMES = { home: tt("Home"), segment: tt("Segment"), settings: tt("Settings"), manual: tt("Manual"), ha: "Home Assistant" };
+const TAB_NAMES = [["#/health/list", tt("Health list")], ["#/health", tt("Health overview")], ["#/travels/list", tt("Travels list")], ["#/travels", tt("Travels")], ["#/sleep/list", tt("Sleep list")], ["#/sleep", tt("Sleep overview")], ["#/wellbeing/recovery", tt("Stress & recovery")]];
 // A back link to where the person came from: the latest page of the trail of another kind than
 // `own` (Previous / Next stay on one level); none (a direct link, a reload): `href`.
 function backFrom(own, href, label) {
@@ -3034,8 +3038,8 @@ function backFrom(own, href, label) {
 // view switch (Tiles / List). Newer on the left, older on the right, like the newest-first
 // list. A missing side is left out.
 const prevNextHtml = (prev, next, what = "activity") => (prev || next ? `<div class="switch" role="group">
-  ${next ? `<button data-go="${next}" title="Next ${what}">${ICON.chevLeft}<span>Next</span></button>` : ""}
-  ${prev ? `<button data-go="${prev}" title="Previous ${what}"><span>Previous</span>${ICON.chevRight}</button>` : ""}</div>` : "");
+  ${next ? `<button data-go="${next}" title="${tt("Next {0}", tt(what))}">${ICON.chevLeft}<span>${tt("Next")}</span></button>` : ""}
+  ${prev ? `<button data-go="${prev}" title="${tt("Previous {0}", tt(what))}"><span>${tt("Previous")}</span>${ICON.chevRight}</button>` : ""}</div>` : "");
 
 function pageHead(title, badges = "", right = "") {
   return `<div class="page-head"><h2>${title}</h2><div class="badges">${badges}</div><span class="spacer"></span>${right}</div>`;
@@ -3123,13 +3127,13 @@ const optCheck = (name, on, label, title = "") =>
   `<label class="opt" ${title ? `title="${esc(title)}"` : ""}><input type="checkbox" name="${name}" ${on ? "checked" : ""}><span>${label}</span></label>`;
 const colorPickerOld = (name, current) => `<div class="swatch-row">${COLOR_PRESETS.map((c) =>
     `<button class="swatch ${c.toLowerCase() === String(current).toLowerCase() ? "active" : ""}" style="background:${c}" data-color="${name}" data-value="${c}" aria-label="${c}"></button>`).join("")}
-    <label class="swatch custom" title="Any colour"><input type="color" name="${name}" value="${esc(current)}"></label></div>`;
+    <label class="swatch custom" title="${tt("Any colour")}"><input type="color" name="${name}" value="${esc(current)}"></label></div>`;
 const rampPickerOld = (name, current) => `<div class="ramp-list">${Object.entries(RAMPS).map(([k, cols]) =>
     `<button class="ramp ${k === current ? "active" : ""}" data-ramp="${name}" data-value="${k}" title="${k}" style="background:linear-gradient(90deg,${cols.join(",")})"></button>`).join("")}</div>`;
 const colorPicker = (name, current) => `<div class="swatch-row small">${COLOR_PRESETS.map((c) =>
     `<button class="swatch ${c.toLowerCase() === String(current).toLowerCase() ? "active" : ""}" style="background:${c}" data-color="${name}" data-value="${c}" aria-label="${c}"></button>`).join("")}
-    <label class="swatch custom" title="Any colour"><input type="color" name="${name}" value="${esc(current)}"></label></div>`;
-const RAMP_LABELS = { fire: "Fire", ice: "Ice", viridis: "Viridis", magma: "Magma" };
+    <label class="swatch custom" title="${tt("Any colour")}"><input type="color" name="${name}" value="${esc(current)}"></label></div>`;
+const RAMP_LABELS = { fire: tt("Fire"), ice: tt("Ice"), viridis: tt("Viridis"), magma: tt("Magma") };
 // All options visible, one chosen (radio-like list); `extra(value)` adds e.g. a gradient bar.
 const pickList = (name, options, current, extra = () => "", icon = () => "") => `<div class="pick-list" role="radiogroup">${options.map(([v, l]) =>
   `<button type="button" role="radio" aria-checked="${String(v) === String(current)}" class="pick-item ${String(v) === String(current) ? "on" : ""}" data-pick="${name}" data-value="${esc(v)}"><span class="pick-dot"></span>${icon(v)}<span class="pick-label">${esc(l)}</span>${extra(v)}</button>`).join("")}</div>`;
@@ -3195,18 +3199,18 @@ async function renderHeatmap(params) {
     TIME_RANGE = { ...TIME_RANGE, years: [...new Set([...(TIME_RANGE.years || []), ...have.years])].sort().reverse() };
     if (isTravelLayer(s.layer)) { await loadHeatTravel(params); heatLayerTracks(); }
   }
-  const layers = [["heatmap", `${ICON_HEAT}<span>Sports heatmap</span>`], ["tiles", `${ICON_GRID}<span>Sports tiles</span>`],
-    ...(travels ? [["travel", `${ICON_HEAT}<span>Travel map</span>`], ["alltiles", `${ICON_GRID}<span>All tiles</span>`]] : [])];
+  const layers = [["heatmap", `${ICON_HEAT}<span>${tt("Sports heatmap")}</span>`], ["tiles", `${ICON_GRID}<span>${tt("Sports tiles")}</span>`],
+    ...(travels ? [["travel", `${ICON_HEAT}<span>${tt("Travel map")}</span>`], ["alltiles", `${ICON_GRID}<span>${tt("All tiles")}</span>`]] : [])];
 
   view.innerHTML = `<div class="heat-wrap">
       <div id="map" class="heat-map"></div>
       <div class="heat-overlay"><div class="heat-column">
-        <div class="float-bar">${pageHead("Map", `
+        <div class="float-bar">${pageHead(tt("Map"), `
           ${timeBadge(params)}<span data-for="heatmap tiles">${typeBadge(params)}</span>${travels ? `<span data-for="travel">${trModeBadge(params, trCounts)}</span>` : ""}
-          ${badgeHtml("settings", "Options", "", { panel: "<div data-settings></div>" })}
-          <button class="badge ${s.kpis ? "on" : ""}" data-kpis>Summary</button>
-          <button class="badge ${heat.countries ? "on" : ""}" data-countries title="Colour the visited countries">Countries</button>
-          ${travels ? `<button class="badge ${heat.byType ? "on" : ""}" data-for="travel" data-bytype title="A colour for each way of travel">Colour by type</button>` : ""}`,
+          ${badgeHtml("settings", tt("Options"), "", { panel: "<div data-settings></div>" })}
+          <button class="badge ${s.kpis ? "on" : ""}" data-kpis>${tt("Summary")}</button>
+          <button class="badge ${heat.countries ? "on" : ""}" data-countries title="${tt("Colour the visited countries")}">${tt("Countries")}</button>
+          ${travels ? `<button class="badge ${heat.byType ? "on" : ""}" data-for="travel" data-bytype title="${tt("A colour for each way of travel")}">${tt("Colour by type")}</button>` : ""}`,
           switchHtml("layer", layers, s.layer))}</div>
         <div id="heat-kpis" ${s.kpis ? "" : "hidden"}></div>
       </div></div>
@@ -3316,37 +3320,37 @@ function heatTone(M) {
 function renderSettingsPanel() {
   const s = heat.settings, M = s.map, H = s.heatmap, T = s.tiles;
   const lat = heat.map ? heat.map.getCenter().lat : 52;
-  const srcLabel = baseSource(M.source)?.label.split(" (")[0] || "None";
+  const srcLabel = baseSource(M.source)?.label.split(" (")[0] || tt("None");
   const panelTone = heatTone(M), toneLabel = BASE_TONES.find(([k]) => k === panelTone)[1];
   const sizeLabel = (TILE_SIZES.find(([z]) => z === T.zoom) || TILE_SIZES[1])[1];
-  const styleLabel = { density: "Density", coverage: "Coverage", glow: "Heat glow" }[H.style];
+  const styleLabel = { density: tt("Density"), coverage: tt("Coverage"), glow: tt("Heat glow") }[H.style];
   const glow = H.style === "glow", byVisits = T.style === "heat";
-  const mapBody = row("Base map", pickList("map.source", [...(BASEMAPS || []).map((b) => [b.key, b.label]), ["none", "None"]], M.source === "none" ? "none" : baseSource(M.source)?.key))
-    + row(`Colours<small class="opt-hint">For the ${heat.theme || themeKey()} theme.</small>`, pickList("map.tone", BASE_TONES.map(([k, l]) => [k, l]), panelTone))
-    + row("Relief", pickList("map.relief", [["off", "Off"], ["on", "On — hills shaded"]], M.relief))
-    + row("Trails", pickList("map.trails", TRAILS, M.trails || "none"));
-  const heatBody = row("Style", pickList("heatmap.style", [["density", "Density — overlaps get stronger"], ["coverage", "Coverage — solid lines"], ["glow", "Heat glow — colour gradient"]], H.style))
-    + (heat.pair ? heat.pair.map((id, i) => row(`Line colour<small class="opt-hint">${esc(personLabel(id))}</small>`, colorPicker(`heatmap.pair${i}`, heatPairColor(id)), glow)).join("")
-      : row("Line colour", colorPicker("heatmap.color", H.color), glow))
-    + (heat.isAll && !heat.pair ? row("People", checkCtl("heatmap.perPerson", H.perPerson, "A colour per person"), glow ? "Not used by Heat glow" : "") : "")
-    + row("Gradient", rampPicker("heatmap.ramp", H.ramp), !glow)
-    + row("Line width", `<input type="range" min="1" max="6" step="0.5" value="${H.width}" name="heatmap.width">`)
-    + row("Overlap", `<input type="range" min="0.1" max="0.9" step="0.05" value="${H.intensity}" name="heatmap.intensity">`);
-  const tilesBody = row("Tile size", pickList("tiles.zoom", TILE_SIZES.map(([z, l]) => [z, `${l} · ${num(tileWidthKm(z, lat), 1)} km`]), T.zoom))
-    + row("Style", pickList("tiles.style", [["coverage", "Coverage"], ["heat", "By number of visits"]], T.style))
-    + row("Tile colour", colorPicker("tiles.color", T.color), byVisits)
-    + row("Gradient", rampPicker("tiles.ramp", T.ramp), !byVisits)
-    + row("Display", pickList("tiles.display", [["grid", "Single tiles"], ["area", "One area"]], T.display))
-    + row("Highlights", `<div class="checks">${checkCtl("tiles.square", T.square, "Max square", "Largest square made only of visited tiles")}
-        ${checkCtl("tiles.cluster", T.cluster, "Cluster", "Largest connected group of tiles with visited tiles on all four sides")}
-        ${checkCtl("tiles.routes", T.routes, "Routes")}</div>`)
+  const mapBody = row(tt("Base map"), pickList("map.source", [...(BASEMAPS || []).map((b) => [b.key, b.label]), ["none", tt("None")]], M.source === "none" ? "none" : baseSource(M.source)?.key))
+    + row(`${tt("Colours")}<small class="opt-hint">${tt("For the {0} theme.", heat.theme || themeKey())}</small>`, pickList("map.tone", BASE_TONES.map(([k, l]) => [k, l]), panelTone))
+    + row(tt("Relief"), pickList("map.relief", [["off", tt("Off")], ["on", tt("On — hills shaded")]], M.relief))
+    + row(tt("Trails"), pickList("map.trails", TRAILS, M.trails || "none"));
+  const heatBody = row(tt("Style"), pickList("heatmap.style", [["density", tt("Density — overlaps get stronger")], ["coverage", tt("Coverage — solid lines")], ["glow", tt("Heat glow — colour gradient")]], H.style))
+    + (heat.pair ? heat.pair.map((id, i) => row(`${tt("Line colour")}<small class="opt-hint">${esc(personLabel(id))}</small>`, colorPicker(`heatmap.pair${i}`, heatPairColor(id)), glow)).join("")
+      : row(tt("Line colour"), colorPicker("heatmap.color", H.color), glow))
+    + (heat.isAll && !heat.pair ? row(tt("People"), checkCtl("heatmap.perPerson", H.perPerson, tt("A colour per person")), glow ? tt("Not used by Heat glow") : "") : "")
+    + row(tt("Gradient"), rampPicker("heatmap.ramp", H.ramp), !glow)
+    + row(tt("Line width"), `<input type="range" min="1" max="6" step="0.5" value="${H.width}" name="heatmap.width">`)
+    + row(tt("Overlap"), `<input type="range" min="0.1" max="0.9" step="0.05" value="${H.intensity}" name="heatmap.intensity">`);
+  const tilesBody = row(tt("Tile size"), pickList("tiles.zoom", TILE_SIZES.map(([z, l]) => [z, `${l} · ${num(tileWidthKm(z, lat), 1)} km`]), T.zoom))
+    + row(tt("Style"), pickList("tiles.style", [["coverage", tt("Coverage")], ["heat", tt("By number of visits")]], T.style))
+    + row(tt("Tile colour"), colorPicker("tiles.color", T.color), byVisits)
+    + row(tt("Gradient"), rampPicker("tiles.ramp", T.ramp), !byVisits)
+    + row(tt("Display"), pickList("tiles.display", [["grid", tt("Single tiles")], ["area", tt("One area")]], T.display))
+    + row(tt("Highlights"), `<div class="checks">${checkCtl("tiles.square", T.square, tt("Max square"), tt("Largest square made only of visited tiles"))}
+        ${checkCtl("tiles.cluster", T.cluster, tt("Cluster"), tt("Largest connected group of tiles with visited tiles on all four sides"))}
+        ${checkCtl("tiles.routes", T.routes, tt("Routes"))}</div>`)
     + (heat.card ? "" : regionPickerHtml(T.regions));
   heat.openAcc ??= "map";
   const el = heat.panelEl || view.querySelector("[data-settings]");
   el.innerHTML = accordion([
-    ["map", "Map", `${srcLabel} · ${toneLabel}${M.relief === "on" ? " · Relief" : ""}${M.trails && M.trails !== "none" ? " · Trails" : ""}`, mapBody],
-    ["heatmap", "Heatmap", styleLabel, heatBody],
-    ["tiles", "Explorer tiles", sizeLabel, tilesBody],
+    ["map", tt("Map"), `${srcLabel} · ${toneLabel}${M.relief === "on" ? tt(" · Relief") : ""}${M.trails && M.trails !== "none" ? tt(" · Trails") : ""}`, mapBody],
+    ["heatmap", tt("Heatmap"), styleLabel, heatBody],
+    ["tiles", tt("Explorer tiles"), sizeLabel, tilesBody],
   ], heat.openAcc);
   bindAccordion(el, (key) => { heat.openAcc = key; });
   bindSettingsPanel(el);
@@ -3480,21 +3484,21 @@ function renderHeatKpis() {
   const sum = (k) => t.reduce((a, x) => a + (x[k] || 0), 0);
   const days = new Set(t.map((x) => x.day)).size;
   const items = [
-    ["Activities", num(t.length), `${num(days)} active days`],
-    ["Distance", km(sum("distance_m")), ""],
-    ["Time", hours(sum("time_s")), ""],
+    [tt("Activities"), num(t.length), tt("{0} active days", num(days))],
+    [tt("Distance"), km(sum("distance_m")), ""],
+    [tt("Time"), hours(sum("time_s")), ""],
   ];
   if (isTravelLayer(heat.settings.layer)) items.splice(0, items.length,
-    [heat.settings.layer === "travel" ? "Trips" : "Trips and activities", num(t.length), `${num(days)} active days`],
-    ["Distance", km(sum("distance_m")), ""], ["Time", hours(sum("time_s")), ""], ...trVisitedItems(heat.travel.visited));
+    [heat.settings.layer === "travel" ? tt("Trips") : tt("Trips and activities"), num(t.length), tt("{0} active days", num(days))],
+    [tt("Distance"), km(sum("distance_m")), ""], [tt("Time"), hours(sum("time_s")), ""], ...trVisitedItems(heat.travel.visited));
   if (isTileLayer(heat.settings.layer)) {
     const { tiles, square, cluster } = heatTiles();
-    items.push(["Tiles", num(tiles.size), TILE_SIZES.find(([z]) => z === heat.settings.tiles.zoom)?.[1] || ""],
-      ["Max square", square.size ? `${square.size} × ${square.size}` : "–", ""],
-      ["Cluster", `${num(cluster.length)} tiles`, ""],
+    items.push([tt("Tiles"), num(tiles.size), TILE_SIZES.find(([z]) => z === heat.settings.tiles.zoom)?.[1] || ""],
+      [tt("Max square"), square.size ? `${square.size} × ${square.size}` : "–", ""],
+      [tt("Cluster"), tt("{0} tiles", num(cluster.length)), ""],
       ...regionSummaryItems(heat.settings.tiles.regions, heat.settings.tiles.zoom, tiles, renderHeatKpis));
   } else if (heat.settings.layer !== "travel") {
-    items.push(["Elevation gain", meters(sum("ascent_m")), ""]);
+    items.push([tt("Elevation gain"), meters(sum("ascent_m")), ""]);
   }
   el.innerHTML = statStrip(items, "floating");
 }
@@ -3586,7 +3590,6 @@ function drawHeatLayers() {
 // activity of the person did (virtual ones count, as on the map), on a map with the route.
 // Computed here from the earlier routes that come near (earlier-tracks); shown only when there
 // is a new tile. The size picker lists only sizes with new tiles, the largest first.
-const NEW_TILE_NOUN = { 13: "square", 14: "explorer tile" };
 async function newTilesCard(view, a, track) {
   const box = view.querySelector("[data-new-tiles]");
   if (!box) return;
@@ -3601,10 +3604,10 @@ async function newTilesCard(view, a, track) {
   }).filter((x) => x.tiles.length);
   if (!sizes.length) return;
   let cur = sizes[0];
-  const countText = (x) => `${num(x.tiles.length)} new ${NEW_TILE_NOUN[x.z]}${x.tiles.length === 1 ? "" : "s"}`;
+  const countText = (x) => (x.z === 13 ? ttn(x.tiles.length, "{0} new square", "{0} new squares", num(x.tiles.length)) : ttn(x.tiles.length, "{0} new explorer tile", "{0} new explorer tiles", num(x.tiles.length)));
   box.hidden = false;
-  box.innerHTML = `<div class="card-head"><h3 class="tile-title">${metricIcon("tiles", 18)}<span>New tiles</span></h3><span class="spacer"></span>
-      <div class="badges">${badgeHtml("new-tiles", "Size", cur.label, { panel: `<div class="opt-panel">${pickList("new-tiles", sizes.map((x) => [x.z, `${x.label} · ${num(x.tiles.length)}`]), cur.z)}</div>`, right: true })}</div></div>
+  box.innerHTML = `<div class="card-head"><h3 class="tile-title">${metricIcon("tiles", 18)}<span>${tt("New tiles")}</span></h3><span class="spacer"></span>
+      <div class="badges">${badgeHtml("new-tiles", tt("Size"), cur.label, { panel: `<div class="opt-panel">${pickList("new-tiles", sizes.map((x) => [x.z, `${x.label} · ${num(x.tiles.length)}`]), cur.z)}</div>`, right: true })}</div></div>
     <div class="route-wrap"><div id="new-tiles-map" class="map"></div>
       <div class="route-overlays"><div class="route-virtual" data-new-count>${countText(cur)}</div></div></div>`;
   bindBadges(box);
@@ -3681,7 +3684,7 @@ const PLANNED = {}; // section: [title, stage, [lines]] (none at the moment)
 function renderPlanned(key) {
   const [title, stage, items] = PLANNED[key];
   view.innerHTML = `<div class="page-head"><h2>${title}</h2></div>
-    <div class="card"><div class="card-row">${state(`Planned — ${stage}`, "warn")}</div>
+    <div class="card"><div class="card-row">${state(tt("Planned — {0}", tt(stage)), "warn")}</div>
       <ul class="plain">${items.map((i) => `<li>${i}</li>`).join("")}</ul></div>`;
 }
 
@@ -3695,19 +3698,19 @@ async function renderCompare(params) {
       <span class="bar"><span style="width:${((p[k] || 0) / max(k)) * 100}%;background:${personColor(p, i)}"></span></span>
       <span class="bar-value">${fmt(p[k])}</span></div>`;
   view.innerHTML = `
-    ${pageHead("Compare", timeBadge(params) + typeBadge(params))}
-    ${hint("Everyone side by side, in the order set in Settings › People.")}<br>
+    ${pageHead(tt("Compare"), timeBadge(params) + typeBadge(params))}
+    ${hint(tt("Everyone side by side, in the order set in Settings › People."))}<br>
     <div class="cards">
-      ${[["Activities", "activities", (v) => num(v || 0)], ["Distance", "distance_m", km], ["Time", "time_s", hours], ["Ascent", "ascent_m", meters]]
+      ${[[tt("Activities"), tt("activities"), (v) => num(v || 0)], [tt("Distance"), "distance_m", km], [tt("Time"), "time_s", hours], [tt("Ascent"), "ascent_m", meters]]
         .map(([label, k, fmt]) => `<div class="card"><h3>${label}</h3>${people.map((p, i) => bar(p, k, i, fmt)).join("")}</div>`).join("")}
     </div>
     <div class="cards">${people.map((p, i) => `<div class="card">
       <div class="card-row">${avatar(p, 28)} <h3 style="margin:0">${esc(p.label)}</h3></div>
-      ${hint(p.last_activity ? `Last activity ${browserTime(p.last_activity)}` : "No activities")}
-      <table class="data"><thead><tr><th>Group</th><th class="num">Activities</th><th class="num">Distance</th><th class="num">Time</th></tr></thead>
+      ${hint(p.last_activity ? tt("Last activity {0}", browserTime(p.last_activity)) : tt("No activities"))}
+      <table class="data"><thead><tr><th>${tt("Group")}</th><th class="num">${tt("Activities")}</th><th class="num">${tt("Distance")}</th><th class="num">${tt("Time")}</th></tr></thead>
       <tbody>${p.groups.map((g) => `<tr><td>${esc(groupLabel(g.category))}</td><td class="num">${num(g.activities)}</td>
         <td class="num">${g.distance_m ? km(g.distance_m) : "–"}</td><td class="num">${hours(g.time_s)}</td></tr>`).join("")
-        || `<tr><td colspan="4" class="hint">No activities</td></tr>`}</tbody></table></div>`).join("")}</div>`;
+        || `<tr><td colspan="4" class="hint">${tt("No activities")}</td></tr>`}</tbody></table></div>`).join("")}</div>`;
   bindBadges(view.querySelector(".page-head"));
   bindFilterBadges(view.querySelector(".page-head"), "#/compare", params);
 }
@@ -3715,19 +3718,19 @@ async function renderCompare(params) {
 // ---- Settings: General / People / Import / Backup -----------------------------------
 
 const SETTINGS_TABS = [
-  ["general", "General", svg(`<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>`)],
-  ["data", "Data sources", svg(`<ellipse cx="12" cy="5.5" rx="7.5" ry="2.5"/><path d="M4.5 5.5v13c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5v-13"/><path d="M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/>`)],
-  ["people", "People", svg(`<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c2 .7 3.2 2.5 3.6 5.2"/>`)],
-  ["workouts", "Workouts API", svg(`<rect x="3" y="12" width="4" height="8" rx="1"/><rect x="10" y="5" width="4" height="15" rx="1"/><rect x="17" y="9" width="4" height="11" rx="1"/>`)],
+  ["general", tt("General"), svg(`<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>`)],
+  ["data", tt("Data sources"), svg(`<ellipse cx="12" cy="5.5" rx="7.5" ry="2.5"/><path d="M4.5 5.5v13c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5v-13"/><path d="M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/>`)],
+  ["people", tt("People"), svg(`<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c2 .7 3.2 2.5 3.6 5.2"/>`)],
+  ["workouts", tt("Workouts API"), svg(`<rect x="3" y="12" width="4" height="8" rx="1"/><rect x="10" y="5" width="4" height="15" rx="1"/><rect x="17" y="9" width="4" height="11" rx="1"/>`)],
   ["mcp", "MCP", svg(`<path d="M12 3l1.8 4.9L19 9.5l-5.2 1.6L12 16l-1.8-4.9L5 9.5l5.2-1.6z"/><path d="M18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>`)],
-  ["import", "Imported", svg(`<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/>`)],
-  ["backup", "Backup", svg(`<path d="M4 7h16v13H4z"/><path d="M2 4h20v3H2z"/><path d="M10 11h4"/>`)],
-  ["log", "Log", svg(`<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 11h7M9 15h7M9 19h4"/>`)],
+  ["import", tt("Imported"), svg(`<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/>`)],
+  ["backup", tt("Backup"), svg(`<path d="M4 7h16v13H4z"/><path d="M2 4h20v3H2z"/><path d="M10 11h4"/>`)],
+  ["log", tt("Log"), svg(`<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 11h7M9 15h7M9 19h4"/>`)],
 ];
 
 async function renderSettings(tab, params) {
   tab = SETTINGS_TABS.some(([k]) => k === tab) ? tab : "general";
-  view.innerHTML = `${pageHead("Settings", "", switchHtml("tab", SETTINGS_TABS.map(([k, l, icon]) => [k, `${icon}<span>${l}</span>`]), tab))}${GUIDE ? `<div id="guide"></div>` : ""}<div id="tab" class="settings-body"></div>`;
+  view.innerHTML = `${pageHead(tt("Settings"), "", switchHtml("tab", SETTINGS_TABS.map(([k, l, icon]) => [k, `${icon}<span>${l}</span>`]), tab))}${GUIDE ? `<div id="guide"></div>` : ""}<div id="tab" class="settings-body"></div>`;
   renderGuide(tab);
   view.querySelectorAll("[data-switch=tab]").forEach((b) => b.onclick = () => { location.hash = "#/settings/" + b.dataset.value; });
   const el = document.getElementById("tab");
@@ -3745,7 +3748,7 @@ async function renderSettings(tab, params) {
 // Kept for the browser tab, so a reload on the way does not lose it.
 let GUIDE = sessionStorage.getItem("guide") === "1";
 const setGuide = (on) => { GUIDE = on; sessionStorage.setItem("guide", on ? "1" : ""); };
-const GUIDE_STEPS = ["Add a person", "Choose one source", "See the result"];
+const GUIDE_STEPS = [tt("Add a person"), tt("Choose one source"), tt("See the result")];
 const hasActivities = () => PERSONS.some((p) => p.activities);
 
 function renderGuide(tab) {
@@ -3754,12 +3757,12 @@ function renderGuide(tab) {
   const people = realPeople().length;
   const step = !people ? 0 : tab === "import" ? 2 : 1;
   // the one button: where this step is done, or on to the next one
-  const go = step === 0 ? (tab !== "people" && ["#/settings/people", "Go to People"])
-    : step === 1 ? (tab === "data" ? ["#/settings/import", "Next: see the result"] : ["#/settings/data", "Next: choose a source"])
-    : hasActivities() ? ["#/activities", "Show my activities"] : ["#/settings/data", "Back to sources"];
-  const note = step === 0 ? "Type a name and click Add person."
-    : step === 1 ? (tab === "data" ? "Set up one source below; Garmin Connect is the best one." : "")
-    : hasActivities() ? "Your activities are in." : "No activities yet. New files show up below.";
+  const go = step === 0 ? (tab !== "people" && ["#/settings/people", tt("Go to People")])
+    : step === 1 ? (tab === "data" ? ["#/settings/import", tt("Next: see the result")] : ["#/settings/data", tt("Next: choose a source")])
+    : hasActivities() ? ["#/activities", tt("Show my activities")] : ["#/settings/data", tt("Back to sources")];
+  const note = step === 0 ? tt("Type a name and click Add person.")
+    : step === 1 ? (tab === "data" ? tt("Set up one source below; Garmin Connect is the best one.") : "")
+    : hasActivities() ? tt("Your activities are in.") : tt("No activities yet. New files show up below.");
   box.innerHTML = `<div class="card guide">
       <div class="guide-steps">${GUIDE_STEPS.map((t, i) => `<span class="${i === step ? "now" : ""}">${i + 1}. ${t}</span>`).join("")}</div>
       <div class="card-row"><span class="hint">${note}</span>${go ? `<button class="badge on" data-guide="${go[0]}">${go[1]}</button>` : ""}</div></div>`;
@@ -3776,7 +3779,7 @@ function renderGuide(tab) {
 // Log: everything the server and the import runs logged (the same lines as the add-on's log in
 // Home Assistant), newest first; green info, yellow warnings, red errors. Refreshed every 10 s
 // while open; the level choice is fixed on every visit (All).
-const LOG_LEVELS = [["all", "All"], ["warning", "Warnings and errors"], ["error", "Errors"]];
+const LOG_LEVELS = [["all", tt("All")], ["warning", tt("Warnings and errors")], ["error", tt("Errors")]];
 async function settingsLog(el) {
   let level = "all", entries = [];
   const cls = (lv) => (lv === "INFO" ? "ok" : lv === "WARNING" ? "warn" : lv === "DEBUG" ? "" : "bad");
@@ -3787,17 +3790,17 @@ async function settingsLog(el) {
     return `<div class="log-row ${cls(e.level)}"><span class="log-time" title="${esc(e.time)}">${browserTime(e.time)}</span>
       <span class="log-level">${esc(e.level.toLowerCase())}</span><span class="log-area">${esc(e.area)}</span><div class="log-msg">${msg}</div></div>`;
   };
-  el.innerHTML = `<div class="card"><div class="card-head"><h3>Log</h3><span class="hint" data-log-count></span><span class="spacer"></span>
-      <div class="badges">${badgeHtml("log-level", "Show", LOG_LEVELS[0][1], { panel: `<div class="opt-panel">${pickList("log-level", LOG_LEVELS, level)}</div>`, right: true })}</div></div>
+  el.innerHTML = `<div class="card"><div class="card-head"><h3>${tt("Log")}</h3><span class="hint" data-log-count></span><span class="spacer"></span>
+      <div class="badges">${badgeHtml("log-level", tt("Show"), LOG_LEVELS[0][1], { panel: `<div class="opt-panel">${pickList("log-level", LOG_LEVELS, level)}</div>`, right: true })}</div></div>
     <div class="log-list" data-log></div></div>`;
   bindBadges(el);
   const box = el.querySelector("[data-log]");
   const paint = () => {
     const list = shown();
-    el.querySelector("[data-log-count]").textContent = `${num(list.length)} entries`;
+    el.querySelector("[data-log-count]").textContent = tt("{0} entries", num(list.length));
     // the open tracebacks stay open after a refresh
     const open = new Set([...box.querySelectorAll("details[open]")].map((d) => d.closest(".log-row").dataset.key));
-    box.innerHTML = list.map((e, i) => row(e).replace('<div class="log-row', `<div data-key="${esc(e.time + e.message.slice(0, 40))}" class="log-row`)).join("") || hint("Nothing logged yet.");
+    box.innerHTML = list.map((e, i) => row(e).replace('<div class="log-row', `<div data-key="${esc(e.time + e.message.slice(0, 40))}" class="log-row`)).join("") || hint(tt("Nothing logged yet."));
     box.querySelectorAll(".log-row").forEach((r) => { if (open.has(r.dataset.key)) r.querySelector("details")?.setAttribute("open", ""); });
   };
   el.querySelectorAll('[data-pick="log-level"]').forEach((b) => b.onclick = () => {
@@ -3821,27 +3824,27 @@ async function settingsLog(el) {
 // share one function; `tab` picks the cards.
 // Settings › General › Storage: files and their size by place (GET /api/storage).
 const STORAGE_LABEL = {
-  database: "Database", uploads: "Uploaded and downloaded files", folder: "Watched folder",
-  exports: "Exports", health: "Health files", tiles: "Map tiles (cache)", thumbs: "Activity thumbnails (cache)", other: "Other (logs, pictures…)",
+  database: tt("Database"), uploads: tt("Uploaded and downloaded files"), folder: tt("Watched folder"),
+  exports: tt("Exports"), health: tt("Health files"), tiles: tt("Map tiles (cache)"), thumbs: tt("Activity thumbnails (cache)"), other: tt("Other (logs, pictures…)"),
 };
 async function showStorage(card) {
   const data = await api("storage").catch(() => null);
   if (!card.isConnected) return;
   const body = card.querySelector("[data-storage-body]");
-  if (!data) { body.innerHTML = state("Not available", "bad"); return; }
+  if (!data) { body.innerHTML = state(tt("Not available"), "bad"); return; }
   const line = (label, x, path = "") => `<tr><td>${label}</td><td class="num">${num(x.files)}</td>
     <td class="num">${fmtSize(x.bytes)}</td><td class="wrap">${path}</td></tr>`;
   body.innerHTML = `<div class="storage-cols"><div class="scroll storage-block">${storageRecords(data.records)}</div>
-    <div class="scroll storage-block"><table class="data storage storage-files"><thead><tr><th>Content</th><th class="num">Files</th><th class="num">Size</th><th>Folder</th></tr></thead>
+    <div class="scroll storage-block"><table class="data storage storage-files"><thead><tr><th>${tt("Content")}</th><th class="num">${tt("Files")}</th><th class="num">${tt("Size")}</th><th>${tt("Folder")}</th></tr></thead>
     <tbody>${data.items.map((x) => line(STORAGE_LABEL[x.key] || esc(x.key), x, `<code>${esc(x.path)}</code>`)).join("")}
-      ${line("Total", data)}</tbody></table></div></div>`;
+      ${line(tt("Total"), data)}</tbody></table></div></div>`;
 }
 // Records per person (storage.py › records): a group's name, then its rows.
 function storageRecords({ persons, groups, since }) {
   // a day ago, or less while the counts have not been noted that long
-  const newTip = !since || Date.now() / 1000 - since >= 86400 ? "New in the last 24 hours" : `New since ${browserTime(new Date(since * 1000).toISOString())}`;
-  if (!groups.length) return hint("No data yet.");
-  return `<table class="data storage storage-records"><thead><tr><th>Records in the database</th><th>Source</th>${persons.map((x) => `<th class="num">${esc(x.label)}</th>`).join("")}</tr></thead>
+  const newTip = !since || Date.now() / 1000 - since >= 86400 ? tt("New in the last 24 hours") : tt("New since {0}", browserTime(new Date(since * 1000).toISOString()));
+  if (!groups.length) return hint(tt("No data yet."));
+  return `<table class="data storage storage-records"><thead><tr><th>${tt("Records in the database")}</th><th>${tt("Source")}</th>${persons.map((x) => `<th class="num">${esc(x.label)}</th>`).join("")}</tr></thead>
     <tbody>${groups.map((g) => `<tr class="storage-group"><td colspan="${persons.length + 2}">${esc(g.title)}</td></tr>${g.rows.map((r) =>
       `<tr><td>${esc(r.label)}</td><td class="src">${esc(r.source)}</td>${persons.map((x) => `<td class="num">${r.new?.[x.id] ? `<small class="rec-new" data-tip="${esc(newTip)}">+${num(r.new[x.id])}</small>` : ""}${r.counts[x.id] ? num(r.counts[x.id]) : ""}</td>`).join("")}</tr>`).join("")}`).join("")}</tbody></table>`;
 }
@@ -3856,48 +3859,49 @@ async function settingsGeneral(el, tab = "general") {
     tab === "data" ? api("garmin-web").catch(() => ({ available: false, accounts: {} })) : { available: false, accounts: {} }]);
   PERSONS = await api("persons");
   const people = realPeople();
+  const langs = s.languages || [];
   const accounts = garminState.accounts || {};
   const est = garminState.estimate || {};
   // Upper bound for a download time, rounded up: "12 h", "3 days".
-  const upTo = (sec) => (sec < 36 * 3600 ? `${Math.ceil(sec / 3600 + 0.5)} h` : `${Math.ceil(sec / 86400)} days`);
+  const upTo = (sec) => (sec < 36 * 3600 ? `${Math.ceil(sec / 3600 + 0.5)} h` : tt("{0} days", Math.ceil(sec / 86400)));
   const accent = store.get("accent") || "sky";
-  const interval = (m) => (m === 0 ? "Off" : m < 60 ? `${m} min` : m === 60 ? "1 hour" : `${m / 60} hours`);
+  const interval = (m) => (m === 0 ? tt("Off") : m < 60 ? `${m} min` : m === 60 ? tt("1 hour") : tt("{0} hours", m / 60));
   const choice = (name, value, current, title, text, extra = "") =>
     `<label class="choice"><input type="radio" name="${name}" value="${value}" ${value === current ? "checked" : ""}>
       <span><b>${title}${extra}</b><span class="hint">${text}</span></span></label>`;
 
   const watchesHtml = `<div class="watches" ${s.person_mode === "devices" ? "" : "hidden"}>
-      <div class="panel-title" style="margin-top:14px">Watches <span class="title-note">(new files only)</span></div>
-      <div class="scroll"><table class="data"><thead><tr><th>Watch</th><th>Serial</th><th>Person</th><th class="num">Activities</th><th>Last seen</th></tr></thead>
+      <div class="panel-title" style="margin-top:14px">${tt("Watches")} <span class="title-note">${tt("(new files only)")}</span></div>
+      <div class="scroll"><table class="data"><thead><tr><th>${tt("Watch")}</th><th>${tt("Serial")}</th><th>${tt("Person")}</th><th class="num">${tt("Activities")}</th><th>${tt("Last seen")}</th></tr></thead>
       <tbody>${devices.map((d) => `<tr><td>${esc(d.product_name || "–")}</td><td><code>${d.serial}</code></td>
-        <td><select data-serial="${d.serial}"><option value="">Unassigned</option>${people.map((p) =>
+        <td><select data-serial="${d.serial}"><option value="">${tt("Unassigned")}</option>${people.map((p) =>
           `<option value="${esc(p.id)}" ${p.id === d.person_id ? "selected" : ""}>${esc(p.label)}</option>`).join("")}</select></td>
         <td class="num">${num(d.activities)}</td><td>${browserTime(d.last_seen)}</td></tr>`).join("")
-        || `<tr><td colspan="5" class="hint">No watches seen yet — they appear after the first scan.</td></tr>`}</tbody></table></div>
+        || `<tr><td colspan="5" class="hint">${tt("No watches seen yet — they appear after the first scan.")}</td></tr>`}</tbody></table></div>
       <span data-watch-msg></span>
     </div>`;
 
   const folderOn = s.folder_watch !== false;
   const folderCards = `
     <div class="card gen-card">
-      <h3>FIT files: watch a folder</h3>
-      <div class="hint">Files saved to a folder, e.g. by Home Assistant, are imported on every scan.</div>
-      <div class="badges mcp-below"><button class="badge ${folderOn ? "on" : ""}" data-folder-on aria-pressed="${folderOn}">${folderOn ? "On" : "Off"}</button></div>
+      <h3>${tt("FIT files: watch a folder")}</h3>
+      <div class="hint">${tt("Files saved to a folder, e.g. by Home Assistant, are imported on every scan.")}</div>
+      <div class="badges mcp-below"><button class="badge ${folderOn ? "on" : ""}" data-folder-on aria-pressed="${folderOn}">${folderOn ? tt("On") : tt("Off")}</button></div>
       ${folderOn ? `
       <div data-sec>
-        <div class="panel-title">Folder (absolute path${s.allowed_roots ? `, inside ${esc(s.allowed_roots)}` : ""})</div>
+        <div class="panel-title">${tt("Folder (absolute path{0})", s.allowed_roots ? tt(", inside {0}", esc(s.allowed_roots)) : "")}</div>
         <input class="field-input" name="root" value="${esc(s.root || "")}" placeholder="${s.desktop ? "C:\\Users\\…\\Trailbook" : "/share/trailbook"}">
-        <div class="card-row" style="margin-top:6px"><button class="primary" data-save="root">Save</button><span data-msg></span></div>
+        <div class="card-row" style="margin-top:6px"><button class="primary" data-save="root">${tt("Save")}</button><span data-msg></span></div>
       </div>
       <div data-sec>
-        <div class="panel-title">Assigning files to people (new files only)</div>
-        ${choice("person_mode", "folders", s.person_mode, "One subfolder per person", "folder/alice/… — the folder decides.")}
-        ${choice("person_mode", "devices", s.person_mode, "One shared folder", "The watch decides.")}
+        <div class="panel-title">${tt("Assigning files to people (new files only)")}</div>
+        ${choice("person_mode", "folders", s.person_mode, tt("One subfolder per person"), tt("folder/alice/… — the folder decides."))}
+        ${choice("person_mode", "devices", s.person_mode, tt("One shared folder"), tt("The watch decides."))}
         <span data-msg></span>
         ${watchesHtml}
       </div>
       <div data-sec>
-        <div class="panel-title">Automatic scan (${s.next_scan_at ? `next scan at ${browserTime(s.next_scan_at)}` : "off"})</div>
+        <div class="panel-title">${tt("Automatic scan ({0})", s.next_scan_at ? tt("next scan at {0}", browserTime(s.next_scan_at)) : tt("off"))}</div>
         <select class="field-input" name="scan_interval_min" style="max-width:200px">${s.scan_interval_choices.map((m) =>
           `<option value="${m}" ${m === s.scan_interval_min ? "selected" : ""}>${interval(m)}</option>`).join("")}</select> <span data-msg></span>
       </div>` : ""}
@@ -3905,126 +3909,126 @@ async function settingsGeneral(el, tab = "general") {
 
   const uploadCard = `
     <div class="card gen-card">
-      <h3>Garmin: upload a ZIP file</h3>
-      <div class="hint">Garmin export ZIP, ZIP of FIT files or a single .fit.</div>
-      <div class="hint">Safe next to a connected Garmin account or folder: activities you already have are skipped, missing ones are added.</div>
+      <h3>${tt("Garmin: upload a ZIP file")}</h3>
+      <div class="hint">${tt("Garmin export ZIP, ZIP of FIT files or a single .fit.")}</div>
+      <div class="hint">${tt("Safe next to a connected Garmin account or folder: activities you already have are skipped, missing ones are added.")}</div>
       <div class="upload-row">
-        <select name="upload-person"><option value="">Choose a person…</option>${people.map((p) => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("")}</select>
+        <select name="upload-person"><option value="">${tt("Choose a person…")}</option>${people.map((p) => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("")}</select>
         ${filePicker("upload-file", ".zip,.fit")}
-        <button class="primary" data-upload>Upload and import</button>
+        <button class="primary" data-upload>${tt("Upload and import")}</button>
       </div>
       <div data-upload-msg style="margin-top:8px"></div>
     </div>`;
 
   const otherSourcesCard = `
     <div class="card gen-card">
-      <h3>Strava: upload a ZIP file</h3>
-      <div class="hint">One-time import, e.g. history from before Garmin. The ZIP also brings titles, descriptions and activities entered by hand. Activities you already have are skipped.</div>
-      <div>Instructions:</div>
+      <h3>${tt("Strava: upload a ZIP file")}</h3>
+      <div class="hint">${tt("One-time import, e.g. history from before Garmin. The ZIP also brings titles, descriptions and activities entered by hand. Activities you already have are skipped.")}</div>
+      <div>${tt("Instructions:")}</div>
       <ol class="plain steps">
-        <li>Strava (web) › Settings › My Account › <b>Download or Delete Your Account</b> › Request your archive.</li>
-        <li>Upload the ZIP from the e-mail, or single .fit, .gpx and .tcx files (also .gz).</li>
+        <li>${tt("Strava (web) › Settings › My Account › <b>Download or Delete Your Account</b> › Request your archive.")}</li>
+        <li>${tt("Upload the ZIP from the e-mail, or single .fit, .gpx and .tcx files (also .gz).")}</li>
       </ol>
       <div class="garmin-form strava-range">
-        <label><span class="opt-label">From</span><input type="date" name="strava-from" title="Empty = from the first activity"></label>
-        <label><span class="opt-label">To</span><input type="date" name="strava-to" title="Empty = up to the last activity"></label>
-        <span class="hint">Only the ZIP's activities from these days (both included).</span>
+        <label><span class="opt-label">${tt("From")}</span><input type="date" name="strava-from" title="${tt("Empty = from the first activity")}"></label>
+        <label><span class="opt-label">${tt("To")}</span><input type="date" name="strava-to" title="${tt("Empty = up to the last activity")}"></label>
+        <span class="hint">${tt("Only the ZIP's activities from these days (both included).")}</span>
       </div>
       <div class="upload-row">
-        <select name="strava-person"><option value="">Choose a person…</option>${people.map((p) => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("")}</select>
+        <select name="strava-person"><option value="">${tt("Choose a person…")}</option>${people.map((p) => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("")}</select>
         ${filePicker("strava-files", ".zip,.fit,.gpx,.tcx,.gz", true)}
-        <button class="primary" data-strava-upload>Upload and import</button>
+        <button class="primary" data-strava-upload>${tt("Upload and import")}</button>
       </div>
       <div data-strava-msg style="margin-top:8px"></div>
     </div>`;
 
   const timelineCard = `
     <div class="card gen-card">
-      <h3>Google Maps: upload a Timeline file</h3>
-      <div class="hint">The trips and places your phone recorded (Google Maps Timeline), shown in Travels and on the travel maps. A newer file only adds the days that are not here yet; stored days and the ways of travel you changed stay. Town names: <a href="https://www.geonames.org/" target="_blank" rel="noopener">GeoNames</a> (CC BY 4.0).</div>
-      <div>Instructions:</div>
-      <ol class="plain steps"><li>Android phone › Settings › Location › Location services › <b>Timeline</b> › Export Timeline data.</li><li>Upload the .json file.</li></ol>
+      <h3>${tt("Google Maps: upload a Timeline file")}</h3>
+      <div class="hint">${tt("The trips and places your phone recorded (Google Maps Timeline), shown in Travels and on the travel maps. A newer file only adds the days that are not here yet; stored days and the ways of travel you changed stay. Town names: <a href=\"https://www.geonames.org/\" target=\"_blank\" rel=\"noopener\">GeoNames</a> (CC BY 4.0).")}</div>
+      <div>${tt("Instructions:")}</div>
+      <ol class="plain steps"><li>${tt("Android phone › Settings › Location › Location services › <b>Timeline</b> › Export Timeline data.")}</li><li>${tt("Upload the .json file.")}</li></ol>
       <div class="upload-row">
-        <select name="timeline-person"><option value="">Choose a person…</option>${people.map((p) => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("")}</select>
+        <select name="timeline-person"><option value="">${tt("Choose a person…")}</option>${people.map((p) => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("")}</select>
         ${filePicker("timeline-file", ".json")}
-        <button class="primary" data-timeline-upload>Upload and import</button>
+        <button class="primary" data-timeline-upload>${tt("Upload and import")}</button>
       </div>
       <div data-timeline-msg style="margin-top:8px"></div>
     </div>`;
 
   // intervals.icu: on/off per person with a key, and the files waiting for their download.
-  const ON_OFF = [["on", "On"], ["off", "Off"]];
+  const ON_OFF = [["on", tt("On")], ["off", tt("Off")]];
   const icuRow = (p) => {
     const f = icuFiles.persons[p.id];
     const v = f.on ? "on" : "off";
     return `<div class="garmin-person ${f.on ? "on" : ""}" data-iperson="${esc(p.id)}">
       <div class="garmin-head">
         <span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span>
-        <div class="badges">${badgeHtml("icu-on-" + p.id, "Check", ON_OFF.find(([k]) => k === v)[1],
+        <div class="badges">${badgeHtml("icu-on-" + p.id, tt("Check"), ON_OFF.find(([k]) => k === v)[1],
           { panel: `<div class="opt-panel">${pickList("icu-on-" + p.id, ON_OFF, v)}</div>` })}</div>
-        ${f.on ? `<span class="hint">Next check at ${browserTime(icuFiles.next_check)}</span>` : ""}
-        ${f.status === "auth_error" ? state("key refused", "bad") : ""}
+        ${f.on ? `<span class="hint">${tt("Next check at {0}", browserTime(icuFiles.next_check))}</span>` : ""}
+        ${f.status === "auth_error" ? state(tt("key refused"), "bad") : ""}
       </div>
       ${f.files.length ? `<div class="badges icu-files">${f.files.map((x) =>
-        `<button class="badge" data-ifile="${esc(x.id)}"><span class="badge-label">Download</span><span class="badge-value">${esc(x.name || x.id)}</span></button>`).join("")}</div>` : ""}
+        `<button class="badge" data-ifile="${esc(x.id)}"><span class="badge-label">${tt("Download")}</span><span class="badge-value">${esc(x.name || x.id)}</span></button>`).join("")}</div>` : ""}
     </div>`;
   };
   const icuPeople = people.filter((p) => icuFiles.persons[p.id]);
   const icuCard = `
     <div class="card gen-card">
-      <h3>Intervals.icu</h3>
-      <div class="hint">Testing phase — not working yet.</div>
-      <div class="garmin-people half">${icuPeople.map(icuRow).join("") || hint("Add the intervals.icu API key first (Settings › Workouts API).")}</div>
+      <h3>${tt("Intervals.icu")}</h3>
+      <div class="hint">${tt("Testing phase — not working yet.")}</div>
+      <div class="garmin-people half">${icuPeople.map(icuRow).join("") || hint(tt("Add the intervals.icu API key first (Settings › Workouts API)."))}</div>
     </div>`;
 
-  const GSTATE = { new: ["not tested", "warn"], ok: ["connected", "ok"], error: ["paused", "warn"], auth_error: ["key refused", "bad"] };
+  const GSTATE = { new: [tt("not tested"), "warn"], ok: [tt("connected"), "ok"], error: [tt("paused"), "warn"], auth_error: [tt("key refused"), "bad"] };
   const garminRow = (p) => {
     const a = accounts[p.id];
-    const st = a ? GSTATE[a.status] || [a.status, ""] : ["not connected", "muted"];
+    const st = a ? GSTATE[a.status] || [a.status, ""] : [tt("not connected"), "muted"];
     return `<div class="garmin-person ${a?.key_hint ? "on" : ""}" data-gperson="${esc(p.id)}">
       <div class="garmin-head">
         <span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span>
         ${state(st[0], st[1])}
-        ${a ? `<span class="hint">${num(a.downloaded)} downloaded${a.failed ? ` · ${num(a.failed)} failed` : ""}${!a.backfill_done && est.persons?.[p.id] ? ` · ≈ ${num(est.persons[p.id].remaining)} left` : ""}</span>${apiKinds(a.kinds)}` : ""}
+        ${a ? `<span class="hint">${tt("{0} downloaded", num(a.downloaded))}${a.failed ? ` · ${tt("{0} failed", num(a.failed))}` : ""}${!a.backfill_done && est.persons?.[p.id] ? ` · ${tt("≈ {0} left", num(est.persons[p.id].remaining))}` : ""}</span>${apiKinds(a.kinds)}` : ""}
       </div>
-      ${a && a.last_error ? `<div class="hint garmin-err">${esc(a.last_error)}</div>` : ""}
+      ${a && a.last_error ? `<div class="hint garmin-err">${esc(ttError(a.last_error))}</div>` : ""}
       <div class="garmin-form">
-        <label><span class="opt-label">Personal API key</span>
-          <input type="password" name="gkey" autocomplete="off" spellcheck="false" placeholder="${a?.key_hint ? "Stored — paste a new key to replace it" : "Paste the key from Garmin Connect"}"></label>
-        <label><span class="opt-label">Download from</span>
-          <input type="date" name="gfrom" value="${esc(a?.history_from || "")}" title="Empty = the whole history"></label>
+        <label><span class="opt-label">${tt("Personal API key")}</span>
+          <input type="password" name="gkey" autocomplete="off" spellcheck="false" placeholder="${a?.key_hint ? tt("Stored — paste a new key to replace it") : tt("Paste the key from Garmin Connect")}"></label>
+        <label><span class="opt-label">${tt("Download from")}</span>
+          <input type="date" name="gfrom" value="${esc(a?.history_from || "")}" title="${tt("Empty = the whole history")}"></label>
         <div class="garmin-actions">
-          <button class="primary small" data-gsave>${a ? "Save" : "Connect"}</button>
-          ${a ? `<button class="small" data-gtest>Test</button><button class="small" data-gremove>Disconnect</button>` : ""}
+          <button class="primary small" data-gsave>${a ? tt("Save") : tt("Connect")}</button>
+          ${a ? `<button class="small" data-gtest>${tt("Test")}</button><button class="small" data-gremove>${tt("Disconnect")}</button>` : ""}
           <span data-gmsg></span>
         </div>
       </div>
     </div>`;
   };
   // Garmin Connect: extra data - the optional sign-in with e-mail and password (garminweb.py)
-  const WSTATE = { new: ["waiting for the first download", "warn"], ok: ["signed in", "ok"], error: ["will try again", "warn"], auth_error: ["sign in again", "bad"], mfa: ["Garmin wants a code", "bad"] };
+  const WSTATE = { new: [tt("waiting for the first download"), "warn"], ok: [tt("signed in"), "ok"], error: [tt("will try again"), "warn"], auth_error: [tt("sign in again"), "bad"], mfa: [tt("Garmin wants a code"), "bad"] };
   const webAccounts = webState.accounts || {};
   const webRow = (p) => {
     const a = webAccounts[p.id];
-    const st = a ? WSTATE[a.status] || [a.status, ""] : ["not signed in", "muted"];
+    const st = a ? WSTATE[a.status] || [a.status, ""] : [tt("not signed in"), "muted"];
     return `<div class="garmin-person ${a ? "on" : ""}" data-wperson="${esc(p.id)}">
       <div class="garmin-head">
         <span class="garmin-who">${avatar(p, 20)} <b>${esc(p.label)}</b></span>
         ${state(st[0], st[1])}
-        ${a ? `<span class="hint">${num(a.days)} days stored</span>${webKinds(a.kinds)}` : ""}
+        ${a ? `<span class="hint">${tt("{0} days stored", num(a.days))}</span>${webKinds(a.kinds)}` : ""}
       </div>
-      ${a && a.last_error ? `<div class="hint garmin-err">${esc(a.last_error)}</div>` : ""}
+      ${a && a.last_error ? `<div class="hint garmin-err">${esc(ttError(a.last_error))}</div>` : ""}
       <div class="garmin-form">
-        <label><span class="opt-label">E-mail</span>
+        <label><span class="opt-label">${tt("E-mail")}</span>
           <input type="email" name="wmail" autocomplete="off" spellcheck="false" value="${esc(a?.email || "")}" ></label>
-        <label data-wpassbox><span class="opt-label">Password</span>
-          <input type="password" name="wpass" autocomplete="off" placeholder="${a ? "Stored" : ""}"></label>
-        <label data-wcode hidden><span class="opt-label">Code from Garmin</span>
-          <input type="text" name="wcode" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" placeholder="Code"></label>
+        <label data-wpassbox><span class="opt-label">${tt("Password")}</span>
+          <input type="password" name="wpass" autocomplete="off" placeholder="${a ? tt("Stored") : ""}"></label>
+        <label data-wcode hidden><span class="opt-label">${tt("Code from Garmin")}</span>
+          <input type="text" name="wcode" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" placeholder="${tt("Code")}"></label>
         <div class="garmin-actions">
-          <button class="primary small" data-wsave>${a ? "Sign in again" : "Sign in"}</button>
-          <button class="primary small" data-wconfirm hidden>Confirm</button>
-          ${a ? `<button class="small" data-wremove>Sign out</button>` : ""}
+          <button class="primary small" data-wsave>${a ? tt("Sign in again") : tt("Sign in")}</button>
+          <button class="primary small" data-wconfirm hidden>${tt("Confirm")}</button>
+          ${a ? `<button class="small" data-wremove>${tt("Sign out")}</button>` : ""}
           <span data-wmsg></span>
         </div>
       </div>
@@ -4036,40 +4040,40 @@ async function settingsGeneral(el, tab = "general") {
   const webDue = webSigned.some((a) => !a.next_run_at) ? null : webSigned.map((a) => a.next_run_at).sort()[0];
   const webNext = webDue && Date.parse(webDue) > Date.now() ? browserTime(webDue) : "";
   const webTimes = webSigned.length ? `<div class="garmin-auto">
-          <div class="panel-title">Automatic download (${webNext ? `next download at ${webNext}` : "due now"})</div>
+          <div class="panel-title">${tt("Automatic download ({0})", webNext ? tt("next download at {0}", webNext) : tt("due now"))}</div>
           <div class="card-row">
-            <button class="small" data-wsync>Download now</button>
+            <button class="small" data-wsync>${tt("Download now")}</button>
             <span data-wsyncmsg></span>
           </div>
         </div>` : "";
   const garminWebCard = `
     <div class="card gen-card">
-      <h3>Garmin Connect: extra data</h3>
-      <div class="hint">Optional. Sign in with your Garmin Connect e-mail and password to also get what the API key does not give: stress through the day, the night in detail (sleep stages in time and breathing) and training readiness. Downloaded slowly. After you sign in the older days are fetched in batches, a few hours apart; once they are all in, it asks once a day. Everything is kept in Trailbook even when Garmin deletes it. The password stays on this device so Trailbook can sign in again by itself; Garmin asks for a code (MFA) only when you sign in yourself. If the sign-in stops working you get a notification, and the rest keeps working as before. Without signing in nothing changes. It feeds the stress map, the night in detail, training readiness and the gear in Gear › Equipment.</div>
-      ${webState.available ? `<div class="garmin-people half">${people.map(webRow).join("") || hint("Add people first (Settings › People).")}</div>
+      <h3>${tt("Garmin Connect: extra data")}</h3>
+      <div class="hint">${tt("Optional. Sign in with your Garmin Connect e-mail and password to also get what the API key does not give: stress through the day, the night in detail (sleep stages in time and breathing) and training readiness. Downloaded slowly. After you sign in the older days are fetched in batches, a few hours apart; once they are all in, it asks once a day. Everything is kept in Trailbook even when Garmin deletes it. The password stays on this device so Trailbook can sign in again by itself; Garmin asks for a code (MFA) only when you sign in yourself. If the sign-in stops working you get a notification, and the rest keeps working as before. Without signing in nothing changes. It feeds the stress map, the night in detail, training readiness and the gear in Gear › Equipment.")}</div>
+      ${webState.available ? `<div class="garmin-people half">${people.map(webRow).join("") || hint(tt("Add people first (Settings › People)."))}</div>
         ${webTimes}`
-        : state("Not installed in this Trailbook", "bad")}
+        : state(tt("Not installed in this Trailbook"), "bad")}
     </div>`;
 
   const connected = Object.keys(accounts).length;
   const garminCard = `
     <div class="card gen-card">
       <h3>Garmin Connect: API</h3>
-      <div class="hint">The preferred data source: the most complete data. Trailbook downloads by itself your activities as the original FIT files with Garmin's names and details, the daily summaries (steps, floors, stress), the nights (sleep, HRV, Body Battery) and your weigh-ins. It only reads, with a key you create yourself and can delete at any time; no password is needed. The key expires after 30 days to 1 year, then create a new one. The older history fills in over several downloads, and what is already here is not downloaded again.</div>
-      <div>Instructions:</div>
+      <div class="hint">${tt("The preferred data source: the most complete data. Trailbook downloads by itself your activities as the original FIT files with Garmin's names and details, the daily summaries (steps, floors, stress), the nights (sleep, HRV, Body Battery) and your weigh-ins. It only reads, with a key you create yourself and can delete at any time; no password is needed. The key expires after 30 days to 1 year, then create a new one. The older history fills in over several downloads, and what is already here is not downloaded again.")}</div>
+      <div>${tt("Instructions:")}</div>
       <ol class="plain steps">
-        <li>Garmin Connect (web) › Account settings › <b>Personal API key</b>.</li>
-        <li><b>Create Key</b> and copy it (shown only once).</li>
-        <li>Paste it below.</li>
-        <li>Click <b>Connect</b>${est.typical?.seconds ? ` — it may take up to ${upTo(est.typical.seconds)} to download` : ""}.</li>
+        <li>${tt("Garmin Connect (web) › Account settings › <b>Personal API key</b>.")}</li>
+        <li>${tt("<b>Create Key</b> and copy it (shown only once).")}</li>
+        <li>${tt("Paste it below.")}</li>
+        <li>${tt("Click <b>Connect</b>{0}.", est.typical?.seconds ? ` ${tt("— it may take up to {0} to download", upTo(est.typical.seconds))}` : "")}</li>
       </ol>
-      <div class="garmin-people half">${people.map(garminRow).join("") || hint("Add people first (Settings › People).")}</div>
+      <div class="garmin-people half">${people.map(garminRow).join("") || hint(tt("Add people first (Settings › People)."))}</div>
     ${connected ? `<div class="garmin-auto">
-      <div class="panel-title">Automatic download (${s.next_scan_at ? `next download at ${browserTime(s.next_scan_at)}${est.remaining && est.seconds ? `, history: up to ${upTo(est.seconds)} left` : ""}` : "off"})</div>
+      <div class="panel-title">${tt("Automatic download ({0})", s.next_scan_at ? `${tt("next download at {0}", browserTime(s.next_scan_at))}${est.remaining && est.seconds ? tt(", history: up to {0} left", upTo(est.seconds)) : ""}` : tt("off"))}</div>
       <div class="card-row">
         <select class="field-input" name="scan_interval_min" style="max-width:200px">${s.scan_interval_choices.map((m) =>
           `<option value="${m}" ${m === s.scan_interval_min ? "selected" : ""}>${interval(m)}</option>`).join("")}</select>
-        <button data-gsync>Download now</button>
+        <button data-gsync>${tt("Download now")}</button>
         <span data-msg></span>
       </div>
     </div>` : ""}
@@ -4083,42 +4087,47 @@ async function settingsGeneral(el, tab = "general") {
     ${otherSourcesCard}${timelineCard}
     ${icuCard}` : `
     <div class="card gen-card">
-      <h3>Support Trailbook</h3>
-      <div class="hint">Trailbook is free. If it helps you, you can support its development.</div>
-      <a class="bmc-link" href="https://buymeacoffee.com/md0005" target="_blank" rel="noopener"><img src="bmc-button.svg" alt="Buy me a coffee" height="48"></a>
+      <h3>${tt("Support Trailbook")}</h3>
+      <div class="hint">${tt("Trailbook is free. If it helps you, you can support its development.")}</div>
+      <a class="bmc-link" href="https://buymeacoffee.com/md0005" target="_blank" rel="noopener"><img src="bmc-button.svg" alt="${tt("Buy me a coffee")}" height="48"></a>
     </div>
     ${updateCardHtml(s.desktop ? UPDATE || await api("update").catch(() => null) : null)}
     <div class="card appearance gen-card">
-      <h3>Appearance</h3>
-      <div class="hint">Saved per browser.</div>
+      <h3>${tt("Appearance")}</h3>
+      <div class="hint">${tt("Saved per browser.")}</div>
       <div class="appearance-grid">
         <div>
-          <div class="panel-title">Theme</div>
-          ${switchHtml("theme", [["light", `${ICON.sun}<span>Light</span>`], ["dark", `${ICON.moon}<span>Dark</span>`]], document.documentElement.dataset.theme === "dark" ? "dark" : "light")}
+          <div class="panel-title">${tt("Theme")}</div>
+          ${switchHtml("theme", [["light", `${ICON.sun}<span>${tt("Light##theme")}</span>`], ["dark", `${ICON.moon}<span>${tt("Dark")}</span>`]], document.documentElement.dataset.theme === "dark" ? "dark" : "light")}
         </div>
         <div>
-          <div class="panel-title">Accent colour</div>
+          <div class="panel-title">${tt("Accent colour")}</div>
           <div class="accents">${ACCENTS.map(([k, l, light, dark]) =>
             `<button class="accent-pick ${k === accent ? "on" : ""}" data-accent="${k}" title="${l}" aria-label="${l}"><span style="background:${document.documentElement.dataset.theme === "dark" ? dark : light}"></span><small>${l}</small></button>`).join("")}</div>
+        </div>
+        <div>
+          <div class="panel-title">${tt("Language")}</div>
+          <div class="badges">${badgeHtml("language", tt("Language"), esc(langs.find(([k]) => k === LANG)?.[1] || tt("English")), { panel: `<div class="opt-panel">${pickList("language", langs, LANG)}</div>` })}</div>
+          <div class="hint">${tt("For everyone. The Manual and the written analyses are in English for now.")}</div>
         </div>
       </div>
     </div>
     ${thumbSettingsHtml(thumbs)}
     <div class="card gen-card">
-      <h3>Road surface</h3>
-      <div class="hint">From OpenStreetMap: the route's area is sent to a public map server.</div>
-      ${choice("surface_mode", "open", s.surface_mode, "When an activity is opened", "The first visit can take a few minutes.")}
-      ${choice("surface_mode", "background", s.surface_mode, "All activities, slowly in the background", "Newest first, one at a time with a pause; opened activities are then ready.")}
-      <div class="hint">${num(s.surface_progress.done)} of ${num(s.surface_progress.total)} activities with a route done <span data-msg></span></div>
+      <h3>${tt("Road surface")}</h3>
+      <div class="hint">${tt("From OpenStreetMap: the route's area is sent to a public map server.")}</div>
+      ${choice("surface_mode", "open", s.surface_mode, tt("When an activity is opened"), tt("The first visit can take a few minutes."))}
+      ${choice("surface_mode", "background", s.surface_mode, tt("All activities, slowly in the background"), tt("Newest first, one at a time with a pause; opened activities are then ready."))}
+      <div class="hint">${tt("{0} of {1} activities with a route done", num(s.surface_progress.done), num(s.surface_progress.total))} <span data-msg></span></div>
     </div>
     ${roomCardHtml(roomSet)}
     <div class="card gen-card" data-storage>
-      <h3>Storage</h3>
-      <div class="hint">Size of files stored and records in the database.</div>
+      <h3>${tt("Storage")}</h3>
+      <div class="hint">${tt("Size of files stored and records in the database.")}</div>
       <div data-storage-body>${loaderHtml()}</div>
     </div>
     <div class="card gen-card">
-      <h3>Version</h3>
+      <h3>${tt("Version")}</h3>
       <div>Trailbook ${esc((APP || await api("info")).version)}</div>
     </div>`;
 
@@ -4131,6 +4140,10 @@ async function settingsGeneral(el, tab = "general") {
   if (thumbs) bindThumbSettings(el, thumbs, reload);
   const roomCard = el.querySelector("[data-room-card]");
   if (roomCard) bindRoom(roomCard, roomSet);
+  el.querySelectorAll('[data-pick="language"]').forEach((b) => b.onclick = async () => {
+    try { await api("settings", { method: "PUT", body: JSON.stringify({ language: b.dataset.value }) }); location.reload(); }
+    catch (e) { alert(e.message); }
+  });
   const storage = el.querySelector("[data-storage]");
   if (storage) showStorage(storage); // counted apart: the page does not wait for it
   el.querySelectorAll("[data-accent]").forEach((b) => b.onclick = () => {
@@ -4153,7 +4166,7 @@ async function settingsGeneral(el, tab = "general") {
   const autosave = async (key, value, out) => {
     try {
       await api("settings", { method: "PUT", body: JSON.stringify({ [key]: value }) });
-      out.innerHTML = state("Saved", "ok");
+      out.innerHTML = state(tt("Saved"), "ok");
     } catch (e) { out.innerHTML = state(esc(e.message), "bad"); }
   };
   el.querySelectorAll("input[name=surface_mode]").forEach((r) => r.onchange = () =>
@@ -4171,7 +4184,7 @@ async function settingsGeneral(el, tab = "general") {
     const out = el.querySelector("[data-watch-msg]");
     try {
       const r = await api("devices/" + sel.dataset.serial, { method: "PATCH", body: JSON.stringify({ person_id: sel.value || null }) });
-      out.innerHTML = state(r.moved_activities ? `Saved · ${r.moved_activities} unassigned activit${r.moved_activities === 1 ? "y" : "ies"} moved` : "Saved · applies to new imports", "ok");
+      out.innerHTML = state(r.moved_activities ? ttn(r.moved_activities, "Saved · {0} unassigned activity moved", "Saved · {0} unassigned activities moved", r.moved_activities) : tt("Saved · applies to new imports"), "ok");
     } catch (e) { out.innerHTML = state(esc(e.message), "bad"); }
   });
   el.querySelectorAll("[data-save]").forEach((btn) => btn.onclick = async () => {
@@ -4179,7 +4192,7 @@ async function settingsGeneral(el, tab = "general") {
     const value = card.querySelector(`[name=${key}]`).value;
     try {
       await api("settings", { method: "PUT", body: JSON.stringify({ [key]: value }) });
-      out.innerHTML = state("Saved", "ok");
+      out.innerHTML = state(tt("Saved"), "ok");
     } catch (e) { out.innerHTML = state(esc(e.message), "bad"); }
   });
   el.querySelectorAll("[data-wperson]").forEach((box) => {
@@ -4191,32 +4204,32 @@ async function settingsGeneral(el, tab = "general") {
         code.hidden = false;
         box.querySelector("[data-wsave]").hidden = true;
         box.querySelector("[data-wconfirm]").hidden = false;
-        out.innerHTML = state("Garmin sent a code (e-mail or app)", "warn");
+        out.innerHTML = state(tt("Garmin sent a code (e-mail or app)"), "warn");
         code.querySelector("input").focus();
       }
       else if (r.ok) { api("garmin/alerts").then((a) => { renderAlerts(a); setHeaderHeight(); }).catch(() => {}); reload(); return; }
-      else out.innerHTML = state(esc(r.error || "Failed"), "bad");
+      else out.innerHTML = state(esc(ttError(r.error) || tt("Failed")), "bad");
       button.disabled = false;
     };
     box.querySelector("[data-wsave]").onclick = async (e) => {
       const mail = box.querySelector("[name=wmail]").value.trim(), pass = box.querySelector("[name=wpass]").value;
-      if (!mail || !pass) { out.innerHTML = state("Enter the e-mail and the password", "bad"); return; }
+      if (!mail || !pass) { out.innerHTML = state(tt("Enter the e-mail and the password"), "bad"); return; }
       e.target.disabled = true;
-      out.innerHTML = state("Signing in to Garmin…");
+      out.innerHTML = state(tt("Signing in to Garmin…"));
       try { after(await api(url("login"), { method: "POST", body: JSON.stringify({ email: mail, password: pass }) }), e.target); }
       catch (err) { out.innerHTML = state(esc(err.message), "bad"); e.target.disabled = false; }
     };
     box.querySelector("[data-wconfirm]").onclick = async (e) => {
       const c = box.querySelector("[name=wcode]").value.trim();
-      if (!c) { out.innerHTML = state("Enter the code", "bad"); return; }
+      if (!c) { out.innerHTML = state(tt("Enter the code"), "bad"); return; }
       e.target.disabled = true;
-      out.innerHTML = state("Checking the code…");
+      out.innerHTML = state(tt("Checking the code…"));
       try { after(await api(url("mfa"), { method: "POST", body: JSON.stringify({ code: c }) }), e.target); }
       catch (err) { out.innerHTML = state(esc(err.message), "bad"); e.target.disabled = false; }
     };
     const rm = box.querySelector("[data-wremove]");
     if (rm) rm.onclick = async () => {
-      if (!confirm("Sign out of Garmin Connect? The e-mail and password are deleted; the data already downloaded stays.")) return;
+      if (!confirm(tt("Sign out of Garmin Connect? The e-mail and password are deleted; the data already downloaded stays."))) return;
       await api(`garmin-web/${encodeURIComponent(pid)}`, { method: "DELETE" });
       api("garmin/alerts").then((a) => { renderAlerts(a); setHeaderHeight(); }).catch(() => {});
       reload();
@@ -4227,14 +4240,14 @@ async function settingsGeneral(el, tab = "general") {
     const show = (r) => {
       api("garmin/alerts").then((a) => { renderAlerts(a); setHeaderHeight(); }).catch(() => {});
       out.innerHTML = r.ok
-        ? state(`Connected${r.latest ? ` · newest activity: ${esc(r.latest.name || "")} (${esc((r.latest.start || "").slice(0, 10))})` : ""}`, "ok")
-        : state(esc(r.error || "Failed"), "bad");
+        ? state(`${tt("Connected")}${r.latest ? ` · ${tt("newest activity: {0} ({1})", esc(r.latest.name || ""), esc((r.latest.start || "").slice(0, 10)))}` : ""}`, "ok")
+        : state(esc(ttError(r.error) || tt("Failed")), "bad");
     };
     box.querySelector("[data-gsave]").onclick = async (e) => {
       const key = box.querySelector("[name=gkey]").value.trim();
       const from = box.querySelector("[name=gfrom]").value || null;
       e.target.disabled = true;
-      out.innerHTML = state("Checking the key with Garmin…");
+      out.innerHTML = state(tt("Checking the key with Garmin…"));
       try {
         const r = await api("garmin/" + encodeURIComponent(pid), { method: "PUT", body: JSON.stringify({ api_key: key, history_from: from }) });
         if (r.ok) { reload(); return; }
@@ -4244,13 +4257,13 @@ async function settingsGeneral(el, tab = "general") {
     };
     const test = box.querySelector("[data-gtest]");
     if (test) test.onclick = async () => {
-      out.innerHTML = state("Checking…");
+      out.innerHTML = state(tt("Checking…"));
       try { show(await api(`garmin/${encodeURIComponent(pid)}/test`, { method: "POST" })); }
       catch (err) { out.innerHTML = state(esc(err.message), "bad"); }
     };
     const rm = box.querySelector("[data-gremove]");
     if (rm) rm.onclick = async () => {
-      if (!confirm("Disconnect this Garmin account? The stored key is deleted; imported activities stay.")) return;
+      if (!confirm(tt("Disconnect this Garmin account? The stored key is deleted; imported activities stay."))) return;
       await api("garmin/" + encodeURIComponent(pid), { method: "DELETE" });
       reload();
     };
@@ -4260,7 +4273,7 @@ async function settingsGeneral(el, tab = "general") {
     const out = el.querySelector("[data-wsyncmsg]");
     try {
       const r = await api("garmin-web/run", { method: "POST" });
-      out.innerHTML = state(r.queued ? "Queued — starts after the current run" : "Started — progress in Settings › Imported and the log", "ok");
+      out.innerHTML = state(r.queued ? tt("Queued — starts after the current run") : tt("Started — progress in Settings › Imported and the log"), "ok");
     } catch (e) { out.innerHTML = state(esc(e.message), "bad"); }
   };
   const gsync = el.querySelector("[data-gsync]");
@@ -4268,7 +4281,7 @@ async function settingsGeneral(el, tab = "general") {
     const out = gsync.closest(".card").querySelector("[data-msg]");
     try {
       const r = await api("garmin/run", { method: "POST" });
-      out.innerHTML = state(r.queued ? "Queued — starts after the current run" : "Started — progress in Settings › Imported", "ok");
+      out.innerHTML = state(r.queued ? tt("Queued — starts after the current run") : tt("Started — progress in Settings › Imported"), "ok");
     } catch (e) { out.innerHTML = state(esc(e.message), "bad"); }
   };
   el.querySelectorAll("[data-iperson]").forEach((box) => {
@@ -4294,13 +4307,13 @@ async function settingsGeneral(el, tab = "general") {
     const out = el.querySelector("[data-strava-msg]");
     const pid = el.querySelector("[name=strava-person]").value;
     const files = [...el.querySelector("[name=strava-files]").files];
-    if (!pid || !files.length) { out.innerHTML = state("Choose a person and files", "warn"); return; }
+    if (!pid || !files.length) { out.innerHTML = state(tt("Choose a person and files"), "warn"); return; }
     sup.disabled = true;
     try {
       const range = { from: el.querySelector("[name=strava-from]").value, to: el.querySelector("[name=strava-to]").value };
-      if (range.from && range.to && range.from > range.to) { out.innerHTML = state("From is after To", "warn"); sup.disabled = false; return; }
+      if (range.from && range.to && range.from > range.to) { out.innerHTML = state(tt("From is after To"), "warn"); sup.disabled = false; return; }
       const r = await uploadFiles(pid, files, out, range);
-      out.innerHTML = state(`Uploaded · ${num(r.queued)} activities queued${r.failed ? ` · ${num(r.failed)} files refused` : ""} — progress in Settings › Imported`, r.failed ? "warn" : "ok");
+      out.innerHTML = state(tt("Uploaded · {0} activities queued{1} — progress in Settings › Imported", num(r.queued), r.failed ? ` · ${tt("{0} files refused", num(r.failed))}` : ""), r.failed ? "warn" : "ok");
     } catch (e) { out.innerHTML = state(esc(e.message), "bad"); }
     sup.disabled = false;
   };
@@ -4309,18 +4322,18 @@ async function settingsGeneral(el, tab = "general") {
     const out = el.querySelector("[data-timeline-msg]");
     const pid = el.querySelector("[name=timeline-person]").value;
     const file = el.querySelector("[name=timeline-file]").files[0];
-    if (!pid || !file) { out.innerHTML = state("Choose a person and a file", "warn"); return; }
+    if (!pid || !file) { out.innerHTML = state(tt("Choose a person and a file"), "warn"); return; }
     tup.disabled = true;
     try {
       await uploadOne({ person: pid, name: file.name, source: "google" }, file,
-        (share) => { out.innerHTML = state(`Uploading · ${num(share * 100)} %…`); });
-      out.innerHTML = state("Uploaded, reading…");
+        (share) => { out.innerHTML = state(tt("Uploading · {0} %…", num(share * 100))); });
+      out.innerHTML = state(tt("Uploaded, reading…"));
       let found;
       do {
         await new Promise((r) => setTimeout(r, 2000));
         found = await api("travel/info?" + new URLSearchParams({ person: pid }));
       } while (found.pending && out.isConnected);
-      out.innerHTML = found.error ? state(esc(found.error), "bad") : state(`${found.added ? `${num(found.added)} new day(s) added` : "No new days"} · travels ${found.first} – ${found.last}`, "ok");
+      out.innerHTML = found.error ? state(esc(ttError(found.error)), "bad") : state(`${found.added ? `${ttn(found.added, "{0} new day added", "{0} new days added", num(found.added))}` : tt("No new days")} · ${tt("travels {0} – {1}", found.first, found.last)}`, "ok");
       PERSONS = await api("persons");
       renderHeader("settings");
     } catch (e) { out.innerHTML = state(esc(e.message), "bad"); }
@@ -4331,13 +4344,13 @@ async function settingsGeneral(el, tab = "general") {
     const out = el.querySelector("[data-upload-msg]");
     const pid = el.querySelector("[name=upload-person]").value;
     const file = el.querySelector("[name=upload-file]").files[0];
-    if (!pid || !file) { out.innerHTML = state("Choose a person and a file", "warn"); return; }
+    if (!pid || !file) { out.innerHTML = state(tt("Choose a person and a file"), "warn"); return; }
     up.disabled = true;
-    out.innerHTML = state(`Uploading ${esc(file.name)} (${num(file.size / 1048576, 1)} MB)…`);
+    out.innerHTML = state(tt("Uploading {0} ({1} MB)…", esc(file.name), num(file.size / 1048576, 1)));
     try {
       const r = await uploadOne({ person: pid, name: file.name }, file,
-        (share) => { out.innerHTML = state(`Uploading ${esc(file.name)} · ${num(share * 100)} %…`); });
-      out.innerHTML = state(`Uploaded · ${num(r.queued)} FIT file(s) queued — progress in Settings › Imported`, "ok");
+        (share) => { out.innerHTML = state(tt("Uploading {0} · {1} %…", esc(file.name), num(share * 100))); });
+      out.innerHTML = state(tt("Uploaded · {0} queued — progress in Settings › Imported", ttn(r.queued, "{0} FIT file", "{0} FIT files", num(r.queued))), "ok");
     } catch (e) { out.innerHTML = state(esc(e.message), "bad"); }
     up.disabled = false;
   };
@@ -4361,8 +4374,8 @@ async function uploadFiles(pid, files, out, range = {}) {
   let queued = 0, failed = 0;
   for (const [i, file] of files.entries()) {
     const label = files.length > 1
-      ? `Uploading ${num(i + 1)} of ${num(files.length)}: ${esc(file.name)}`
-      : `Uploading ${esc(file.name)} (${num(file.size / 1048576, 1)} MB)`;
+      ? tt("Uploading {0} of {1}: {2}", num(i + 1), num(files.length), esc(file.name))
+      : tt("Uploading {0} ({1} MB)", esc(file.name), num(file.size / 1048576, 1));
     out.innerHTML = state(`${label}…`);
     try {
       const r = await uploadOne({ person: pid, name: file.name, ...span }, file,
@@ -4376,6 +4389,7 @@ async function uploadFiles(pid, files, out, range = {}) {
   return { queued, failed };
 }
 
+const goalCell = (n) => `${n ? `<button class="badge" data-goal-open="list">${ttn(n, "{0} goal", "{0} goals", num(n))}</button>` : `<span class="hint">${tt("0 goals")}</span>`}<button class="badge" data-goal-open="add">${tt("Add goal")}</button>`;
 async function settingsPeople(el) {
   const [settings, devices] = await Promise.all([api("settings"), api("devices")]);
   PERSONS = await api("persons");
@@ -4385,39 +4399,40 @@ async function settingsPeople(el) {
   const unassigned = person("_unassigned");
   el.innerHTML = `
     <div class="card gen-card">
-      <h3>People</h3>
-      <div class="hint">Drag rows to reorder.</div>
-      <div class="scroll"><table class="data people"><thead><tr><th></th><th>Icon</th><th>Color</th><th>Label</th><th>Sex</th><th>Id</th><th class="num">Activities</th><th>Training thresholds</th><th></th></tr></thead>
+      <h3>${tt("People")}</h3>
+      <div class="hint">${tt("Drag rows to reorder.")}</div>
+      <div class="scroll"><table class="data people"><thead><tr><th></th><th>${tt("Icon")}</th><th>${tt("Color")}</th><th>${tt("Label")}</th><th>${tt("Sex")}</th><th>${tt("Id")}</th><th class="num">${tt("Activities")}</th><th>${tt("Goals")}<div class="hint">${tt("Shown at the top of Home")}</div></th><th>${tt("Training thresholds")}</th><th></th></tr></thead>
       <tbody id="people-rows">${people.map((p, i) => `<tr draggable="true" data-row="${esc(p.id)}">
-        <td class="grip" title="Drag to reorder">${ICON.grip}</td>
+        <td class="grip" title="${tt("Drag to reorder")}">${ICON.grip}</td>
         <td><select data-icon="${esc(p.id)}" class="icon-select">${PERSON_ICONS.map((ic) =>
-          `<option value="${ic}" ${ic === (p.icon || "") ? "selected" : ""}>${ic || "Aa"}</option>`).join("")}</select></td>
+          `<option value="${ic}" ${ic === (p.icon || "") ? "selected" : ""}>${ic || tt("Aa")}</option>`).join("")}</select></td>
         <td><span class="swatches">${PERSON_COLORS.map((c) =>
-          `<button class="swatch ${c === personColor(p, i) ? "active" : ""}" style="background:${c}" data-color="${c}" data-pid="${esc(p.id)}" aria-label="Color ${c}"></button>`).join("")}</span></td>
+          `<button class="swatch ${c === personColor(p, i) ? "active" : ""}" style="background:${c}" data-color="${c}" data-pid="${esc(p.id)}" aria-label="${tt("Color {0}", c)}"></button>`).join("")}</span></td>
         <td><input data-label="${esc(p.id)}" value="${esc(p.label)}"></td>
-        <td><select data-sex="${esc(p.id)}" title="The silhouette in Wellbeing › Body and the heart rate load">${[["", "–"], ["female", "Female"], ["male", "Male"]].map(([v, l]) =>
+        <td><select data-sex="${esc(p.id)}" title="${tt("The silhouette in Wellbeing › Body and the heart rate load")}">${[["", "–"], [tt("female"), tt("Female")], [tt("male"), tt("Male")]].map(([v, l]) =>
           `<option value="${v}" ${v === (p.sex || "") ? "selected" : ""}>${l}</option>`).join("")}</select></td>
         <td><code>${esc(p.id)}</code></td>
         <td class="num">${num(p.activities)}</td>
+        <td class="goal-cell" data-goals="${esc(p.id)}">${goalCell(p.goals)}</td>
         <td class="th-cell" data-th-sum="${esc(p.id)}"><span class="hint">…</span></td>
-        <td class="actions"><button class="icon" data-th-edit="${esc(p.id)}" title="Edit training thresholds" aria-label="Edit training thresholds">${ICON_PENCIL}</button></td></tr>
-        <tr class="th-row" data-th-row="${esc(p.id)}" hidden><td colspan="9"><div data-th-box></div></td></tr>`).join("") || `<tr><td colspan="9" class="hint">No people yet.</td></tr>`}
-      ${unassigned && unassigned.activities ? `<tr><td></td><td></td><td></td><td>${state("Unassigned", "warn")}</td><td></td><td><code>—</code></td><td class="num">${num(unassigned.activities)}</td><td></td><td></td></tr>` : ""}
+        <td class="actions"><button class="icon" data-th-edit="${esc(p.id)}" title="${tt("Edit training thresholds")}" aria-label="${tt("Edit training thresholds")}">${ICON_PENCIL}</button></td></tr>
+        <tr class="th-row" data-th-row="${esc(p.id)}" hidden><td colspan="10"><div data-th-box></div></td></tr>`).join("") || `<tr><td colspan="10" class="hint">${tt("No people yet.")}</td></tr>`}
+      ${unassigned && unassigned.activities ? `<tr><td></td><td></td><td></td><td>${state(tt("Unassigned"), "warn")}</td><td></td><td><code>—</code></td><td class="num">${num(unassigned.activities)}</td><td></td><td></td><td></td></tr>` : ""}
       </tbody></table></div>
-      <div class="card-row add-row"><input id="new-label" placeholder="New person's name"><button id="add" class="primary">Add person</button></div>
+      <div class="card-row add-row"><input id="new-label" placeholder="${tt("New person's name")}"><button id="add" class="primary">${tt("Add person")}</button></div>
       <div class="card-row" style="margin-top:8px"><span id="people-msg"></span></div>
     </div>
     <div class="card gen-card" hidden>
-      <h3>Watches</h3>
-      <div class="hint">New files only.</div>
-      <div class="scroll"><table class="data"><thead><tr><th>Serial</th><th>Model</th><th>Person</th>
-        <th>Found in folders</th><th class="num">Activities</th><th class="num">Files</th><th>Last seen</th></tr></thead>
+      <h3>${tt("Watches")}</h3>
+      <div class="hint">${tt("New files only.")}</div>
+      <div class="scroll"><table class="data"><thead><tr><th>${tt("Serial")}</th><th>${tt("Model")}</th><th>${tt("Person")}</th>
+        <th>${tt("Found in folders")}</th><th class="num">${tt("Activities")}</th><th class="num">${tt("Files")}</th><th>${tt("Last seen")}</th></tr></thead>
       <tbody>${devices.map((d) => `<tr><td><code>${d.serial}</code></td><td>${esc(d.product_name || "–")}</td>
-        <td><select data-serial="${d.serial}"><option value="">Unassigned</option>${people.map((p) =>
+        <td><select data-serial="${d.serial}"><option value="">${tt("Unassigned")}</option>${people.map((p) =>
           `<option value="${esc(p.id)}" ${p.id === d.person_id ? "selected" : ""}>${esc(p.label)}</option>`).join("")}</select></td>
         <td>${esc((d.folders || "").split(",").filter(Boolean).map(personLabel).join(", ") || "–")}</td>
         <td class="num">${num(d.activities)}</td><td class="num">${num(d.files)}</td><td>${browserTime(d.last_seen)}</td></tr>`).join("")
-        || `<tr><td colspan="7" class="hint">No watches seen yet.</td></tr>`}</tbody></table></div>
+        || `<tr><td colspan="7" class="hint">${tt("No watches seen yet.")}</td></tr>`}</tbody></table></div>
     </div>`;
   const msg = (text, kind = "ok") => { el.querySelector("#people-msg").innerHTML = state(text, kind); };
   const patch = async (pid, body, okText) => {
@@ -4428,11 +4443,11 @@ async function settingsPeople(el) {
       msg(okText);
     } catch (e) { msg(e.message, "bad"); }
   };
-  el.querySelectorAll("[data-label]").forEach((inp) => inp.onchange = () => patch(inp.dataset.label, { label: inp.value }, "Label saved"));
-  el.querySelectorAll("[data-icon]").forEach((sel) => sel.onchange = () => patch(sel.dataset.icon, { icon: sel.value || null }, "Icon saved"));
-  el.querySelectorAll("[data-sex]").forEach((sel) => sel.onchange = () => patch(sel.dataset.sex, { sex: sel.value || null }, "Saved"));
+  el.querySelectorAll("[data-label]").forEach((inp) => inp.onchange = () => patch(inp.dataset.label, { label: inp.value }, tt("Label saved")));
+  el.querySelectorAll("[data-icon]").forEach((sel) => sel.onchange = () => patch(sel.dataset.icon, { icon: sel.value || null }, tt("Icon saved")));
+  el.querySelectorAll("[data-sex]").forEach((sel) => sel.onchange = () => patch(sel.dataset.sex, { sex: sel.value || null }, tt("Saved")));
   el.querySelectorAll("[data-color]").forEach((b) => b.onclick = async () => {
-    await patch(b.dataset.pid, { color: b.dataset.color }, "Color saved");
+    await patch(b.dataset.pid, { color: b.dataset.color }, tt("Color saved"));
     settingsPeople(el);
   });
   // drag & drop order
@@ -4455,7 +4470,7 @@ async function settingsPeople(el) {
         await api("persons/order", { method: "PUT", body: JSON.stringify({ ids }) });
         PERSONS = await api("persons");
         renderHeader("settings");
-        msg("Order saved");
+        msg(tt("Order saved"));
       } catch (err) { msg(err.message, "bad"); }
     };
   });
@@ -4463,7 +4478,7 @@ async function settingsPeople(el) {
     try {
       const r = await api("devices/" + sel.dataset.serial, { method: "PATCH", body: JSON.stringify({ person_id: sel.value || null }) });
       await settingsPeople(el);
-      msg(r.moved_activities ? `Watch linked · ${r.moved_activities} unassigned activit${r.moved_activities === 1 ? "y" : "ies"} moved` : "Watch linked · applies to new imports");
+      msg(r.moved_activities ? ttn(r.moved_activities, "Watch linked · {0} unassigned activity moved", "Watch linked · {0} unassigned activities moved", r.moved_activities) : tt("Watch linked · applies to new imports"));
     } catch (e) { msg(e.message, "bad"); }
   });
   const add = el.querySelector("#add");
@@ -4471,10 +4486,14 @@ async function settingsPeople(el) {
     try {
       await api("persons", { method: "POST", body: JSON.stringify({ label: el.querySelector("#new-label").value }) });
       await settingsPeople(el);
-      msg("Person added");
+      msg(tt("Person added"));
       renderGuide("people");
     } catch (e) { msg(e.message, "bad"); }
   };
+  // Goals: how many there are, and the window that sets them (goals.js).
+  const goalCells = () => el.querySelectorAll("[data-goals]").forEach((cell) => cell.querySelectorAll("button").forEach((b) => b.onclick = () =>
+    goalDialog(cell.dataset.goals, b.dataset.goalOpen === "add", (n) => { cell.innerHTML = goalCell(n); goalCells(); })));
+  goalCells();
   // Training thresholds: values in use per person, the pencil opens the editor below the row.
   const loadSummary = async (pid) => {
     const cell = el.querySelector(`[data-th-sum="${pid}"]`);
@@ -4494,70 +4513,70 @@ async function settingsPeople(el) {
 }
 
 const FILE_PAGE = 100;
-const STATUSES = ["new", "imported", "health data", "skipped", "duplicate", "error", "missing", "removed"];
+const STATUSES = ["new", "imported", tt("health data"), "skipped", "duplicate", "error", "missing", "removed"];
 const STATUS_KIND = { error: "bad", missing: "warn", imported: "ok", "health data": "ok", skipped: "muted", duplicate: "muted", removed: "muted" };
 
 // A Garmin Connect daily summary (one row per day): what it holds, as icons in the metric colours;
 // hover shows the value. Keys from garmin.DAY_CONTENTS.
 const dayIc = (body, color) => `<svg class="tb-metric-icon" viewBox="0 0 24 24" width="16" height="16" style="--tb-metric-size:16px;color:var(${color})" aria-hidden="true">${body}</svg>`;
 const DAY_CONTENT = {
-  steps: ["Steps", "", () => metricIcon("steps", 16)],
-  floors: ["Floors climbed", "", () => dayIc(`<path d="M2.5 21h7v-6h6V9h6" ${iconLine(2.4)}/><path d="M3 12.5 10.5 5M7 5h3.5v3.5" ${iconLine(1.9)}/>`, "--m-elev")],
-  resting_hr: ["Resting heart rate", "bpm", () => metricIcon("heart_rate", 16)],
-  stress: ["Average stress", "", () => dayIc(`<circle cx="12" cy="12" r="9" ${iconLine()}/><path d="M6.5 13.5 9 9.5l2.5 5 2.5-6 3.5 4.5" ${iconLine(1.9)}/>`, "--m-stress")],
-  body_battery: ["Body Battery, highest", "", () => dayIc(OWN_ICONS.body_battery, "--m-battery")],
-  respiration: ["Respiration, average", "brpm", () => metricIcon("respiration_rate", 16)],
-  spo2: ["Pulse Ox, average", "%", () => metricIcon("muscle_oxygen", 16)],
-  intensity: ["Intensity minutes", "min", () => dayIc(`<path d="M13.5 2.5 5 13.5h6l-1 8 8.5-11h-6Z" ${iconLine()}/>`, "--m-temp")],
-  calories: ["Calories", "kcal", () => metricIcon("calories", 16)],
-  hydration: ["Hydration", "ml", () => dayIc(`<path d="M12 3s-6.5 7.2-6.5 11.5a6.5 6.5 0 0 0 13 0C18.5 10.2 12 3 12 3Z" ${iconLine()}/>`, "--m-breath")],
+  steps: [tt("Steps"), "", () => metricIcon("steps", 16)],
+  floors: [tt("Floors climbed"), "", () => dayIc(`<path d="M2.5 21h7v-6h6V9h6" ${iconLine(2.4)}/><path d="M3 12.5 10.5 5M7 5h3.5v3.5" ${iconLine(1.9)}/>`, "--m-elev")],
+  resting_hr: [tt("Resting heart rate"), "bpm", () => metricIcon("heart_rate", 16)],
+  stress: [tt("Average stress"), "", () => dayIc(`<circle cx="12" cy="12" r="9" ${iconLine()}/><path d="M6.5 13.5 9 9.5l2.5 5 2.5-6 3.5 4.5" ${iconLine(1.9)}/>`, "--m-stress")],
+  body_battery: [tt("Body Battery, highest"), "", () => dayIc(OWN_ICONS.body_battery, "--m-battery")],
+  respiration: [tt("Respiration, average"), "brpm", () => metricIcon("respiration_rate", 16)],
+  spo2: [tt("Pulse Ox, average"), "%", () => metricIcon("muscle_oxygen", 16)],
+  intensity: [tt("Intensity minutes"), "min", () => dayIc(`<path d="M13.5 2.5 5 13.5h6l-1 8 8.5-11h-6Z" ${iconLine()}/>`, "--m-temp")],
+  calories: [tt("Calories"), "kcal", () => metricIcon("calories", 16)],
+  hydration: [tt("Hydration"), "ml", () => dayIc(`<path d="M12 3s-6.5 7.2-6.5 11.5a6.5 6.5 0 0 0 13 0C18.5 10.2 12 3 12 3Z" ${iconLine()}/>`, "--m-breath")],
 };
 function dayContent(f) {
   const icons = (f.day_contents || []).filter(([k]) => DAY_CONTENT[k]).map(([k, v]) => {
     const [label, u, icon] = DAY_CONTENT[k];
     return `<span class="day-part" title="${esc(label)}: ${num(v)}${u ? " " + u : ""}">${icon()}</span>`;
   }).join("");
-  return `<span class="tb-metric-name">${metricIcon("date", 16)}<span>Daily summary</span></span><span class="day-parts">${icons}</span>`;
+  return `<span class="tb-metric-name">${metricIcon("date", 16)}<span>${tt("Daily summary")}</span></span><span class="day-parts">${icons}</span>`;
 }
 
 // Sleep and night data of one day from Garmin Connect, shown the same way. Keys from
 // garminsleep.CONTENT_KEYS.
 const SLEEP_CONTENT = {
-  sleep: ["Sleep", (v) => durMin(v), () => metricIcon("sleep", 16)],
-  score: ["Sleep score", (v) => num(v), () => dayIc(`<circle cx="12" cy="12" r="9" ${iconLine()}/><path d="m12 7.5 1.4 2.9 3.1.4-2.3 2.2.6 3.2-2.8-1.6-2.8 1.6.6-3.2-2.3-2.2 3.1-.4Z" ${iconLine(1.6)}/>`, "--m-sleep")],
-  heart_rate: ["Heart rate curve", (v) => `${num(v)} readings`, () => metricIcon("heart_rate", 16)],
-  hrv: ["HRV, night average", (v) => `${num(v)} ms`, () => metricIcon("hrv", 16)],
-  body_battery: ["Body Battery, highest", (v) => num(v), () => DAY_CONTENT.body_battery[2]()],
-  spo2: ["Pulse Ox in sleep", (v) => `${num(v)} %`, () => DAY_CONTENT.spo2[2]()],
-  wake_battery: ["Body Battery at wake-up", (v) => num(v), () => dayIc(`<circle cx="12" cy="12" r="4.5" ${iconLine()}/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8" ${iconLine(1.7)}/>`, "--m-battery")],
+  sleep: [tt("Sleep"), (v) => durMin(v), () => metricIcon("sleep", 16)],
+  score: [tt("Sleep score"), (v) => num(v), () => dayIc(`<circle cx="12" cy="12" r="9" ${iconLine()}/><path d="m12 7.5 1.4 2.9 3.1.4-2.3 2.2.6 3.2-2.8-1.6-2.8 1.6.6-3.2-2.3-2.2 3.1-.4Z" ${iconLine(1.6)}/>`, "--m-sleep")],
+  heart_rate: [tt("Heart rate curve"), (v) => tt("{0} readings", num(v)), () => metricIcon("heart_rate", 16)],
+  hrv: [tt("HRV, night average"), (v) => `${num(v)} ms`, () => metricIcon("hrv", 16)],
+  body_battery: [tt("Body Battery, highest"), (v) => num(v), () => DAY_CONTENT.body_battery[2]()],
+  spo2: [tt("Pulse Ox in sleep"), (v) => `${num(v)} %`, () => DAY_CONTENT.spo2[2]()],
+  wake_battery: [tt("Body Battery at wake-up"), (v) => num(v), () => dayIc(`<circle cx="12" cy="12" r="4.5" ${iconLine()}/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8" ${iconLine(1.7)}/>`, "--m-battery")],
 };
 function sleepContent(f) {
   const icons = (f.sleep_contents || []).filter(([k]) => SLEEP_CONTENT[k]).map(([k, v]) => {
     const [label, text, icon] = SLEEP_CONTENT[k];
     return `<span class="day-part" title="${esc(`${label}: ${text(v)}`)}">${icon()}</span>`;
   }).join("");
-  return `<span class="tb-metric-name">${metricIcon("sleep", 16)}<span>Sleep</span></span><span class="day-parts">${icons}</span>`;
+  return `<span class="tb-metric-name">${metricIcon("sleep", 16)}<span>${tt("Sleep")}</span></span><span class="day-parts">${icons}</span>`;
 }
 
 // The extra data of the Garmin Connect sign-in of one day, the same way. Keys from garminweb.EXTRA_CONTENT.
 const EXT_CONTENT = {
-  sleep: ["Sleep stages and breathing", () => metricIcon("sleep", 16)],
-  stress: ["Stress through the day", () => DAY_CONTENT.stress[2]()],
-  readiness: ["Training readiness", () => DAY_CONTENT.intensity[2]()],
-  steps: ["Steps by quarter of an hour", () => metricIcon("steps", 16)],
-  training_status: ["Training status and VO2 max", () => ICON_FITNESS],
-  endurance: ["Endurance score", () => ICON_FITNESS],
-  gear: ["Gear list", () => metricIcon("distance_total", 16)],
-  race: ["Race predictions", () => ICON_RACE],
-  ftp: ["Cycling FTP", () => ICON_FTP],
-  lactate_speed: ["Lactate threshold pace", () => ICON_LT],
-  lactate_hr: ["Lactate threshold heart rate", () => ICON_LT],
-  fitness_age: ["Fitness age", () => ICON_AGE],
+  sleep: [tt("Sleep stages and breathing"), () => metricIcon("sleep", 16)],
+  stress: [tt("Stress through the day"), () => DAY_CONTENT.stress[2]()],
+  readiness: [tt("Training readiness"), () => DAY_CONTENT.intensity[2]()],
+  steps: [tt("Steps by quarter of an hour"), () => metricIcon("steps", 16)],
+  training_status: [tt("Training status and VO2 max"), () => ICON_FITNESS],
+  endurance: [tt("Endurance score"), () => ICON_FITNESS],
+  gear: [tt("Gear list"), () => metricIcon("distance_total", 16)],
+  race: [tt("Race predictions"), () => ICON_RACE],
+  ftp: [tt("Cycling FTP"), () => ICON_FTP],
+  lactate_speed: [tt("Lactate threshold pace"), () => ICON_LT],
+  lactate_hr: [tt("Lactate threshold heart rate"), () => ICON_LT],
+  fitness_age: [tt("Fitness age"), () => ICON_AGE],
 };
 function extendedContent(f) {
   const icons = (f.extended_contents || []).filter((k) => EXT_CONTENT[k]).map((k) =>
     `<span class="day-part" title="${esc(EXT_CONTENT[k][0])}">${EXT_CONTENT[k][1]()}</span>`).join("");
-  return `<span class="tb-metric-name">${dayIc(`<circle cx="12" cy="12" r="9" ${iconLine()}/><path d="M12 7v5l3 2" ${iconLine(1.9)}/>`, "--m-sleep")}<span>Garmin extended</span></span><span class="day-parts">${icons}</span>`;
+  return `<span class="tb-metric-name">${dayIc(`<circle cx="12" cy="12" r="9" ${iconLine()}/><path d="M12 7v5l3 2" ${iconLine(1.9)}/>`, "--m-sleep")}<span>${tt("Garmin extended")}</span></span><span class="day-parts">${icons}</span>`;
 }
 
 // Settings › Data sources: the icons of everything this source delivered at least once, the same
@@ -4571,10 +4590,10 @@ function kindIcons(parts) {
 function apiKinds(k) {
   if (!k) return "";
   return kindIcons([
-    ...((k.types || []).length ? [["activities", "Activities", typeIcon("running")]] : []),
+    ...((k.types || []).length ? [["activities", tt("Activities"), typeIcon("running")]] : []),
     ...(k.day || []).filter((x) => DAY_CONTENT[x]).map((x) => [x, DAY_CONTENT[x][0], DAY_CONTENT[x][2]()]),
     ...(k.sleep || []).filter((x) => SLEEP_CONTENT[x]).map((x) => [x, SLEEP_CONTENT[x][0], SLEEP_CONTENT[x][2]()]),
-    ...(k.weight ? [["weight", "Weigh-in", metricIcon("weight", 16)]] : []),
+    ...(k.weight ? [["weight", tt("Weigh-in"), metricIcon("weight", 16)]] : []),
   ]);
 }
 function webKinds(k) {
@@ -4582,7 +4601,7 @@ function webKinds(k) {
 }
 
 // Where an item came from (the Source column)
-const IMPORT_SOURCES = ["Garmin API", "Garmin extended", "Watched folder", "Upload"];
+const IMPORT_SOURCES = ["Garmin API", tt("Garmin extended"), tt("Watched folder"), tt("Upload")];
 
 function fileContent(f) {
   if (f.kind === "day") return dayContent(f);
@@ -4590,28 +4609,28 @@ function fileContent(f) {
   if (f.kind === "extended") return extendedContent(f);
   if (f.kind === "weight") {
     const { weight, fat_pct } = f.weigh_in;
-    return `<span class="tb-metric-name">${metricIcon("weight", 16)}<span>Weigh-in</span></span> <span class="hint">${num(weight, 1)} kg${fat_pct == null ? "" : ` · body fat ${num(fat_pct, 1)} %`}</span>`;
+    return `<span class="tb-metric-name">${metricIcon("weight", 16)}<span>${tt("Weigh-in")}</span></span> <span class="hint">${num(weight, 1)} kg${fat_pct == null ? "" : ` · ${tt("body fat {0} %", num(fat_pct, 1))}`}</span>`;
   }
   if (f.activity_id && f.status !== "duplicate") {
     return `<a class="tb-activity-name" href="#/activity/${f.activity_id}">${typeIcon(f.activity_type)}<span>${esc(f.name || typeLabel(f.activity_type))}</span></a>${f.name ? `
       <span class="hint">${esc(typeLabel(f.activity_type))}</span>` : ""}`;
   }
   if (f.status === "duplicate" && f.activity_id) {
-    return `duplicate of <a href="#/activity/${f.activity_id}">activity ${f.activity_id}</a>`;
+    return tt("duplicate of <a href=\"#/activity/{0}\">activity {1}</a>", f.activity_id, f.activity_id);
   }
   const text = esc(f.skip_reason || f.fit_type || "");
   const icon = metricIcon(FIT_TYPE_ICON[f.fit_type] || "other");
-  return `${text ? `<span class="tb-metric-name">${icon}<span>${text}</span></span>` : ""}${f.error ? " " + state(esc(f.error), "bad") : ""}`;
+  return `${text ? `<span class="tb-metric-name">${icon}<span>${text}</span></span>` : ""}${f.error ? " " + state(esc(ttError(f.error)), "bad") : ""}`;
 }
 
 function fileActions(f) {
   if (f.kind !== "file") return "";
   const owner = f.status === "imported" || f.prev_status === "imported";
   return [
-    f.status === "error" ? `<button class="small" data-retry="${f.id}">Retry</button>` : "",
-    f.status === "missing" && !f.dismissed ? `<button class="small" data-keep="${f.id}">Keep data</button>` : "",
-    f.status === "missing" && f.activity_id ? `<button class="small danger" data-del="${f.activity_id}">Delete activity</button>` : "",
-    `<button class="small" data-forget="${f.id}" data-owner="${owner ? 1 : 0}" title="Remove from import history; the next scan processes the file again">Remove from history</button>`,
+    f.status === "error" ? `<button class="small" data-retry="${f.id}">${tt("Retry")}</button>` : "",
+    f.status === "missing" && !f.dismissed ? `<button class="small" data-keep="${f.id}">${tt("Keep data")}</button>` : "",
+    f.status === "missing" && f.activity_id ? `<button class="small danger" data-del="${f.activity_id}">${tt("Delete activity")}</button>` : "",
+    `<button class="small" data-forget="${f.id}" data-owner="${owner ? 1 : 0}" title="${tt("Remove from import history; the next scan processes the file again")}">${tt("Remove from history")}</button>`,
   ].join(" ");
 }
 
@@ -4619,48 +4638,48 @@ function fileActions(f) {
 function scanCard(st) {
   const p = st.progress;
   const hasFolder = !!st.root, hasGarmin = st.garmin_connected > 0;
-  const every = (m) => (m < 60 ? `${m} min` : m === 60 ? "1 hour" : m === 1440 ? "day" : `${m / 60} hours`);
-  const counts = (r) => [["imported", r.imported], ["skipped", r.skipped], ["duplicates", r.duplicates], ["errors", r.errors], ["missing", r.missing]]
-    .filter(([, n]) => n).map(([k, n]) => `${num(n)} ${k}`).join(", ") || "nothing new";
+  const every = (m) => (m < 60 ? `${m} min` : m === 60 ? tt("1 hour") : m === 1440 ? "day" : tt("{0} hours", m / 60));
+  const counts = (r) => [[tt("imported"), r.imported], [tt("skipped"), r.skipped], [tt("duplicates"), r.duplicates], [tt("errors"), r.errors], [tt("missing"), r.missing]]
+    .filter(([, n]) => n).map(([k, n]) => `${num(n)} ${k}`).join(", ") || tt("nothing new");
   const now = st.running || p.state === "running"
     ? state(p.phase === "garmin"
-      ? `Downloading from Garmin: ${num(p.done ?? 0)} activities${p.sleep_days ? ` · sleep of ${num(p.sleep_days)} ${p.sleep_days === 1 ? "day" : "days"}` : ""}`
-      : `Running: ${esc(p.phase || "")} ${num(p.done ?? 0)} / ${p.total != null ? num(p.total) : "?"}`, "warn")
-    : p.state === "failed" ? state(`Failed ${browserTime(p.finished_at)}: ${esc(p.error)}`, "bad") : "";
+      ? `${tt("Downloading from Garmin: {0} activities", num(p.done ?? 0))}${p.sleep_days ? ` · sleep of ${ttn(p.sleep_days, "{0} day", "{0} days", num(p.sleep_days))}` : ""}`
+      : tt("Running: {0} {1} / {2}", esc(p.phase || ""), num(p.done ?? 0), p.total != null ? num(p.total) : "?"), "warn")
+    : p.state === "failed" ? state(tt("Failed {0}: {1}", browserTime(p.finished_at), esc(ttError(p.error))), "bad") : "";
   // One block per automatic process, with a bar of the time passed since towards the next run.
   const left = (ms) => {
     const m = Math.max(1, Math.round(ms / 60000));
     return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
   };
-  const job = (title, { note = "", everyMin = 0, next = null, last = "never" }) => {
+  const job = (title, { note = "", everyMin = 0, next = null, last = tt("never") }) => {
     const wait = next ? Date.parse(next) - Date.now() : 0;
     const share = next && everyMin ? Math.min(1, Math.max(0, 1 - wait / (everyMin * 60000))) : 0;
-    const when = !next ? "Automatic runs are off"
-      : `${wait > 0 ? `Next in ${left(wait)}` : "Due now"} · every ${every(everyMin)}`;
+    const when = !next ? tt("Automatic runs are off")
+      : `${wait > 0 ? tt("Next in {0}", left(wait)) : tt("Due now")} · every ${every(everyMin)}`;
     return `<div class="job"><div class="job-title">${title}</div>${note ? `<div class="hint job-note">${note}</div>` : ""}
-      ${next ? `<div class="bar job-bar" title="Next run ${browserTime(next)}"><i style="width:${(share * 100).toFixed(1)}%"></i></div>` : ""}
-      <div>${when}</div><div class="hint">Last run: ${last}</div></div>`;
+      ${next ? `<div class="bar job-bar" title="${tt("Next run {0}", browserTime(next))}"><i style="width:${(share * 100).toFixed(1)}%"></i></div>` : ""}
+      <div>${when}</div><div class="hint">${tt("Last run: {0}", last)}</div></div>`;
   };
   const scan = () => ({
     everyMin: st.scan_interval_min, next: st.scan_interval_min ? st.next_scan_at : null,
-    last: st.last_scan ? `${browserTime(st.last_scan.finished_at)} — ${counts(st.last_scan)}` : "never",
+    last: st.last_scan ? `${browserTime(st.last_scan.finished_at)} — ${counts(st.last_scan)}` : tt("never"),
   });
   const jobs = [];
   if (hasGarmin) jobs.push(job("Garmin Connect: API", scan()));
   if (st.web) {
     const w = st.web;
-    jobs.push(job("Garmin Connect: extra data", {
-      everyMin: w.every_h * 60, next: w.next_run_at, last: w.last_run_at ? browserTime(w.last_run_at) : "never" }));
+    jobs.push(job(tt("Garmin Connect: extra data"), {
+      everyMin: w.every_h * 60, next: w.next_run_at, last: w.last_run_at ? browserTime(w.last_run_at) : tt("never") }));
   }
-  if (hasFolder) jobs.push(job("Watched folder", { note: esc(st.root), ...scan() }));
+  if (hasFolder) jobs.push(job(tt("Watched folder"), { note: esc(st.root), ...scan() }));
   // The downloads have their buttons in Data sources; only files waiting get one here.
   const queued = st.files?.new || 0;
   return `<div class="card gen-card">
-    <h3>Status</h3>
-    ${jobs.length ? `<div class="job-cols">${jobs.join("")}</div>` : hint("No source connected.")}
+    <h3>${tt("Status")}</h3>
+    ${jobs.length ? `<div class="job-cols">${jobs.join("")}</div>` : hint(tt("No source connected."))}
     ${now ? `<div>${now}</div>` : ""}
-    ${st.missing_to_review ? `<div>${state(`${num(st.missing_to_review)} missing file(s) to review`, "warn")}</div>` : ""}
-    ${queued && !st.running ? `<div class="card-row" style="margin-top:12px"><button id="scan" class="primary">Import ${num(queued)} queued file${queued === 1 ? "" : "s"}</button></div>` : ""}
+    ${st.missing_to_review ? `<div>${state(`${ttn(st.missing_to_review, "{0} missing file to review", "{0} missing files to review", num(st.missing_to_review))}`, "warn")}</div>` : ""}
+    ${queued && !st.running ? `<div class="card-row" style="margin-top:12px"><button id="scan" class="primary">${ttn(queued, "Import {0} queued file", "Import {0} queued files", num(queued))}</button></div>` : ""}
   </div>`;
 }
 
@@ -4671,25 +4690,25 @@ async function settingsImport(el, params) {
   const fetchPage = (offset) => api("import/files?" + new URLSearchParams({ ...q, offset }));
   const [st, files] = await Promise.all([api("import/status"), fetchPage(0)]);
   const columns = [
-    { key: "status", label: "Status", sort: true,
-      filter: { type: "select", options: STATUSES.map((x) => [x, `${x} (${num(st.files[x] ?? 0)})`]) },
-      render: (f) => state(f.status, STATUS_KIND[f.status] || "") +
-        (f.status === "missing" && f.prev_status ? ` <span class="hint">was ${f.prev_status}</span>` : "") },
-    { key: "source", label: "Source", sort: true, filter: { type: "select", options: IMPORT_SOURCES.map((x) => [x, x]) }, render: (f) => `<span${f.kind === "file" ? ` title="${esc(f.rel_path + (f.zip_member ? " › " + f.zip_member : ""))}"` : ""}>${esc(f.source || "")}</span>` },
-    { key: "person", label: "Person", sort: true, filter: { type: "select", options: personOptions() },
+    { key: "status", label: tt("Status"), sort: true,
+      filter: { type: "select", options: STATUSES.map((x) => [x, `${tt(x)} (${num(st.files[x] ?? 0)})`]) },
+      render: (f) => state(tt(f.status), STATUS_KIND[f.status] || "") +
+        (f.status === "missing" && f.prev_status ? ` <span class="hint">${tt("was {0}", tt(f.prev_status))}</span>` : "") },
+    { key: "source", label: tt("Source"), sort: true, filter: { type: "select", options: IMPORT_SOURCES.map((x) => [x, x]) }, render: (f) => `<span${f.kind === "file" ? ` title="${esc(f.rel_path + (f.zip_member ? " › " + f.zip_member : ""))}"` : ""}>${esc(f.source || "")}</span>` },
+    { key: "person", label: tt("Person"), sort: true, filter: { type: "select", options: personOptions() },
       render: (f) => f.person_id ? `${avatar(person(f.person_id), 18)} ${esc(personLabel(f.person_id))}` : "" },
-    { key: "content", label: "Activity / content", sort: true, cls: "content-cell", filter: { type: "text", placeholder: "walk, sleep…" },
+    { key: "content", label: tt("Activity / content"), sort: true, cls: "content-cell", filter: { type: "text", placeholder: tt("walk, sleep…") },
       render: (f) => fileContent(f) + (f.status === "missing"
-        ? ` <span class="hint">missing since ${browserTime(f.missing_since)}${f.dismissed ? ", reviewed" : ""}</span>` : "") },
-    { key: "recorded", label: "Recorded", sort: true, filter: { type: "text", placeholder: "2026-02" },
+        ? ` <span class="hint">${tt("missing since {0}", browserTime(f.missing_since))}${f.dismissed ? tt(", reviewed") : ""}</span>` : "") },
+    { key: "recorded", label: tt("Recorded"), sort: true, filter: { type: "text", placeholder: "2026-02" },
       render: (f) => (f.day || (f.start_time_utc ? localTime(f) : browserTime(f.fit_created))) || "–" },
-    { key: "fit", label: "FIT id", sort: true, filter: { type: "text" },
+    { key: "fit", label: tt("FIT id"), sort: true, filter: { type: "text" },
       render: (f) => `<code>${esc(f.fit_uid || "–")}</code>` },
-    { key: "processed", label: "Processed", sort: true, filter: { type: "text", placeholder: "2026-11" },
+    { key: "processed", label: tt("Processed"), sort: true, filter: { type: "text", placeholder: "2026-11" },
       render: (f) => browserTime(f.imported_at) || "–" },
     { key: "actions", label: "", cls: "actions", render: fileActions },
   ];
-  el.innerHTML = `<div data-scan>${scanCard(st)}</div><div class="card"><h3>Files</h3>${tableHtml(columns, files.items, params, files.total)}</div>`;
+  el.innerHTML = `<div data-scan>${scanCard(st)}</div><div class="card"><h3>${tt("Files")}</h3>${tableHtml(columns, files.items, params, files.total)}</div>`;
   bindTable("#/settings/import", params);
   infinite(el, files.items.length, files.total, async (offset) => (await fetchPage(offset)).items, (items) => {
     el.querySelector("[data-rows]").insertAdjacentHTML("beforeend", items.map((f) => rowHtml(columns, f)).join(""));
@@ -4717,12 +4736,12 @@ async function settingsImport(el, params) {
     if (b.dataset.retry) { await api(`import/files/${b.dataset.retry}/retry`, { method: "POST" }); return reload(); }
     if (b.dataset.keep) { await api(`import/files/${b.dataset.keep}/dismiss`, { method: "POST" }); return reload(); }
     if (b.dataset.del) {
-      if (!confirm("Delete this activity from the database? The file stays in the history as 'removed' and will not be imported again.")) return;
+      if (!confirm(tt("Delete this activity from the database? The file stays in the history as 'removed' and will not be imported again."))) return;
       await api(`activities/${b.dataset.del}`, { method: "DELETE" }); return reload();
     }
     const msg = b.dataset.owner === "1"
-      ? "Remove this file from the import history?\n\nIts activity is deleted too and will be rebuilt from the file on the next folder scan (manual type changes are lost)."
-      : "Remove this file from the import history?\n\nThe next folder scan will process it again.";
+      ? tt("Remove this file from the import history?\n\nIts activity is deleted too and will be rebuilt from the file on the next folder scan (manual type changes are lost).")
+      : tt("Remove this file from the import history?\n\nThe next folder scan will process it again.");
     if (!confirm(msg)) return;
     await api(`import/files/${b.dataset.forget}`, { method: "DELETE" });
     b.closest("tr")?.remove();
@@ -4741,9 +4760,9 @@ function renderAlerts(alerts) {
   const keys = alerts?.keys || [];
   const web = alerts?.web || [];
   const lines = [];
-  if (keys.length) lines.push(`Garmin stopped accepting the key of ${keys.map((k) => `<b>${esc(k.label)}</b>`).join(", ")}, new activities are not downloaded. <a href="#/settings/data">Paste a new key in Settings › Data sources</a>`);
-  if (web.length) lines.push(`Garmin ${web.some((w) => w.status === "mfa") ? "wants a code" : "refused the sign-in"} for ${web.map((w) => `<b>${esc(w.label)}</b>`).join(", ")}, the extra data is not downloaded. <a href="#/settings/data">Sign in again in Settings › Data sources</a>`);
-  if (UPDATE?.available && !location.hash.startsWith("#/settings/general") && location.hash !== "#/settings") lines.push(`Trailbook ${esc(UPDATE.latest)} is available. <a href="#/settings/general">Update in Settings › General</a>`);
+  if (keys.length) lines.push(tt("Garmin stopped accepting the key of {0}, new activities are not downloaded. <a href=\"#/settings/data\">Paste a new key in Settings › Data sources</a>", keys.map((k) => `<b>${esc(k.label)}</b>`).join(", ")));
+  if (web.length) lines.push(tt("Garmin {0} for {1}, the extra data is not downloaded. <a href=\"#/settings/data\">Sign in again in Settings › Data sources</a>", web.some((w) => w.status === "mfa") ? tt("wants a code") : tt("refused the sign-in"), web.map((w) => `<b>${esc(w.label)}</b>`).join(", ")));
+  if (UPDATE?.available && !location.hash.startsWith("#/settings/general") && location.hash !== "#/settings") lines.push(tt("Trailbook {0} is available. <a href=\"#/settings/general\">Update in Settings › General</a>", esc(UPDATE.latest)));
   el.hidden = !lines.length;
   el.innerHTML = lines.join("<br>");
 }
@@ -4771,12 +4790,12 @@ function releaseNotesHtml(md) {
 function updateCardHtml(u) {
   if (!u?.enabled) return "";
   const body = u.available
-    ? `<div>${state(`Trailbook ${esc(u.latest)} is available`, "warn")} <span class="hint">You have ${esc(u.current)}.</span></div>
+    ? `<div>${state(tt("Trailbook {0} is available", esc(u.latest)), "warn")} <span class="hint">${tt("You have {0}.", esc(u.current))}</span></div>
        ${releaseNotesHtml(u.notes)}
-       <div class="badges" style="margin-top:12px"><div class="badge-wrap"><button class="badge" data-update-install>Update to ${esc(u.latest)}</button></div></div>`
-    : `<div>${u.error ? state("Could not look for updates", "warn") : state(`Trailbook ${esc(u.current)} is up to date`, "ok")}</div>
-       <div class="badges" style="margin-top:12px"><div class="badge-wrap"><button class="badge" data-update-check>Check now</button></div></div>`;
-  return `<div class="card gen-card" data-update-card><h3>Updates</h3>${body}<div data-update-msg style="margin-top:8px"></div></div>`;
+       <div class="badges" style="margin-top:12px"><div class="badge-wrap"><button class="badge" data-update-install>${tt("Update to {0}", esc(u.latest))}</button></div></div>`
+    : `<div>${u.error ? state(tt("Could not look for updates"), "warn") : state(tt("Trailbook {0} is up to date", esc(u.current)), "ok")}</div>
+       <div class="badges" style="margin-top:12px"><div class="badge-wrap"><button class="badge" data-update-check>${tt("Check now")}</button></div></div>`;
+  return `<div class="card gen-card" data-update-card><h3>${tt("Updates")}</h3>${body}<div data-update-msg style="margin-top:8px"></div></div>`;
 }
 function bindUpdateCard(el) {
   const card = el.querySelector("[data-update-card]");
@@ -4784,17 +4803,17 @@ function bindUpdateCard(el) {
   const msg = card.querySelector("[data-update-msg]");
   const check = card.querySelector("[data-update-check]");
   if (check) check.onclick = async () => {
-    msg.innerHTML = state("Looking…");
+    msg.innerHTML = state(tt("Looking…"));
     try { UPDATE = await api("update?check=1"); card.outerHTML = updateCardHtml(UPDATE); bindUpdateCard(el); }
     catch (e) { msg.innerHTML = state(esc(e.message), "bad"); }
   };
   const install = card.querySelector("[data-update-install]");
   if (install) install.onclick = async () => {
     install.closest(".badges").hidden = true;
-    msg.innerHTML = state("Downloading the update…");
+    msg.innerHTML = state(tt("Downloading the update…"));
     try { await api("update", { method: "POST" }); }
     catch (e) { install.closest(".badges").hidden = false; msg.innerHTML = state(esc(e.message), "bad"); return; }
-    msg.innerHTML = state("Installing. Trailbook restarts and this page reloads by itself.");
+    msg.innerHTML = state(tt("Installing. Trailbook restarts and this page reloads by itself."));
     const from = UPDATE.current;
     const timer = setInterval(async () => {
       const info = await api("info").catch(() => null);
@@ -4838,8 +4857,8 @@ function addHeadFilterButton() {
   head.classList.toggle("filters-open", headFiltersOpen);
   const b = document.createElement("button");
   b.className = "icon head-filters";
-  b.title = "Filters and options";
-  b.setAttribute("aria-label", "Filters and options");
+  b.title = tt("Filters and options");
+  b.setAttribute("aria-label", tt("Filters and options"));
   b.innerHTML = ICON.sliders;
   b.onclick = (e) => { e.stopPropagation(); headFiltersOpen = head.classList.toggle("filters-open"); };
   head.append(b);
@@ -4961,7 +4980,7 @@ async function route() {
     const head = view.querySelector(".page-head");
     if (head) document.documentElement.style.setProperty("--head-h", head.offsetHeight + "px");
   } catch (e) {
-    view.innerHTML = `<div class="card">${state("Error: " + esc(e.message), "bad")}</div>`;
+    view.innerHTML = `<div class="card">${state(tt("Error: ") + esc(e.message), "bad")}</div>`;
   } finally {
     clearTimeout(pageLoader);
   }
@@ -4974,7 +4993,7 @@ window.addEventListener("hashchange", route);
 document.addEventListener("keydown", (e) => {
   if (!["ArrowLeft", "ArrowRight"].includes(e.key) || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
   if (!/^#\/(activity|together|sleep\/night)\//.test(location.hash) || e.target.closest?.("input, textarea, select, [contenteditable=true], .maplibregl-map")) return;
-  const label = e.key === "ArrowLeft" ? "Next" : "Previous";
+  const label = e.key === "ArrowLeft" ? tt("Next") : tt("Previous");
   const b = [...view.querySelectorAll(".page-head .switch button[data-go]")].find((x) => x.textContent.trim() === label);
   if (b) { e.preventDefault(); location.hash = b.dataset.go; }
 });

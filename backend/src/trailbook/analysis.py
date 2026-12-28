@@ -25,6 +25,7 @@ take a few milliseconds, and nothing can get stale.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import sqlite3
 from bisect import bisect_right
@@ -33,6 +34,8 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
 from . import countries, streams
+
+log = logging.getLogger("trailbook.analysis")
 
 # v2: watch thresholds, load_estimated; v3: effort positions, ride; v4: 30 km ride;
 # v5: power over pauses, up to 5 h; v6: watch FTP per sport, FTP corrected per activity;
@@ -366,14 +369,14 @@ def thresholds_for(
 
 def resample_1hz(time: list, values: list, max_gap: float = MAX_GAP_S) -> list[float | None]:
     """Per-second series (index = second since start). Short gaps carry the last value,
-    longer gaps stay None."""
-    if not time:
+    longer gaps stay None. Samples before the start (some files have them) are left out."""
+    end = int(max((t for t in time if t is not None), default=-1))
+    if end < 0:
         return []
-    end = int(max((t for t in time if t is not None), default=0))
     out: list[float | None] = [None] * (end + 1)
     last_t = last_v = None
     for t, v in zip(time, values, strict=False):
-        if t is None:
+        if t is None or t < 0:
             continue
         ti = int(t)
         if last_t is not None and last_v is not None and ti - last_t <= max_gap:
@@ -1049,17 +1052,23 @@ def route_country(a: sqlite3.Row, ch: dict[str, list]) -> str | None:
 
 
 def backfill(conn: sqlite3.Connection, progress: ProgressFn | None = None) -> int:
-    """Analyse every activity whose analysis is missing or outdated. Returns the count."""
+    """Analyse every activity whose analysis is missing or outdated. Returns the count. One that
+    fails is logged and tried again on the next run; it never stops the others."""
     todo = conn.execute(
         "SELECT id FROM activities WHERE analysis_version < ? ORDER BY start_time_utc",
         (ANALYSIS_VERSION,),
     ).fetchall()
     cache: dict[str, tuple] = {}
+    failed = 0
     for i, (activity_id,) in enumerate(todo, 1):
-        analyse_one(conn, activity_id, cache)
+        try:
+            analyse_one(conn, activity_id, cache)
+        except Exception:
+            log.exception("Analysis of activity %s failed", activity_id)
+            failed += 1
         if progress and (i % 20 == 0 or i == len(todo)):
             progress(i, len(todo))
-    return len(todo)
+    return len(todo) - failed
 
 
 def activity_thresholds(

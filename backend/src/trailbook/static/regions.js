@@ -119,7 +119,7 @@ function regionSummaryItems(ids, z, tiles, redraw) {
     const pct = total ? (100 * visited) / total : 0;
     const label = id.includes("/") ? regionName(id) : (REGION_FILES.get(regionCode(id))?.done?.n || regionName(id));
     const share = !visited ? "0 %" : pct < 0.01 ? `< ${num(0.01, 2)} %` : `${num(pct, pct < 10 ? 2 : 1)} %`;
-    items.push([esc(label), share, `${num(visited)} of ${num(total)}`]);
+    items.push([esc(label), share, tt("{0} of {1}", num(visited), num(total))]);
   }
   if (missing) {
     Promise.all(ids.map(regionCode).map((c) => loadRegionFile(c).then((d) => { REGION_FILES.get(c).done = d; })))
@@ -137,14 +137,14 @@ function regionChips(ids) {
   return ids.map((id) => {
     const title = id.includes("/") ? `${regionName(id)} · ${regionName(regionCode(id))}` : regionName(id);
     const of = id.includes("/") ? `<span class="region-of">${esc(regionName(regionCode(id)))}</span>` : "";
-    return `<div class="region-chip" title="${esc(title)}"><span>${esc(regionName(id))}</span>${of}<button type="button" data-region-remove="${esc(id)}" aria-label="Remove ${esc(regionName(id))}">×</button></div>`;
+    return `<div class="region-chip" title="${esc(title)}"><span>${esc(regionName(id))}</span>${of}<button type="button" data-region-remove="${esc(id)}" aria-label="${tt("Remove {0}", esc(regionName(id)))}">×</button></div>`;
   }).join("");
 }
 
 function regionPickerHtml(ids) {
   return `<div class="region-row">
-      <span class="opt-label">Regions coverage statistics</span>
-      <button type="button" class="badge" data-region-open>Choose</button>
+      <span class="opt-label">${tt("Regions coverage statistics")}</span>
+      <button type="button" class="badge" data-region-open>${tt("Choose")}</button>
       <div class="region-chips" data-region-chips>${regionChips(ids)}</div>
     </div>`;
 }
@@ -171,17 +171,17 @@ function openRegionDialog(current, onOk) {
   let query = "";
   const dlg = document.createElement("dialog");
   dlg.className = "region-dialog";
-  dlg.innerHTML = `<div class="region-dialog-head">Regions coverage statistics</div>
-    <p class="region-hint">Tick a whole country, or open its regions and tick single ones.</p>
-    <input type="search" placeholder="Search country or region" data-region-search>
+  dlg.innerHTML = `<div class="region-dialog-head">${tt("Regions coverage statistics")}</div>
+    <p class="region-hint">${tt("Tick a whole country, or open its regions and tick single ones.")}</p>
+    <input type="search" placeholder="${tt("Search country or region")}" data-region-search>
     <div class="region-list" data-region-list>${loaderHtml()}</div>
     <div class="region-dialog-foot"><span class="hint" data-region-count></span><span class="spacer"></span>
-      <button type="button" class="badge" data-region-cancel>Cancel</button>
-      <button type="button" class="badge on" data-region-ok>OK</button></div>`;
+      <button type="button" class="badge" data-region-cancel>${tt("Cancel")}</button>
+      <button type="button" class="badge on" data-region-ok>${tt("OK")}</button></div>`;
   document.body.append(dlg);
   dlg.addEventListener("click", (e) => e.stopPropagation()); // keep the Options panel open
   const list = dlg.querySelector("[data-region-list]"), search = dlg.querySelector("[data-region-search]");
-  const count = () => { dlg.querySelector("[data-region-count]").textContent = draft.length ? `${num(draft.length)} chosen` : ""; };
+  const count = () => { dlg.querySelector("[data-region-count]").textContent = draft.length ? tt("{0} chosen", num(draft.length)) : ""; };
   const check = (id, text) => `<label class="check"><input type="checkbox" data-region="${esc(id)}" ${draft.includes(id) ? "checked" : ""}> ${esc(text)}</label>`;
   const draw = async () => {
     const index = await loadRegionIndex();
@@ -190,16 +190,16 @@ function openRegionDialog(current, onOk) {
     const picked = new Set(current.map(regionCode));
     const html = [];
     for (const c of [...index.filter((c) => picked.has(c.c)), ...index.filter((c) => !picked.has(c.c))]) {
-      const countryHit = !q || c.n.toLocaleLowerCase().includes(q);
+      const countryHit = !q || countryName(c.n).toLocaleLowerCase().includes(q);
       const regions = countryHit ? c.r : c.r.filter((r) => r.toLocaleLowerCase().includes(q));
       if (!countryHit && !regions.length) continue;
       const open = !countryHit || expanded.has(c.c);
       const more = c.r.length && countryHit
-        ? `<button type="button" class="region-more" data-region-more="${c.c}">${open ? "Hide regions" : `Pick from ${c.r.length} ${c.r.length === 1 ? "region" : "regions"}`}</button>` : "";
-      html.push(`<div class="region-country"><div class="region-head">${check(c.c, c.n)}${more}</div>
+        ? `<button type="button" class="region-more" data-region-more="${c.c}">${open ? tt("Hide regions") : tt("Pick from {0}", ttn(c.r.length, "{0} region", "{0} regions", c.r.length))}</button>` : "";
+      html.push(`<div class="region-country"><div class="region-head">${check(c.c, countryName(c.n))}${more}</div>
         ${open ? `<div class="region-sub">${regions.map((r) => check(`${c.c}/${r}`, r)).join("")}</div>` : ""}</div>`);
     }
-    list.innerHTML = html.join("") || `<p class="hint">Nothing found.</p>`;
+    list.innerHTML = html.join("") || `<p class="hint">${tt("Nothing found.")}</p>`;
   };
   search.oninput = () => { query = search.value; draw(); };
   list.onclick = (e) => {

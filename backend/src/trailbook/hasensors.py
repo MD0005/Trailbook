@@ -36,6 +36,7 @@ from . import (
     fitfile,
     garminbadges,
     garminweb,
+    gearnotes,
     geo,
     hacards,
     homeassistant,
@@ -840,6 +841,7 @@ class _MetricDays:
 # ---- the person's equipment (Gear › Equipment) as a metric: its distance ----
 
 EQUIPMENT = "equipment:"
+NOTES_MAX_BYTES = 13_000  # under the recorder's limit for the attributes of a state
 EQUIPMENT_ICONS = {
     "shoe": "mdi:shoe-sneaker",
     "bike": "mdi:bicycle",
@@ -876,6 +878,25 @@ def _new_equipment(c: sqlite3.Connection, person_id: str, metric: str) -> dict |
     while key in taken:
         key, n = f"{base}_{n}", n + 1
     return {"metric": metric, "key": key, "name": label}
+
+
+def _equipment_notes(c: sqlite3.Connection, person_id: str, entity: str) -> list[dict]:
+    """Notes and service of an equipment (Gear) as an attribute, the newest first; the oldest
+    are left out over NOTES_MAX_BYTES."""
+    out: list[dict] = []
+    size = 0
+    for x in reversed(gearnotes.entries(c, person_id, "equipment", entity)["items"]):
+        one = {
+            "date": x["day"],
+            "distance_then": x["at"],
+            "distance_since": x["since"],
+            "note": x["note"],
+        }
+        size += len(json.dumps(one, ensure_ascii=False).encode()) + 1
+        if size > NOTES_MAX_BYTES:
+            break
+        out.append(one)
+    return out
 
 
 def equipment_series(found: dict, today: date) -> list[tuple[date, float | None, dict]]:
@@ -1038,6 +1059,9 @@ def sensors(c: sqlite3.Connection, today: date | None = None) -> list[dict]:
                 if found:  # as it is called and drawn in the app now
                     x["name"] = found["item"]["label"]
                     x["icon"] = EQUIPMENT_ICONS.get(found["item"]["kind"], x["icon"])
+                    day, value, extra = history[-1]
+                    notes = _equipment_notes(c, pid, found["item"]["entity"])
+                    history = [*history[:-1], (day, value, {**extra, "notes_and_service": notes})]
             elif "metric" in x:  # one whose data are gone stays on the list, unknown
                 history = metric_series(read, x["metric"]) or [(today, None, {})]
             else:

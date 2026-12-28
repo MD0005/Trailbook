@@ -6,11 +6,12 @@ import io
 import json
 import urllib.parse
 import zipfile
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from conftest import make_fit
 
-from trailbook import db, garmin, importer, streams
+from trailbook import db, garmin, homeassistant, importer, streams
 
 
 class FakeGarmin:
@@ -575,3 +576,105 @@ def test_a_gateway_timeout_is_asked_again_and_named():
         client.get("/x/z")
     assert err.value.stop_run and "slow down" in str(err.value) and "/x/z" in str(err.value)
     assert asked.count("/x/z") == 1 + garmin.RETRY_5XX
+
+
+def test_refused_details_are_asked_for_again_once_a_day(conn, tmp_path):
+    fake = FakeGarmin(0)
+    _setup(conn, fake, tmp_path)
+    today = datetime.now(UTC)
+    for n in range(5):
+        aid = conn.execute(
+            """INSERT INTO activities (person_id, fit_uid, start_time_utc, category,
+                                       activity_type, importer_version)
+               VALUES ('anna', ?, '2026-01-01T08:00:00Z', 'run', 'run', 1)""",
+            (f"a-{n}",),
+        ).lastrowid
+        start = (today - timedelta(days=n if n < 4 else 60)).strftime("%Y-%m-%d %H:%M:%S")
+        conn.execute(
+            """INSERT INTO garmin_activities (person_id, activity_id, start_gmt, status,
+                                              fetched_at, trailbook_id)
+               VALUES ('anna', ?, ?, 'matched', '2026-01-01T00:00:00Z', ?)""",
+            (n, start, aid),
+        )
+    asked = []
+    status = 404
+
+    class Client:
+        def get(self, path, params=None):
+            asked.append(path)
+            if status != 200:
+                raise garmin.GarminError("HTTP 404", status)
+            return b"{}"
+
+    def waiting():
+        return conn.execute(
+            "SELECT COUNT(*) FROM garmin_activities WHERE details_at IS NULL"
+        ).fetchone()[0]
+
+    def run():
+        asked.clear()
+        garmin._fetch_details(conn, Client(), "anna", 50)
+        return len(asked)
+
+    assert run() == garmin.DETAILS_MISSES and waiting() == 5
+    assert run() == 0  # not again the same day
+    key = garmin.DETAILS_PAUSED_SETTING + "anna"
+    db.set_setting(conn, key, garmin._iso(today - timedelta(days=2)))
+    status = 200
+    assert run() == 5 and waiting() == 0 and db.get_setting(conn, key) is None
+
+
+def test_old_activity_without_details_is_given_up(conn, tmp_path):
+    _setup(conn, FakeGarmin(0), tmp_path)
+    aid = conn.execute(
+        """INSERT INTO activities (person_id, fit_uid, start_time_utc, category, activity_type,
+                                   importer_version)
+           VALUES ('anna', 'a', '2020-01-01T08:00:00Z', 'run', 'run', 1)"""
+    ).lastrowid
+    conn.execute(
+        """INSERT INTO garmin_activities (person_id, activity_id, start_gmt, status, fetched_at,
+                                          trailbook_id)
+           VALUES ('anna', 1, '2020-01-01 08:00:00', 'matched', '2026-01-01T00:00:00Z', ?)""",
+        (aid,),
+    )
+
+    class Client:
+        def get(self, path, params=None):
+            raise garmin.GarminError("HTTP 404", 404)
+
+    def given_up():
+        garmin._fetch_details(conn, Client(), "anna", 50)
+        db.set_setting(conn, garmin.DETAILS_PAUSED_SETTING + "anna", None)
+        return conn.execute("SELECT details_at FROM garmin_activities").fetchone()[0] is not None
+
+    conn.execute(
+        """INSERT INTO garmin_web (person_id, email, password, is_cn, status, created_at)
+           VALUES ('anna', 'a@b.c', 'pw', 0, 'ok', '2026-01-01T00:00:00Z')"""
+    )
+    assert not given_up()  # the Garmin Connect sign-in gets it
+    conn.execute("DELETE FROM garmin_web")
+    assert given_up()
+
+
+def test_busy_home_assistant_is_asked_once_more(monkeypatch):
+    calls = []
+
+    class Answer:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+    def urlopen(req, timeout):
+        calls.append(req)
+        if len(calls) == 1:
+            raise TimeoutError("timed out")
+        return Answer()
+
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "x")
+    monkeypatch.setattr(homeassistant, "RETRY_AFTER_S", 0)
+    monkeypatch.setattr(homeassistant.urllib.request, "urlopen", urlopen)
+    assert homeassistant.set_state("sensor.x", "1", {}) and len(calls) == 2
