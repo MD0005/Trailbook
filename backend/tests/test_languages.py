@@ -97,6 +97,27 @@ def test_the_browser_decides_until_someone_chooses(tmp_path):
     assert client.get("/api/lang.js", headers=dutch).text == "window.TB_LANG = null;\n"
 
 
+def test_every_language_has_its_own_address(tmp_path):
+    """A browser or a proxy may keep a .js for hours: the page must ask for another address when
+    the language changes, and an address must always give the same language."""
+    client = TestClient(create_app(tmp_path / "t.db"))
+
+    def address():
+        return re.search(r'src="(api/lang\.js[^"]*)"', client.get("/").text)[1].replace(
+            "&amp;", "&"
+        )
+
+    seen = {}
+    for code, _ in languages.available():
+        client.put("/api/settings", json={"language": code})
+        seen[code] = address()
+        assert re.fullmatch(rf"api/lang\.js\?lang={code}&v=[0-9a-f]{{16}}", seen[code])
+    assert len(set(seen.values())) == len(seen)
+    for code, url in seen.items():
+        body = client.get("/" + url).text
+        assert (f'"code":"{code}"' in body) == (code != "en")
+
+
 def test_language_is_served_and_set(tmp_path):
     client = TestClient(create_app(tmp_path / "t.db"))
     assert client.get("/api/lang.js").text == "window.TB_LANG = null;\n"

@@ -810,7 +810,7 @@ All JSON, prefix `/api`. Read endpoints accept `person`, `from`, `to`, `category
 | GET | `/equipment?person&from&to` | Gear › Equipment (§12d): the person's equipment with distance, use and paired activities; with `from`/`to` (the Time filter) only what was used in that period (distance, activities, time, types and use marks of it; no limit; equipment not used then is left out). |
 | GET | `/equipment/sensors` | Home Assistant's gear sensors that can be added. |
 | GET / PUT | `/thumbs`, `/thumbs/settings`, `/thumbs/{theme}/{id}` | Activity thumbnails (`thumbs.py`): their look (one for everyone, light and dark apart) and the images the browser drew. |
-| GET | `/lang.js` | The interface's texts in the chosen language, a script `index.html` loads first (ETag). The language itself is `language` of `/settings`. |
+| GET | `/lang.js` | The interface's texts in the chosen language, a script `index.html` loads first, by the address of the language and its content (`?lang=…&v=<hash>`): a cache on the way (e.g. Cloudflare keeps `.js`) never gives another language. The language itself is `language` of `/settings`. |
 | GET | `/storage` | Settings › General › Storage: files and bytes by place, and the totals. |
 | GET/PUT | `/ha/sensors` | The sensors of §12c with their values and what *Add summary sensor* and *Add activity sensor* offer / switch one on or off (`person`, `key`, `enabled`). |
 | POST/DELETE | `/ha/sensors` | Add a sensor (`person`, `sport` and `measure`, `period` or, an activity sensor, `activity`, `map`, or, a metric sensor, only `metric`; 409: it is there already) / remove an added one (`?person=&key=`). |

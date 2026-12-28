@@ -141,13 +141,15 @@ class _CachedStatic(StaticFiles):
 _ASSET_RE = re.compile(r'(<(?:script|link)[^>]*?\s(?:src|href)=")([^":?#]+\.(?:js|css))(")')
 
 
-def _versioned_index() -> str:
+def _versioned_index(language: str) -> str:
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
 
     def stamp(m: re.Match) -> str:
         digest = _asset_hash(m[2])
         return f"{m[1]}{m[2]}?v={digest}{m[3]}" if digest else m[0]
 
+    # the texts too: each language has its own address, or a cache would keep the one before
+    html = html.replace('src="api/lang.js"', f'src="{languages.address(language)}"')
     return _ASSET_RE.sub(stamp, html)
 
 
@@ -863,12 +865,13 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
             return JSONResponse(_settings(c, request.headers.get("accept-language")))
 
     async def lang_js(request: Request):
-        """The interface's texts in the chosen language (else the browser's), a script
-        index.html loads first."""
-        with closing(conn()) as c:
-            body, etag = languages.script(
-                languages.current(c, request.headers.get("accept-language"))
-            )
+        """The interface's texts, a script index.html loads first: in the language of its address
+        (`?lang=`), else the chosen one, else the browser's."""
+        code = request.query_params.get("lang")
+        if code not in dict(languages.available()):
+            with closing(conn()) as c:
+                code = languages.current(c, request.headers.get("accept-language"))
+        body, etag = languages.script(code)
         headers = {"ETag": etag, "Cache-Control": "no-cache", "Vary": "Accept-Language"}
         if request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers=headers)
@@ -1466,8 +1469,12 @@ def create_app(db_path: str | Path, mcp_port: int | None = None) -> Starlette:
         return JSONResponse(result)
 
     async def app_index(request: Request):
+        with closing(conn()) as c:
+            language = languages.current(c, request.headers.get("accept-language"))
         return Response(
-            _versioned_index(), media_type="text/html", headers={"Cache-Control": "no-store"}
+            _versioned_index(language),
+            media_type="text/html",
+            headers={"Cache-Control": "no-store"},
         )
 
     # Settings › Log: the app log (applog), newest first.

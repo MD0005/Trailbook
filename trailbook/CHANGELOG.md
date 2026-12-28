@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.7
+
+### Fixed
+- Changing the language works also when a proxy, such as Cloudflare, or the browser keeps older
+  files.
+
 ## 0.3.6
 
 ### Fixed

@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 
 from . import countries, db
@@ -64,8 +64,20 @@ def of_browser(accept: str | None) -> str:
     return DEFAULT
 
 
+def address(code: str) -> str:
+    """Where index.html gets the texts of a language: the language and the hash of its content
+    are in the address, so no cache on the way can answer with another language."""
+    return f"api/lang.js?lang={code}&amp;v={script(code)[1].strip(chr(34))}"
+
+
 def script(code: str) -> tuple[bytes, str]:
     """lang.js for a language and its ETag."""
+    names = () if code == DEFAULT else (code, "errors")
+    return _script(code, tuple((LANG_DIR / f"{n}.json").stat().st_mtime_ns for n in names))
+
+
+@lru_cache(maxsize=2)  # every page load asks for it
+def _script(code: str, _changed: tuple) -> tuple[bytes, str]:
     if code == DEFAULT:
         body = b"window.TB_LANG = null;\n"
     else:
