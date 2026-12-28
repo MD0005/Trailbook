@@ -23,6 +23,7 @@ export, FIT/GPX/TCX files) are there to bring in older history or a second devic
 ## Contents
 
 - [Features](#features)
+- [Languages](#languages)
 - [Installation](#installation)
   - [Home Assistant app](#home-assistant-app)
   - [Windows app](#windows-app)
@@ -167,6 +168,8 @@ export, FIT/GPX/TCX files) are there to bring in older history or a second devic
 <table><tr><td align="center" valign="top"><a href="docs/screenshots/gear.png"><img src="docs/screenshots/gear.png" alt="Gear › Electronics" width="450"></a><br><sub><em>Gear › Electronics</em></sub></td><td align="center" valign="top"><a href="docs/screenshots/equipment.png"><img src="docs/screenshots/equipment.png" alt="Gear › Equipment" width="330"></a><br><sub><em>Gear › Equipment</em></sub></td></tr></table>
 
 **And more**
+- [Nine languages](#languages).
+- Goals per week, month or year on Home.
 - Several people in one install; pick two to see the activities they did together.
 - Home Assistant sensors per person: VO2 max, running and cycling distance, with history.
 - Home Assistant [dashboard cards](#dashboard-cards): maps, activities, records and your
@@ -182,6 +185,19 @@ export, FIT/GPX/TCX files) are there to bring in older history or a second devic
 - See when each source runs next and every file it brought in.
 
 <table><tr><td align="center" valign="top"><a href="docs/screenshots/imported.png"><img src="docs/screenshots/imported.png" alt="Settings › Imported" width="520"></a><br><sub><em>Settings › Imported</em></sub></td></tr></table>
+
+## Languages
+
+Trailbook starts in your browser's language, or in English when it does not have it. Change it
+for everyone in **Settings › General › Appearance**.
+
+English · Dansk · Deutsch · Español · Français · Italiano · Nederlands · Polski ·
+Português (Brasil)
+
+All but English are translated by AI. Found a mistake? Collect what you find and
+[open an issue](https://github.com/MD0005/Trailbook/issues). The manual and the written comments
+on your training are in English only for now. To add a language see the
+[specification](docs/SPEC.md#languages).
 
 ## Installation
 
