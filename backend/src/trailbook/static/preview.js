@@ -3069,7 +3069,10 @@ function floatPanel(badge, panel) {
   panel.style.maxHeight = `${innerHeight - top - edge}px`;
 }
 function bindBadges(root) {
-  root.querySelectorAll("[data-badge]").forEach((b) => b.addEventListener("click", (e) => {
+  // bound once: a second binding (a card binding its whole page) would close what the first opened
+  const fresh = [...root.querySelectorAll("[data-badge]")].filter((b) => !b.badgeBound);
+  fresh.forEach((b) => { b.badgeBound = true; });
+  fresh.forEach((b) => b.addEventListener("click", (e) => {
     const own = `[data-panel="${b.dataset.badge}"]`;
     const panel = b.parentElement.querySelector(own) || root.querySelector(own);
     if (!panel) return;

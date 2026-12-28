@@ -3001,6 +3001,7 @@
   "travels {0} – {1}": "voyages {0} – {1}",
   "Speed1m": "Vitesse 1m",
   "Power20m": "Puissance 20m",
-  "Power1h": "Puissance 1h"
+  "Power1h": "Puissance 1h",
+  "{0} · not available": "{0} · indisponible"
  }
 }

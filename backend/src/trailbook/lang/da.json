@@ -3001,6 +3001,7 @@
   "travels {0} – {1}": "rejser {0} – {1}",
   "Speed1m": "Hastighed 1m",
   "Power20m": "Effekt 20m",
-  "Power1h": "Effekt 1h"
+  "Power1h": "Effekt 1h",
+  "{0} · not available": "{0} · ikke tilgængelig"
  }
 }

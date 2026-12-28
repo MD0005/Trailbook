@@ -3001,6 +3001,7 @@
   "travels {0} – {1}": "reizen {0} – {1}",
   "Speed1m": "Snelheid 1m",
   "Power20m": "Vermogen 20m",
-  "Power1h": "Vermogen 1h"
+  "Power1h": "Vermogen 1h",
+  "{0} · not available": "{0} · niet beschikbaar"
  }
 }

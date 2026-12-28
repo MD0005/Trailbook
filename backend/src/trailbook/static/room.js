@@ -22,7 +22,7 @@ function bindRoom(card, room) {
     const chosen = draft.sensors[f.key] || "";
     if (!found.length && !chosen) return "";
     const options = [["", tt("None")], ...found.map((s) => [s.entity, `${s.name} · ${roomValue(s)}`])];
-    if (chosen && !found.some((s) => s.entity === chosen)) options.push([chosen, `${chosen} · not available`]);
+    if (chosen && !found.some((s) => s.entity === chosen)) options.push([chosen, tt("{0} · not available", chosen)]);
     return badgeHtml(`room-${f.key}`, f.name, label(chosen), { on: Boolean(chosen), panel: `<div class="opt-panel">${pickList(`room-${f.key}`, options, chosen)}</div>` });
   };
   const typesPanel = () => `<div class="tyf"><div class="tyf-list">${TYPES.groups.map((g) => {

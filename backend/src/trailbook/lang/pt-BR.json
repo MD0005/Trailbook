@@ -3001,6 +3001,7 @@
   "travels {0} – {1}": "viagens {0} – {1}",
   "Speed1m": "Velocidade 1m",
   "Power20m": "Potência 20m",
-  "Power1h": "Potência 1h"
+  "Power1h": "Potência 1h",
+  "{0} · not available": "{0} · indisponível"
  }
 }

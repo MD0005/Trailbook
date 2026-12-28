@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.6
+
+### Fixed
+- Settings › General in the Home Assistant app: the lists of Language and Activity thumbnails open
+  again.
+
 ## 0.3.5
 
 ### Added
