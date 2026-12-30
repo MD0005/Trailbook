@@ -264,6 +264,16 @@ def _cadence(d: dict, on_foot: bool, base_keys: tuple[str, ...], frac_key: str) 
     return value * 2 if on_foot else value
 
 
+def _measured(value: float | None) -> float | None:
+    """An average heart rate, or calories, of 0 is a field some apps fill without a sensor."""
+    return value or None
+
+
+def _turned(avg: float | None, top: float | None, samples: list) -> float | None:
+    """The average cadence; None for a 0 with no movement behind it (no sensor)."""
+    return avg if avg or top or any(samples) else None
+
+
 # Workout step target types → stream channel.
 _TARGET_CHANNEL = {
     "heart_rate": "hr", "heart_rate_lap": "hr",
@@ -442,8 +452,8 @@ def parse_activity(data: bytes) -> ParsedActivity:
                 elapsed_s=lap.get("total_elapsed_time"),
                 timer_s=lap.get("total_timer_time"),
                 distance_m=lap.get("total_distance"),
-                avg_hr=lap.get("avg_heart_rate"),
-                max_hr=lap.get("max_heart_rate"),
+                avg_hr=_measured(lap.get("avg_heart_rate")),
+                max_hr=_measured(lap.get("max_heart_rate")),
                 avg_speed=_first(lap, "enhanced_avg_speed", "avg_speed"),
                 max_speed=_first(lap, "enhanced_max_speed", "max_speed"),
                 avg_power=lap.get("avg_power"),
@@ -948,7 +958,7 @@ def _summary(sessions: list[dict], ch: dict[str, list], on_foot: bool) -> dict:
         "distance_m": distance,
         "ascent_m": total("total_ascent"),
         "descent_m": total("total_descent"),
-        "avg_hr": s0.get("avg_heart_rate") if s0 else _avg(ch["hr"]),
+        "avg_hr": _measured(s0.get("avg_heart_rate")) if s0 else _avg(ch["hr"]),
         "max_hr": max_of("max_heart_rate") or _max(ch["hr"]),
         "avg_speed": _first(s0, "enhanced_avg_speed", "avg_speed") if s0 else None,
         "max_speed": max_of("enhanced_max_speed") or max_of("max_speed") or _max(ch["speed"]),
@@ -965,10 +975,11 @@ def _summary(sessions: list[dict], ch: dict[str, list], on_foot: bool) -> dict:
         )
         if s0
         else None,
-        "calories": total("total_calories"),
+        "calories": _measured(total("total_calories")),
         # resting (BMR) share of the calories; active = total - metabolic
         "metabolic_calories": total("metabolic_calories"),
     }
+    summary["avg_cadence"] = _turned(summary["avg_cadence"], summary["max_cadence"], ch["cadence"])
     if summary["avg_speed"] is None and distance and summary["time_s"]:
         summary["avg_speed"] = distance / summary["time_s"]
     return summary

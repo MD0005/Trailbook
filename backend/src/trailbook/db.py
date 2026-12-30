@@ -1360,6 +1360,15 @@ MIGRATIONS: list[str] = [
      WHERE details_at BETWEEN '2026-12-15' AND '9' AND trailbook_id IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM connect_streams s WHERE s.activity_id = trailbook_id);
     """,
+    # v78 — averages of 0 that some apps write without a sensor are not measurements (fitfile.py).
+    """
+    UPDATE activities SET avg_hr = NULL WHERE avg_hr = 0;
+    UPDATE activities SET calories = NULL WHERE calories = 0;
+    UPDATE activities SET avg_cadence = NULL
+     WHERE avg_cadence = 0 AND COALESCE(max_cadence, 0) = 0;
+    UPDATE laps SET avg_hr = NULL WHERE avg_hr = 0;
+    UPDATE laps SET max_hr = NULL WHERE max_hr = 0;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

@@ -777,6 +777,31 @@ def _morning_recovery(conn, pid: str, day: str) -> dict:
     return {}
 
 
+def _days_before(conn, pid: str, day: date) -> dict:
+    """The days in a row with an activity up to the day before, and that day's longest activity
+    (None: a rest day). An activity counts with or without a load: without heart rate or power
+    there is none to work out."""
+    trained = {
+        r[0]
+        for r in conn.execute(
+            f"SELECT DISTINCT {analysis.LOCAL_DAY_SQL} FROM activities WHERE person_id = ?", (pid,)
+        )
+    }
+    streak, d = 0, day - timedelta(days=1)
+    while d.isoformat() in trained:
+        streak += 1
+        d -= timedelta(days=1)
+    prev = (day - timedelta(days=1)).isoformat()
+    last = conn.execute(
+        f"""SELECT activity_type AS type, category, time_s,
+                   MAX(load) OVER () IS NOT NULL AS has_load
+            FROM activities WHERE person_id = ? AND {analysis.LOCAL_DAY_SQL} = ?
+            ORDER BY time_s DESC LIMIT 1""",
+        (pid, prev),
+    ).fetchone()
+    return {"streak": streak, "last": dict(last) if last else None}
+
+
 def before(conn: sqlite3.Connection, a) -> dict:
     """What was true going into the session. A night belongs to the day of waking up; hours
     are those of the local day (recovery.hours)."""
@@ -853,18 +878,15 @@ def before(conn: sqlite3.Connection, a) -> dict:
         e["category"] = conn.execute(
             "SELECT category FROM activities WHERE id = ?", (e["id"],)
         ).fetchone()[0]  # fmt: skip
-    # the load of the days before: form going into the day, yesterday, days in a row
+    out["days"] = _days_before(conn, pid, t0.date())
+    # the load of the days before: form going into the day, yesterday
     loads = analysis.daily_loads(conn, pid)
     if loads:
         series = analysis.fitness_series(loads, until=t0.date())
         ser, fitness = {x["date"]: x for x in series}, usual.fitness_before(series)
         y = ser.get(prev) or {}
-        streak, d = 0, t0.date() - timedelta(days=1)
-        while ser.get(d.isoformat(), {}).get("load"):
-            streak += 1
-            d -= timedelta(days=1)
         out["form"] = {"tsb": (ser.get(day) or {}).get("tsb"), "ctl": y.get("ctl"),
-                       "yesterday": y.get("load"), "streak": streak,
+                       "yesterday": y.get("load"),
                        "level": usual.load_level(y.get("load") or 0, fitness.get(prev)),
                        **usual.form_limits(fitness.get(day), len(series))}  # fmt: skip
     ill = conn.execute(

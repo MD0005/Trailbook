@@ -1312,15 +1312,16 @@ function beforeSummary(x, a) {
     else if (r.ready >= 75) F.push([52, 4, pick("rd", [`The watch put your readiness at ${num(r.ready)}.`, `Readiness on the watch was ${num(r.ready)}.`])]);
   }
   // ---- the days before
-  const f = b.form;
+  const f = b.form, prev = b.days?.last;
   if (f) {
-    const y = f.yesterday || 0, hardY = f.level === "hard" || f.level === "heavy", s = f.streak || 0, nth = BEF_ORD[s + 1] || `${num(s + 1)}th`;
+    const y = f.yesterday || 0, hardY = f.level === "hard" || f.level === "heavy", s = b.days?.streak || 0, nth = BEF_ORD[s + 1] || `${num(s + 1)}th`;
     const row = s >= 3 ? ` It was also the ${nth} training day in a row.` : "";
     if (hardY) note(40, 1, pick("yd", [
       `You came off a hard day, with a load of ${num(y)}.${row}`, `The day before had been a heavy one, with a load of ${num(y)}.${row}`,
       `Behind you was a heavy day, a load of ${num(y)}.${row}`, `The load of the day before was high, at ${num(y)}.${row}`]));
     else if (s >= 3) F.push([40, 2, pick("yd", [`It was your ${nth} training day in a row.`, `You had trained ${sesWord(s)} days running before this.`, `There had been no rest day for ${sesWord(s)} days.`])]);
-    else if (!y) F.push([40, 3, pick("yd", ["The day before was a rest day.", "You had rested the day before.", "A day without training came before it."])]);
+    else if (prev && !prev.has_load) F.push([40, 3, pick("yd", [`The day before you had done ${sesOne(prev)}, with no load data.`, `There was ${sesOne(prev)} the day before; its load is not known.`, `You had also trained the day before: ${sesOne(prev)}, without load data.`])]);
+    else if (!prev) F.push([40, 3, pick("yd", ["The day before was a rest day.", "You had rested the day before.", "A day without training came before it."])]);
     if (f.tsb != null && f.tired != null && f.tsb <= f.tired) note(42, 2, pick("fm", [`The last weeks had left you tired, with form at ${sumNeg(f.tsb, 0)}.`, `Form stood at ${sumNeg(f.tsb, 0)}, the mark of a heavy stretch of training.`, `You carried fatigue from the days before: form ${sumNeg(f.tsb, 0)}.`]));
     else if (f.tsb != null && f.fresh != null && f.tsb >= f.fresh && !hardY) F.push([42, 4, pick("fm", [`The last weeks had been light, with form at ${num(f.tsb)}.`, `Form was ${num(f.tsb)} after an easy stretch.`])]);
   }
@@ -1465,7 +1466,7 @@ function afterSummary(x, a) {
   // ---- the watch's recovery time, what came next
   const rh = f.rec_h >= 12 && !small ? f.rec_h : null;
   let early = false;
-  if (nx && nx !== told && !small) {
+  if (nx && nx !== told && (!small || !F.length)) { // a walk names it only when there is nothing else to tell
     const days = Math.round((Date.parse(nx.day) - Date.parse(f.day)) / 86400000), gapH = (days * 86400 + nx.start - f.end) / 3600;
     const when = days === 1 ? "the next day" : `${sesWord(days)} days later`, hard = AFT_HARD.includes(nx.kind), it = `${sesOne(nx)}${hard ? ` (${label(nx.kind)})` : ""}`;
     early = !!(rh && gapH < rh && (hard || (nx.load || 0) >= hardLoad));

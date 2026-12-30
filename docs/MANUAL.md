@@ -1174,8 +1174,9 @@ rules, not AI: the same days always give the same text).
     the need the watch gave; restless with a score under 60.
   - **The morning:** HRV under its normal range (Garmin's baseline), resting heart rate raised
     (alone only when clearly so); the watch's readiness (low under 50), recovery time left from 24 h.
-  - **The days before:** a hard yesterday (for this person), the training days
-    in a row (from the 4th), form (tired or fresh for this person), an illness in the last 14 days, 500 km or
+  - **The days before:** a hard yesterday (for this person), a rest day (a day without any
+    activity) or an activity whose load is not known (no heart rate or power), the days with an
+    activity in a row (from the 4th), form (tired or fresh for this person), an illness in the last 14 days, 500 km or
     more of flights in the 2 days before.
 - **The session**: everything against the person's own. Heart rate is a share of the sport's
   threshold HR; "usual" is the median of their earlier sessions of the sport and type in the last
@@ -1268,6 +1269,7 @@ rules, not AI: the same days always give the same text).
     from the end to bed (over 50), Body Battery going to bed (25 or less).
   - **The watch's recovery time** as a plain fact, without a verdict, as it is the
     watch's estimate. A hard session before it was over is named. Form falling to tired.
+  - **The next session**, within 7 days. After a walk or a hike only when nothing else is known.
 
 - **On the chart.** Each date and stretch the text names is underlined with dots: pointing at
   a date shows that day on the charts (the line and its values), pointing at a stretch (a rise

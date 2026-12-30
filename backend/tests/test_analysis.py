@@ -705,7 +705,7 @@ def test_session_facts(tdb):
     assert f["conditions"]["indoor"] is False and "temp" not in f["conditions"]  # no weather
     b = f["before"]  # going in: no Garmin data here, so the hour, the earlier sessions, the load
     assert b["day"] == "2026-01-06" and b["clock"] == 9 * 3600  # 08:00 UTC + 1 h
-    assert b["earlier"] == [] and b["form"]["yesterday"] > 0 and b["form"]["streak"] == 1
+    assert b["earlier"] == [] and b["form"]["yesterday"] > 0 and b["days"]["streak"] == 1
     assert "night" not in b and b["illness"] is None and b["flight_km"] is None
     assert f["plan"] is None  # no workout from a plan on the watch
     af = f["after"]  # what followed: no Garmin data, so the later sessions and the form
@@ -720,6 +720,47 @@ def test_session_facts(tdb):
     with TestClient(api.create_app(path)) as client:
         assert client.get(f"/api/activities/{aid}/session").json()["kind"] == f["kind"]
         assert client.get("/api/activities/99999/session").status_code == 404
+
+
+def test_day_before_without_a_load_is_no_rest_day(tdb):
+    """An activity without heart rate or power has no load, but its day is a training day."""
+    from trailbook import session
+
+    _, c = tdb
+    row = dict(c.execute("SELECT * FROM activities LIMIT 1").fetchone())
+    del row["id"]
+
+    def add(day, load):
+        r = row | {"fit_uid": f"x{day}", "start_time_utc": f"{day}T08:00:00Z", "load": load}
+        c.execute(
+            f"INSERT INTO activities ({', '.join(r)}) VALUES ({', '.join('?' * len(r))})",
+            list(r.values()),
+        )
+
+    for day in ("2010-06-21", "2010-06-22", "2010-06-23"):
+        add(day, None)
+
+    def days(day):
+        a = c.execute("SELECT * FROM activities WHERE start_time_utc LIKE ?", (f"{day}%",))
+        return session.before(c, a.fetchone())["days"]
+
+    assert days("2010-06-21") == {"streak": 0, "last": None}
+    third = days("2010-06-23")
+    assert third["streak"] == 2 and third["last"]["has_load"] == 0
+    add("2010-06-24", 50.0)
+    add("2010-06-25", None)
+    assert days("2010-06-25")["last"]["has_load"] == 1
+
+
+def test_zero_averages_without_a_sensor():
+    from trailbook import fitfile
+
+    ch = {k: [] for k in ("time", "distance", "hr", "speed", "power")} | {"cadence": [None, None]}
+    s = {"avg_heart_rate": 0, "total_calories": 0, "avg_cadence": 0, "total_elapsed_time": 60.0}
+    out = fitfile._summary([s], ch, False)
+    assert out["avg_hr"] is None and out["calories"] is None and out["avg_cadence"] is None
+    out = fitfile._summary([s | {"max_cadence": 80}], ch, False)
+    assert out["avg_cadence"] == 0  # a sensor was there: hardly any pedalling
 
 
 def test_session_usual_at_a_similar_heart_rate():
