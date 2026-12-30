@@ -2633,6 +2633,8 @@ segment ridden gets a card before the laps: its static map, a link to the segmen
 (rank, date, time, speed or pace, avg HR, avg power, behind best) with this activity, the 3
 best, the 3 best of the last 12 months and the 2 efforts before this one. The segments are
 also rows in Best efforts (time, best this year, all-time best; hover highlights the stretch).
+A segment ridden more than once in the activity (laps, there and back) has one row there, the
+fastest effort; each effort keeps its own card.
 Best efforts: power values span both columns of their group; the tile keeps its natural
 width. Small cards: Effect (aerobic / anaerobic training effect on two lines) and Body
 Battery whenever Garmin Connect data exists. The height handle of chart and map cards is a
